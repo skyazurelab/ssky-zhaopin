@@ -1,0 +1,58 @@
+# Docker Compose 开发配置。生产请通过配置中心或密钥管理覆盖。
+server:
+  address: ":8000"
+  dumpRouterMap: false
+  accessLogEnabled: false
+  errorLogEnabled: true
+  openapiPath: ""
+  swaggerPath: ""
+
+logger:
+  path: "/app/logs"
+  level: "info"
+  stdout: true
+
+database:
+  default:
+    link: "mysql:recruit:recruit_dev_pw@tcp(mysql:3306)/recruit?charset=utf8mb4&parseTime=True&loc=UTC&timeout=5s&readTimeout=5s&writeTimeout=5s"
+    debug: false
+    maxIdle: 10
+    maxOpen: 100
+  sqlite:
+    link: "sqlite::@file(./data/recruit.db)"
+    debug: false
+
+cache:
+  driver: "redis"
+
+redis:
+  default:
+    address: "redis:6379"
+    db: 0
+    pass: ""
+
+jwt:
+  # 由 RECRUIT_JWT_SECRET 环境变量注入；此文件不保存密钥。
+  secret: ""
+  issuer: "recruit"
+  accessTTL: "2h"
+  refreshTTL: "720h"
+
+tenant:
+  defaultId: 1
+  debugPath: false
+
+auth:
+  # 仅本地/联调环境开启固定验证码 123456，生产必须为 false。
+  devSmsCode: true
+
+audit:
+  enabled: true
+
+metrics:
+  enabled: true
+
+lifecycle:
+  enabled: false
+  advanceCron: "0 0 2 * * *"
+  archiveCron: "0 0 3 * * *"

@@ -7,10 +7,12 @@
 | `domain/` | 状态机与权限码 |
 | `db/` | 表结构、可执行 DDL、旧库映射 |
 | `inventory/` | 旧平台路由与能力清单 |
-| `exec/` | 执行计划与验收报告：M1 `EXEC-PLAN.md` / `ACCEPTANCE.md`；M2~M11 各自的 `EXEC-PLAN-M*.md` / `TASKS-M*.csv` / `ACCEPTANCE-M*.md` |
+| `exec/` | 执行计划与验收报告：M1 `EXEC-PLAN.md` / `ACCEPTANCE.md`；M2~M13 各自的 `EXEC-PLAN-M*.md` / `TASKS-M*.csv` / `ACCEPTANCE-M*.md` |
 | `customer-confirmations.md` | 开工前需客户确认的 9 项 |
 
 ## 常用回归
+
+一键回归：`.\scripts\check.ps1`（Windows）或 `make check`（Unix）。
 
 ```powershell
 $env:PYTHONIOENCODING="utf-8"
@@ -18,6 +20,7 @@ python tools/openapi/validate.py
 python tools/openapi/check_examples.py
 python tools/openapi/check_capabilities.py
 python tools/db/gen_schema.py
+python tools/db/gen_schema_from_ddl.py --check
 python tools/db/check_ddl.py
 python tools/domain/check_permissions.py
 python tools/exec/check_routes.py

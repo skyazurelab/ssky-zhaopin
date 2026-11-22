@@ -1,0 +1,13 @@
+.git
+.gitignore
+.claude
+.tmp
+tmp_*
+**/node_modules
+sdk/ts/node_modules
+server/logs
+server/data
+data
+*.exe
+*.log
+coverage.out

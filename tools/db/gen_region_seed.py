@@ -66,6 +66,10 @@ def main() -> None:
             rows.append((ccode, city["name"], 2, pcode, pcode, ccode, ci))
             for di, area in enumerate(city.get("children") or [], start=1):
                 acode = six(area["code"], 3)
+                # 不设区的地级市（如东莞、中山）源数据会把城市自身列为一个区县，
+                # 与市级 code 重复，置入唯一键 region.uk_code 会冲突，直接跳过。
+                if acode == ccode:
+                    continue
                 rows.append((acode, area["name"], 3, ccode, pcode, ccode, di))
 
     counts = (sum(1 for r in rows if r[2] == 1), sum(1 for r in rows if r[2] == 2),
