@@ -1,0 +1,8 @@
+id,title,domain,contract_file,endpoints,depends_on,writeset,mode,est_person_days,gate,status,acceptance
+M4-T1,行政区划域,catalog,catalog.yaml,1,-,server/api/v1/catalog/**|server/internal/modules/catalog/**|server/internal/repository/catalog/**|server/internal/model/region.go,串行,1.5,G4-a,done,GET /api/v1/regions 匿名可读返回三层；CitiesByCodes 改查 region 表且测试种子同步
+M4-T2,权限细粒度,platform,admin-users.yaml,0,-,server/internal/middleware/permission.go|server/internal/repository/permission/**|server/internal/authn/**,并行,2,G4-b,done,permission_json 判定 fail closed；通配放行；SetPermissionResolver 可注入；/me 顺序不变
+M4-T3,职位软删 90 天,job-posts,job-posts.yaml,0,-,docs/db/ddl/003_tenant.sql|tools/db/gen_schema.py|server/hack/purge/**,并行,1.5,G4-c,done,deleted_at 列与索引到位；purge 跳过有投递职位；探针自动切软删
+M4-T4,目录与收藏,catalog,catalog.yaml,9,M4-T1,server/api/v1/catalog/**|server/internal/modules/catalog/**|server/internal/repository/catalog/**,串行,5,G4-d,done,10 端点（含区划）全部接通且 24 例测试全绿；收藏幂等且 total 与列表同条件；字典替换单事务原子
+M4-T5,首页聚合,home,home.yaml,1,M4-T4,server/api/v1/home/**|server/internal/modules/home/**,串行,2.5,G4-e,done,单请求返回 6 区块；缺表区块写入 degraded；区块 800ms 降级；匿名路由支持可选登录态
+M4-T6,企业域,companies,companies.yaml,16,M4-T2|M4-T4,server/api/v1/companies/**|server/internal/modules/company/**|server/internal/repository/company/**,串行,9,G4-f,done,16 端点接通且 16 例测试全绿；跨租户 404；主账号不可停用
+M4-T7,验收,docs,catalog.yaml|home.yaml|companies.yaml,27,M4-T1|M4-T2|M4-T3|M4-T4|M4-T5|M4-T6,docs/exec/ACCEPTANCE-M4.md|tools/exec/check_routes.py,串行,1.5,G4-g,done,check_routes 默认域含 catalog/home/companies 且缺失 0（契约外仅 files 2 条历史项）；四脚本 0 问题

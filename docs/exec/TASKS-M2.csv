@@ -1,0 +1,6 @@
+id,title,domain,contract_file,endpoints,depends_on,writeset,mode,est_person_days,gate,acceptance
+M2-T1,文件上传域,files,files.yaml,5,-,server/api/v1/files/**|server/internal/modules/files/**|server/internal/repository/file/**|server/internal/storage/**,串行,2.5,G3-a,5 端点接通且 10 例测试全绿；object_key 含租户前缀
+M2-T2,简历域,resumes,resumes.yaml,14,M2-T1,server/api/v1/resumes/**|server/internal/modules/resume/**|server/internal/repository/resume/**,串行,4,G3-a,14 端点接通且 10 例测试全绿；跨租户一律 404
+M2-T3,投递域,applications,applications.yaml,9,M2-T2,server/api/v1/applications/**|server/internal/modules/application/**|server/internal/repository/application/**,并行,3.5,G3-b,9 端点接通且 10 例测试全绿；每次迁移恰有一条 job_apply_log
+M2-T4,面试域,interviews,interviews.yaml,11,M2-T3,server/api/v1/interviews/**|server/internal/modules/interview/**|server/internal/repository/interview/**,串行,3.5,G3-c,11 端点接通且 9 例测试全绿；改期后旧记录为 cancelled
+M2-T5,验收,docs,"resumes.yaml|applications.yaml|interviews.yaml|files.yaml",39,"M2-T1|M2-T2|M2-T3|M2-T4",docs/exec/ACCEPTANCE-M2.md,串行,1.5,G3-c,check_routes 缺失 0，契约外仅限已登记 4 条；7 条冒烟通过

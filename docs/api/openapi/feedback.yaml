@@ -1,0 +1,730 @@
+openapi: 3.1.0
+info:
+  title: 反馈与投诉接口
+  version: 1.0.0
+  description: |
+    反馈与投诉是两条独立工单，共用「提交 → 处理 → 结果」的生命周期，但处置动作不同：
+
+    - **反馈**（`feedback`）面向产品：功能建议、故障、体验问题，处理动作是回复与关闭；
+    - **投诉**（`complaints`）面向违规：虚假职位、诈骗、歧视、骚扰、侵权，处理动作是判定与处罚；
+    - 两者都要求登录后提交，限制每人每天 10 条，超限返回 429；
+    - 投诉支持匿名，匿名时企业/被投诉方看不到提交人，平台仍保留真实身份用于核实；
+    - 证据图片走文件服务，只接受已上传的 HTTPS 地址，最多 9 张；
+    - 处理结果对提交人可见，内部备注不下发。
+
+    投诉状态机：
+
+    ```
+    pending ──handle──> upheld（成立，执行处罚）
+       │                   │
+       └──handle──> rejected（不成立）
+       │
+       └──close──> closed（重复/无效，合并处理）
+    ```
+
+    处罚力度由 `penalty` 表达，执行后写审计；同一目标 30 天内被判定成立 3 次，
+    平台侧会收到升级提醒，但不会自动封禁。
+servers:
+  - url: https://{tenantHost}
+    variables:
+      tenantHost:
+        default: demo.example.com
+        description: 租户域名
+security:
+  - bearerAuth: []
+tags:
+  - name: C 端反馈
+  - name: C 端投诉
+  - name: 租户后台反馈
+  - name: 租户后台投诉
+
+paths:
+  /api/v1/feedback:
+    get:
+      tags: [C 端反馈]
+      operationId: apiListFeedback
+      summary: 我的反馈
+      description: 按创建时间倒序，只返回当前账号提交的记录。
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/FeedbackStatus' }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/FeedbackPageOK' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+    post:
+      tags: [C 端反馈]
+      operationId: apiCreateFeedback
+      summary: 提交反馈
+      description: |
+        提交后状态为 `pending`，客服通常在 1 个工作日内回复。
+        同一账号 24 小时内最多 10 条，超过返回 429。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FeedbackCreateRequest' }
+            example:
+              type: bug
+              content: "职位详情页点击投递后一直转圈，重试也不行"
+              images: ["https://cdn.example.com/feedback/20261120-1.jpg"]
+              contact: "13800138000"
+              page_url: "/job/9001"
+              app_version: "2.8.1"
+              device: "iPhone 15 / iOS 18.2"
+      responses:
+        '201': { $ref: '#/components/responses/FeedbackCreated' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /api/v1/feedback/{id}:
+    get:
+      tags: [C 端反馈]
+      operationId: apiGetFeedback
+      summary: 反馈详情
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/FeedbackOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+
+  /admin/v1/feedback:
+    get:
+      tags: [租户后台反馈]
+      operationId: adminListFeedback
+      summary: 反馈列表
+      description: 支持按类型、状态、关键词与时间筛选；`sla_breached=true` 只看超时未回复。
+      parameters:
+        - name: type
+          in: query
+          schema: { $ref: '#/components/schemas/FeedbackType' }
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/FeedbackStatus' }
+        - name: keyword
+          in: query
+          schema: { type: string, maxLength: 50 }
+        - name: sla_breached
+          in: query
+          schema: { type: boolean }
+        - name: created_from
+          in: query
+          schema: { type: string, format: date-time }
+        - name: created_to
+          in: query
+          schema: { type: string, format: date-time }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/AdminFeedbackPageOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+      x-permission: feedback.list
+
+  /admin/v1/feedback/{id}:
+    get:
+      tags: [租户后台反馈]
+      operationId: adminGetFeedback
+      summary: 反馈详情
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/FeedbackOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+      x-permission: feedback.list
+
+  /admin/v1/feedback/{id}/reply:
+    post:
+      tags: [租户后台反馈]
+      operationId: adminReplyFeedback
+      summary: 回复反馈
+      description: 回复后状态置为 `resolved`；需要再次跟进时保持 `processing`。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FeedbackReplyRequest' }
+            example:
+              reply: "已修复，请更新到 2.8.2 后重试"
+              status: resolved
+              internal_note: "客户端投递按钮重复绑定导致"
+      responses:
+        '200': { $ref: '#/components/responses/FeedbackOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: feedback.reply
+  /api/v1/complaints:
+    get:
+      tags: [C 端投诉]
+      operationId: apiListComplaints
+      summary: 我的投诉
+      description: 只返回当前账号提交的记录；匿名投诉也不会在此处隐藏本人。
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/ComplaintStatus' }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/ComplaintPageOK' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+    post:
+      tags: [C 端投诉]
+      operationId: apiCreateComplaint
+      summary: 提交投诉
+      description: |
+        `target_type` + `target_id` 定位被投诉对象；同一对象 7 天内重复投诉会合并到首条。
+        `anonymous=true` 时对被投诉方隐藏身份，但平台仍可追溯。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ComplaintCreateRequest' }
+            example:
+              target_type: job_post
+              target_id: "9001"
+              reason: fake_job
+              description: "职位描述与实际工作不符，面试地点在居民楼，要求先交培训费"
+              evidence_urls: ["https://cdn.example.com/complaint/20261120-1.jpg"]
+              contact: "13800138000"
+              anonymous: true
+      responses:
+        '201': { $ref: '#/components/responses/ComplaintCreated' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /api/v1/complaints/{id}:
+    get:
+      tags: [C 端投诉]
+      operationId: apiGetComplaint
+      summary: 投诉进度
+      description: 返回处理状态与对外结果；内部备注与操作人不返回。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/ComplaintOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+
+  /admin/v1/complaints:
+    get:
+      tags: [租户后台投诉]
+      operationId: adminListComplaints
+      summary: 投诉列表
+      parameters:
+        - name: target_type
+          in: query
+          schema: { $ref: '#/components/schemas/ComplaintTargetType' }
+        - name: target_id
+          in: query
+          schema: { type: string, maxLength: 40 }
+        - name: reason
+          in: query
+          schema: { $ref: '#/components/schemas/ComplaintReason' }
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/ComplaintStatus' }
+        - name: created_from
+          in: query
+          schema: { type: string, format: date-time }
+        - name: created_to
+          in: query
+          schema: { type: string, format: date-time }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/AdminComplaintPageOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+      x-permission: complaint.list
+
+  /admin/v1/complaints/{id}:
+    get:
+      tags: [租户后台投诉]
+      operationId: adminGetComplaint
+      summary: 投诉详情
+      description: 返回真实提交人（即使匿名）与历史同类投诉次数，供判定参考。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/AdminComplaintOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+      x-permission: complaint.list
+
+  /admin/v1/complaints/{id}/handle:
+    post:
+      tags: [租户后台投诉]
+      operationId: adminHandleComplaint
+      summary: 处理投诉
+      description: |
+        `result=upheld` 时必须选择 `penalty` 并执行；`result=rejected` 时处罚为 `none`。
+        处理完成写入审计，并按结果通知投诉人与被投诉方（匿名不通知投诉人身份）。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ComplaintHandleRequest' }
+            example:
+              result: upheld
+              penalty: offline_job
+              note: "核实职位含收费培训，已下线并扣减信用分"
+              notify: true
+      responses:
+        '200': { $ref: '#/components/responses/ComplaintOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: complaint.handle
+components:
+  schemas:
+    FeedbackType:
+      type: string
+      enum: [suggestion, bug, experience, other]
+
+    FeedbackStatus:
+      type: string
+      enum: [pending, processing, resolved, closed]
+
+    Feedback:
+      type: object
+      required: [id, type, content, status, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        type: { $ref: '#/components/schemas/FeedbackType' }
+        content: { type: string }
+        images:
+          type: array
+          maxItems: 9
+          items: { type: string, format: uri }
+        contact: { type: [string, "null"] }
+        page_url: { type: [string, "null"] }
+        app_version: { type: [string, "null"] }
+        device: { type: [string, "null"] }
+        status: { $ref: '#/components/schemas/FeedbackStatus' }
+        reply: { type: [string, "null"], description: 对用户可见的回复 }
+        replied_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+
+    AdminFeedback:
+      allOf:
+        - $ref: '#/components/schemas/Feedback'
+        - type: object
+          properties:
+            user: { $ref: './components.yaml#/components/schemas/UserSummary' }
+            internal_note: { type: [string, "null"] }
+            sla_breached: { type: boolean }
+
+    FeedbackCreateRequest:
+      type: object
+      required: [type, content]
+      properties:
+        type: { $ref: '#/components/schemas/FeedbackType' }
+        content: { type: string, minLength: 5, maxLength: 2000 }
+        images:
+          type: array
+          maxItems: 9
+          items: { type: string, format: uri }
+        contact: { type: string, maxLength: 100 }
+        page_url: { type: string, maxLength: 500 }
+        app_version: { type: string, maxLength: 40 }
+        device: { type: string, maxLength: 100 }
+
+    FeedbackReplyRequest:
+      type: object
+      required: [reply]
+      properties:
+        reply: { type: string, minLength: 1, maxLength: 2000 }
+        status:
+          allOf:
+            - $ref: '#/components/schemas/FeedbackStatus'
+          default: resolved
+        internal_note: { type: string, maxLength: 1000 }
+
+    ComplaintTargetType:
+      type: string
+      enum: [job_post, company, user, article, message]
+
+    ComplaintReason:
+      type: string
+      enum: [fake_job, fraud, discrimination, harassment, privacy, spam, other]
+
+    ComplaintStatus:
+      type: string
+      enum: [pending, processing, upheld, rejected, closed]
+
+    ComplaintPenalty:
+      type: string
+      enum: [none, warning, offline_job, disable_company, ban_user]
+
+    Complaint:
+      type: object
+      required: [id, target_type, target_id, reason, description, status, anonymous, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        target_type: { $ref: '#/components/schemas/ComplaintTargetType' }
+        target_id: { type: string }
+        target_title: { type: [string, "null"], description: 被投诉对象快照标题 }
+        reason: { $ref: '#/components/schemas/ComplaintReason' }
+        description: { type: string }
+        evidence_urls:
+          type: array
+          maxItems: 9
+          items: { type: string, format: uri }
+        contact: { type: [string, "null"] }
+        anonymous: { type: boolean }
+        status: { $ref: '#/components/schemas/ComplaintStatus' }
+        result: { type: [string, "null"], enum: [upheld, rejected, null], description: 对外判定结果 }
+        penalty: { oneOf: [{ $ref: '#/components/schemas/ComplaintPenalty' }, { type: "null" }] }
+        handled_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+
+    AdminComplaint:
+      allOf:
+        - $ref: '#/components/schemas/Complaint'
+        - type: object
+          properties:
+            submitter: { $ref: './components.yaml#/components/schemas/UserSummary' }
+            note: { type: [string, "null"], description: 内部处理备注 }
+            same_target_count: { type: integer, minimum: 0, description: 同一对象近 90 天投诉次数 }
+
+    ComplaintCreateRequest:
+      type: object
+      required: [target_type, target_id, reason, description]
+      properties:
+        target_type: { $ref: '#/components/schemas/ComplaintTargetType' }
+        target_id: { type: string, maxLength: 40 }
+        reason: { $ref: '#/components/schemas/ComplaintReason' }
+        description: { type: string, minLength: 10, maxLength: 2000 }
+        evidence_urls:
+          type: array
+          maxItems: 9
+          items: { type: string, format: uri }
+        contact: { type: string, maxLength: 100 }
+        anonymous: { type: boolean, default: false }
+
+    ComplaintHandleRequest:
+      type: object
+      required: [result, penalty, note]
+      properties:
+        result: { type: string, enum: [upheld, rejected] }
+        penalty: { $ref: '#/components/schemas/ComplaintPenalty' }
+        note: { type: string, minLength: 2, maxLength: 1000 }
+        notify: { type: boolean, default: true }
+    FeedbackPageEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list, page, page_size]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/Feedback' }
+                total: { type: integer, minimum: 0 }
+                page: { type: integer, minimum: 1 }
+                page_size: { type: integer, minimum: 1, maximum: 100 }
+
+    FeedbackEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/Feedback' }
+
+    AdminFeedbackPageEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list, page, page_size]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/AdminFeedback' }
+                total: { type: integer, minimum: 0 }
+                page: { type: integer, minimum: 1 }
+                page_size: { type: integer, minimum: 1, maximum: 100 }
+
+    AdminFeedbackEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/AdminFeedback' }
+
+    ComplaintPageEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list, page, page_size]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/Complaint' }
+                total: { type: integer, minimum: 0 }
+                page: { type: integer, minimum: 1 }
+                page_size: { type: integer, minimum: 1, maximum: 100 }
+
+    ComplaintEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/Complaint' }
+
+    AdminComplaintPageEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list, page, page_size]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/AdminComplaint' }
+                total: { type: integer, minimum: 0 }
+                page: { type: integer, minimum: 1 }
+                page_size: { type: integer, minimum: 1, maximum: 100 }
+
+    AdminComplaintEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/AdminComplaint' }
+
+  responses:
+    FeedbackPageOK:
+      description: 我的反馈分页列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/FeedbackPageEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 301
+                  type: bug
+                  content: "职位详情页点击投递后一直转圈，重试也不行"
+                  images: ["https://cdn.example.com/feedback/20261120-1.jpg"]
+                  contact: "13800138000"
+                  page_url: "/job/9001"
+                  app_version: "2.8.1"
+                  device: "iPhone 15 / iOS 18.2"
+                  status: resolved
+                  reply: "已修复，请更新到 2.8.2 后重试"
+                  replied_at: "2026-11-20T16:00:00+08:00"
+                  created_at: "2026-11-20T15:30:00+08:00"
+              total: 1
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    FeedbackOK:
+      description: 反馈详情
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/FeedbackEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 301
+              type: bug
+              content: "职位详情页点击投递后一直转圈，重试也不行"
+              images: ["https://cdn.example.com/feedback/20261120-1.jpg"]
+              contact: "13800138000"
+              page_url: "/job/9001"
+              app_version: "2.8.1"
+              device: "iPhone 15 / iOS 18.2"
+              status: resolved
+              reply: "已修复，请更新到 2.8.2 后重试"
+              replied_at: "2026-11-20T16:00:00+08:00"
+              created_at: "2026-11-20T15:30:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    FeedbackCreated:
+      description: 反馈已提交
+      headers:
+        Location:
+          schema: { type: string }
+          description: 如 /api/v1/feedback/301
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/FeedbackEnvelope' }
+
+    AdminFeedbackPageOK:
+      description: 后台反馈分页列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AdminFeedbackPageEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 301
+                  type: bug
+                  content: "职位详情页点击投递后一直转圈，重试也不行"
+                  images: ["https://cdn.example.com/feedback/20261120-1.jpg"]
+                  contact: "13800138000"
+                  page_url: "/job/9001"
+                  app_version: "2.8.1"
+                  device: "iPhone 15 / iOS 18.2"
+                  status: pending
+                  reply: null
+                  replied_at: null
+                  created_at: "2026-11-20T15:30:00+08:00"
+                  user: { id: 8801, nickname: "王五", mobile_masked: "138****8001" }
+                  internal_note: null
+                  sla_breached: false
+              total: 1
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"
+    ComplaintPageOK:
+      description: 我的投诉分页列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ComplaintPageEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 401
+                  target_type: job_post
+                  target_id: "9001"
+                  target_title: "高级 Go 后端工程师"
+                  reason: fake_job
+                  description: "职位描述与实际工作不符，面试地点在居民楼，要求先交培训费"
+                  evidence_urls: ["https://cdn.example.com/complaint/20261120-1.jpg"]
+                  contact: "13800138000"
+                  anonymous: true
+                  status: upheld
+                  result: upheld
+                  penalty: offline_job
+                  handled_at: "2026-11-20T17:00:00+08:00"
+                  created_at: "2026-11-20T16:20:00+08:00"
+              total: 1
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    ComplaintOK:
+      description: 投诉详情与进度
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ComplaintEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 401
+              target_type: job_post
+              target_id: "9001"
+              target_title: "高级 Go 后端工程师"
+              reason: fake_job
+              description: "职位描述与实际工作不符，面试地点在居民楼，要求先交培训费"
+              evidence_urls: ["https://cdn.example.com/complaint/20261120-1.jpg"]
+              contact: "13800138000"
+              anonymous: true
+              status: upheld
+              result: upheld
+              penalty: offline_job
+              handled_at: "2026-11-20T17:00:00+08:00"
+              created_at: "2026-11-20T16:20:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    ComplaintCreated:
+      description: 投诉已提交
+      headers:
+        Location:
+          schema: { type: string }
+          description: 如 /api/v1/complaints/401
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ComplaintEnvelope' }
+
+    AdminComplaintPageOK:
+      description: 后台投诉分页列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AdminComplaintPageEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 401
+                  target_type: job_post
+                  target_id: "9001"
+                  target_title: "高级 Go 后端工程师"
+                  reason: fake_job
+                  description: "职位描述与实际工作不符，面试地点在居民楼，要求先交培训费"
+                  evidence_urls: ["https://cdn.example.com/complaint/20261120-1.jpg"]
+                  contact: "13800138000"
+                  anonymous: true
+                  status: pending
+                  result: null
+                  penalty: null
+                  handled_at: null
+                  created_at: "2026-11-20T16:20:00+08:00"
+                  submitter: { id: 8801, nickname: "王五", mobile_masked: "138****8001" }
+                  note: null
+                  same_target_count: 2
+              total: 1
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    AdminComplaintOK:
+      description: 后台投诉详情
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AdminComplaintEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 401
+              target_type: job_post
+              target_id: "9001"
+              target_title: "高级 Go 后端工程师"
+              reason: fake_job
+              description: "职位描述与实际工作不符，面试地点在居民楼，要求先交培训费"
+              evidence_urls: ["https://cdn.example.com/complaint/20261120-1.jpg"]
+              contact: "13800138000"
+              anonymous: true
+              status: upheld
+              result: upheld
+              penalty: offline_job
+              handled_at: "2026-11-20T17:00:00+08:00"
+              created_at: "2026-11-20T16:20:00+08:00"
+              submitter: { id: 8801, nickname: "王五", mobile_masked: "138****8001" }
+              note: "核实职位含收费培训，已下线并扣减信用分"
+              same_target_count: 2
+            trace_id: "01J8X6R5T9WQ3M2N"

@@ -1,0 +1,481 @@
+openapi: 3.1.0
+info:
+  title: 招聘会接口
+  version: 1.0.0
+  description: |
+    线上/线下招聘会，C 端浏览与报名，后台维护场次与报名名单。
+
+    - `status` 只有 `draft / published / ended / cancelled`，`ongoing` 由客户端按时间推导，不落库；
+    - 只有 `published` 且未过报名截止时间的场次可报名；
+    - 同一用户对同一场次重复报名返回已有记录（200），不报错、不重复占位；
+    - 取消报名是幂等操作，已取消再调用仍返回 204；
+    - 报名可关联简历，未登录用户不能报名；
+    - 企业参展由后台代录，`source=admin`，不开放企业自助报名；
+    - 场次结束后自动置为 `ended`，由定时任务执行。
+
+    场次状态：
+
+    ```
+    draft ──publish──> published ──end──> ended
+       │                   │
+       └──cancel──> cancelled <──cancel──┘
+    ```
+servers:
+  - url: https://{tenantHost}
+    variables:
+      tenantHost:
+        default: demo.example.com
+        description: 租户域名
+security:
+  - bearerAuth: []
+tags:
+  - name: C 端招聘会
+  - name: 租户后台招聘会
+
+paths:
+  /api/v1/job-fairs:
+    get:
+      tags: [C 端招聘会]
+      operationId: apiListJobFairs
+      summary: 招聘会列表
+      description: 只返回 `published/ended`；`upcoming=true` 只看未开始，按开始时间升序。
+      security:
+        - bearerAuth: []
+        - {}
+      parameters:
+        - name: type
+          in: query
+          schema: { $ref: '#/components/schemas/JobFairType' }
+        - name: city
+          in: query
+          schema: { type: string, maxLength: 30 }
+        - name: upcoming
+          in: query
+          schema: { type: boolean, default: false }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/JobFairPageOK' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /api/v1/job-fairs/{id}:
+    get:
+      tags: [C 端招聘会]
+      operationId: apiGetJobFair
+      summary: 招聘会详情
+      description: 含场次信息、参展企业数与职位数；登录后额外返回 `my_signup`。
+      security:
+        - bearerAuth: []
+        - {}
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/JobFairDetailOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+
+  /api/v1/job-fairs/{id}/signup:
+    post:
+      tags: [C 端招聘会]
+      operationId: apiSignupJobFair
+      summary: 报名招聘会
+      description: |
+        已报名返回 200 与已有记录；首次报名返回 201。
+        名额已满、已截止或场次不可报名时返回 422。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/JobFairSignupRequest' }
+            example:
+              name: "王五"
+              phone: "13800138000"
+              resume_id: 501
+      responses:
+        '201': { $ref: '#/components/responses/JobFairSignupCreated' }
+        '200': { $ref: '#/components/responses/JobFairSignupOK' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+    delete:
+      tags: [C 端招聘会]
+      operationId: apiCancelJobFairSignup
+      summary: 取消报名
+      description: 幂等；未报名也返回 204。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '204': { description: 已取消 }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+  /admin/v1/job-fairs:
+    get:
+      tags: [租户后台招聘会]
+      operationId: adminListJobFairs
+      summary: 招聘会列表（后台）
+      description: 含草稿与已取消场次，按开始时间倒序。
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/JobFairStatus' }
+        - name: type
+          in: query
+          schema: { $ref: '#/components/schemas/JobFairType' }
+        - name: keyword
+          in: query
+          schema: { type: string, maxLength: 50 }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/AdminJobFairPageOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+      x-permission: job_fair.read
+    post:
+      tags: [租户后台招聘会]
+      operationId: adminCreateJobFair
+      summary: 新建招聘会
+      description: 默认 `draft`；确认时间、场地与报名规则后再发布。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/JobFairUpsertRequest' }
+            example:
+              title: "2026 金秋线上招聘会"
+              type: online
+              city: "杭州"
+              start_at: "2026-12-01T09:00:00+08:00"
+              end_at: "2026-12-01T18:00:00+08:00"
+              signup_deadline: "2026-11-30T18:00:00+08:00"
+              capacity: 2000
+              cover_url: "https://cdn.example.com/fair/2026-autumn.jpg"
+              description: "## 参会说明\n\n本次招聘会覆盖互联网、制造、零售三大行业。"
+      responses:
+        '201': { $ref: '#/components/responses/JobFairCreated' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: job_fair.create
+
+  /admin/v1/job-fairs/{id}:
+    get:
+      tags: [租户后台招聘会]
+      operationId: adminGetJobFair
+      summary: 招聘会详情（后台）
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/JobFairDetailOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+      x-permission: job_fair.read
+    patch:
+      tags: [租户后台招聘会]
+      operationId: adminUpdateJobFair
+      summary: 修改招聘会
+      description: |
+        `status` 只允许合法迁移：`draft → published`、`published → ended/cancelled`。
+        已结束场次不可再改时间与报名规则。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/JobFairUpsertRequest' }
+            example:
+              status: published
+      responses:
+        '200': { $ref: '#/components/responses/JobFairDetailOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: job_fair.update
+
+  /admin/v1/job-fairs/{id}/signups:
+    get:
+      tags: [租户后台招聘会]
+      operationId: adminListJobFairSignups
+      summary: 报名名单
+      description: 按报名时间倒序；可导出为任务，不在本接口直接返回文件。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/JobFairSignupStatus' }
+        - name: source
+          in: query
+          schema: { type: string, enum: [user, admin] }
+        - name: keyword
+          in: query
+          description: 姓名或手机号
+          schema: { type: string, maxLength: 30 }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/JobFairSignupPageOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+      x-permission: job_fair.read
+components:
+  schemas:
+    JobFairType:
+      type: string
+      enum: [online, offline, hybrid]
+
+    JobFairStatus:
+      type: string
+      enum: [draft, published, ended, cancelled]
+
+    JobFairSummary:
+      type: object
+      required: [id, title, type, start_at, end_at, status]
+      properties:
+        id: { type: integer, format: int64 }
+        title: { type: string }
+        type: { $ref: '#/components/schemas/JobFairType' }
+        city: { type: [string, "null"] }
+        venue: { type: [string, "null"] }
+        start_at: { type: string, format: date-time }
+        end_at: { type: string, format: date-time }
+        signup_deadline: { type: [string, "null"], format: date-time }
+        cover_url: { type: [string, "null"], format: uri }
+        company_count: { type: integer, minimum: 0 }
+        job_count: { type: integer, minimum: 0 }
+        status: { $ref: '#/components/schemas/JobFairStatus' }
+
+    JobFair:
+      allOf:
+        - $ref: '#/components/schemas/JobFairSummary'
+        - type: object
+          required: [description, signup_count, created_at, updated_at]
+          properties:
+            description: { type: string, description: Markdown 正文 }
+            capacity: { type: [integer, "null"], minimum: 0 }
+            signup_count: { type: integer, minimum: 0 }
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
+
+    JobFairSignupStatus:
+      type: string
+      enum: [pending, confirmed, checked_in, cancelled, rejected]
+
+    JobFairSignup:
+      type: object
+      required: [id, fair_id, name, phone, status, source, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        fair_id: { type: integer, format: int64 }
+        user: { $ref: './components.yaml#/components/schemas/UserSummary' }
+        name: { type: string }
+        phone: { type: string }
+        resume_id: { type: [integer, "null"], format: int64 }
+        status: { $ref: '#/components/schemas/JobFairSignupStatus' }
+        source: { type: string, enum: [user, admin] }
+        created_at: { type: string, format: date-time }
+
+    JobFairDetail:
+      allOf:
+        - $ref: '#/components/schemas/JobFair'
+        - type: object
+          properties:
+            my_signup: { oneOf: [{ $ref: '#/components/schemas/JobFairSignup' }, { type: "null" }] }
+
+    JobFairUpsertRequest:
+      type: object
+      properties:
+        title: { type: string, minLength: 2, maxLength: 100 }
+        type: { $ref: '#/components/schemas/JobFairType' }
+        city: { type: string, maxLength: 30 }
+        venue: { type: string, maxLength: 200, description: 线下/混合场次的举办地点 }
+        start_at: { type: string, format: date-time }
+        end_at: { type: string, format: date-time }
+        signup_deadline: { type: [string, "null"], format: date-time }
+        capacity: { type: [integer, "null"], minimum: 1, description: null 表示不限 }
+        cover_url: { type: string, format: uri }
+        description: { type: string, maxLength: 50000 }
+        status: { $ref: '#/components/schemas/JobFairStatus' }
+
+    JobFairSignupRequest:
+      type: object
+      required: [name, phone]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 30 }
+        phone: { type: string, pattern: '^1[3-9]\d{9}$' }
+        resume_id: { type: integer, format: int64 }
+    JobFairPageEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list, page, page_size]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/JobFairSummary' }
+                total: { type: integer, minimum: 0 }
+                page: { type: integer, minimum: 1 }
+                page_size: { type: integer, minimum: 1, maximum: 100 }
+
+    JobFairDetailEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/JobFairDetail' }
+
+    JobFairEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/JobFair' }
+
+    JobFairSignupEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/JobFairSignup' }
+
+    JobFairSignupPageEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list, page, page_size]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/JobFairSignup' }
+                total: { type: integer, minimum: 0 }
+                page: { type: integer, minimum: 1 }
+                page_size: { type: integer, minimum: 1, maximum: 100 }
+
+  responses:
+    JobFairPageOK:
+      description: 招聘会分页列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/JobFairPageEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 21
+                  title: "2026 金秋线上招聘会"
+                  type: online
+                  city: "杭州"
+                  venue: null
+                  start_at: "2026-12-01T09:00:00+08:00"
+                  end_at: "2026-12-01T18:00:00+08:00"
+                  signup_deadline: "2026-11-30T18:00:00+08:00"
+                  cover_url: "https://cdn.example.com/fair/2026-autumn.jpg"
+                  company_count: 86
+                  job_count: 420
+                  status: published
+              total: 1
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    JobFairDetailOK:
+      description: 招聘会详情
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/JobFairDetailEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 21
+              title: "2026 金秋线上招聘会"
+              type: online
+              city: "杭州"
+              venue: null
+              start_at: "2026-12-01T09:00:00+08:00"
+              end_at: "2026-12-01T18:00:00+08:00"
+              signup_deadline: "2026-11-30T18:00:00+08:00"
+              cover_url: "https://cdn.example.com/fair/2026-autumn.jpg"
+              company_count: 86
+              job_count: 420
+              status: published
+              description: "## 参会说明\n\n本次招聘会覆盖互联网、制造、零售三大行业。"
+              capacity: 2000
+              signup_count: 1532
+              created_at: "2026-11-01T10:00:00+08:00"
+              updated_at: "2026-11-15T10:00:00+08:00"
+              my_signup: null
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    JobFairCreated:
+      description: 招聘会已创建
+      headers:
+        Location:
+          schema: { type: string }
+          description: 如 /admin/v1/job-fairs/22
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/JobFairEnvelope' }
+
+    JobFairSignupCreated:
+      description: 报名成功
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/JobFairSignupEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 8801
+              fair_id: 21
+              user: { id: 501, nickname: "王五", mobile_masked: "138****0001" }
+              name: "王五"
+              phone: "13800138000"
+              resume_id: 501
+              status: confirmed
+              source: user
+              created_at: "2026-11-20T18:00:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    JobFairSignupOK:
+      description: 已报名，返回已有记录
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/JobFairSignupEnvelope' }
+
+    JobFairSignupPageOK:
+      description: 报名名单
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/JobFairSignupPageEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 8801
+                  fair_id: 21
+                  user: { id: 501, nickname: "王五", mobile_masked: "138****0001" }
+                  name: "王五"
+                  phone: "13800138000"
+                  resume_id: 501
+                  status: confirmed
+                  source: user
+                  created_at: "2026-11-20T18:00:00+08:00"
+              total: 1
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    AdminJobFairPageOK:
+      description: 后台招聘会分页列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/JobFairPageEnvelope' }

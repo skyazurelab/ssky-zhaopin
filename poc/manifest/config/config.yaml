@@ -1,0 +1,8 @@
+server:
+  address: ":8000"
+  dumpRouterMap: false
+
+database:
+  default:
+    link: "sqlite::@file(./data/poc.db)"
+    debug: false

@@ -1,0 +1,489 @@
+openapi: 3.1.0
+info:
+  title: 会话接口
+  version: 1.0.0
+  description: |
+    求职者与企业 HR 的一对一会话。C 端与企业端是同一套数据结构，只是`peer`方向相反：
+    C 端看到企业，企业端看到候选人。
+
+    - 消息列表用游标分页（`cursor` + `limit`），避免新消息插入导致翻页重复；
+    - 发送消息带 `client_msg_id`，弱网重试由服务端去重，返回同一条消息；
+    - `POST /conversations` 发起会话有前置条件：C 端需已投递该企业，企业端需候选人投递过本企业或简历公开；
+      重复发起返回已有会话（200，`reused=true`），不报错。
+
+    会话不做租户间隔离之外的额外权限：`peer` 与 `job` 都必须属于当前租户。
+servers:
+  - url: https://{tenantHost}
+    variables:
+      tenantHost:
+        default: demo.example.com
+        description: 租户域名
+security:
+  - bearerAuth: []
+tags:
+  - name: C 端会话
+  - name: 企业端会话
+
+paths:
+  /api/v1/conversations:
+    get:
+      tags: [C 端会话]
+      operationId: apiListConversations
+      summary: 会话列表
+      description: 按最后消息时间倒序，返回对方摘要、关联职位、最后一条消息与未读数。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/ConversationListOK' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+    post:
+      tags: [C 端会话]
+      operationId: apiOpenConversation
+      summary: 发起会话
+      description: 已存在同企业同职位的会话时直接返回（200，`reused=true`），不重复创建。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OpenConversationRequest' }
+            example: { company_id: 12, job_id: 9001 }
+      responses:
+        '201': { $ref: '#/components/responses/ConversationCreated' }
+        '200': { $ref: '#/components/responses/ConversationCreated' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /api/v1/conversations/unread-count:
+    get:
+      tags: [C 端会话]
+      operationId: apiConversationUnreadCount
+      summary: 会话未读数
+      description: 供 Tab 角标轮询，只返回总数与有未读的会话数。
+      responses:
+        '200': { $ref: '#/components/responses/UnreadCountOK' }
+
+  /api/v1/conversations/{id}/messages:
+    get:
+      tags: [C 端会话]
+      operationId: apiListMessages
+      summary: 消息历史
+      description: |
+        游标分页，默认返回最近 30 条；`cursor` 传上一页的 `next_cursor` 继续往前翻。
+        进入会话后可调用 `POST /read` 清未读。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 30 }
+      responses:
+        '200': { $ref: '#/components/responses/MessageListOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+    post:
+      tags: [C 端会话]
+      operationId: apiSendMessage
+      summary: 发送消息
+      description: |
+        `client_msg_id` 由客户端生成（UUID），同一会话内重复提交返回已存在的那条消息（200）。
+        `type=image|file` 时用 `file_id`，服务端校验文件归属与扫描状态。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SendMessageRequest' }
+            example: { type: text, content: "您好，方便约个时间聊聊吗？", client_msg_id: "1f6c2b9e-3f3a-4c55-9a1e-0d5a9f0f1b2c" }
+      responses:
+        '201': { $ref: '#/components/responses/MessageCreated' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /api/v1/conversations/{id}/read:
+    post:
+      tags: [C 端会话]
+      operationId: apiMarkConversationRead
+      summary: 标记会话已读
+      description: 幂等；可带 `through_message_id` 只清到某条消息之前的未读。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                through_message_id: { type: integer, format: int64 }
+      responses:
+        '204': { description: 已读 }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+
+  /company/v1/conversations:
+    get:
+      tags: [企业端会话]
+      operationId: companyListConversations
+      summary: 会话列表
+      description: 企业内共享：任成员回复后其他人可见；`assignee_id` 标记当前跟进人。
+      parameters:
+        - name: assignee_id
+          in: query
+          description: 按跟进人筛选，传 0 表示未分配
+          schema: { type: integer, format: int64, minimum: 0 }
+        - name: unread_only
+          in: query
+          schema: { type: boolean, default: false }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/CompanyConversationListOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+    post:
+      tags: [企业端会话]
+      operationId: companyOpenConversation
+      summary: 发起会话
+      description: |
+        仅可联系投递过本企业的候选人，或简历公开的候选人；按天限流（默认 50 次/账号）。
+        重复发起返回已有会话（200，`reused=true`）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OpenConversationRequest' }
+            example: { user_id: 37, job_id: 9001 }
+      responses:
+        '201': { $ref: '#/components/responses/ConversationCreated' }
+        '200': { $ref: '#/components/responses/ConversationCreated' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /company/v1/conversations/unread-count:
+    get:
+      tags: [企业端会话]
+      operationId: companyConversationUnreadCount
+      summary: 会话未读数
+      responses:
+        '200': { $ref: '#/components/responses/UnreadCountOK' }
+
+  /company/v1/conversations/{id}/messages:
+    get:
+      tags: [企业端会话]
+      operationId: companyListMessages
+      summary: 消息历史
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 30 }
+      responses:
+        '200': { $ref: '#/components/responses/MessageListOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+    post:
+      tags: [企业端会话]
+      operationId: companySendMessage
+      summary: 发送消息
+      description: 同 C 端，`client_msg_id` 去重；发送后自动把会话的跟进人设为当前账号。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SendMessageRequest' }
+      responses:
+        '201': { $ref: '#/components/responses/MessageCreated' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /company/v1/conversations/{id}/read:
+    post:
+      tags: [企业端会话]
+      operationId: companyMarkConversationRead
+      summary: 标记会话已读
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '204': { description: 已读 }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+
+components:
+  schemas:
+    ConversationPeer:
+      type: object
+      required: [type, id, name]
+      properties:
+        type:
+          type: string
+          enum: [user, company]
+        id: { type: integer, format: int64 }
+        name: { type: string, example: "Acme 科技" }
+        avatar_url: { type: [string, "null"], format: uri }
+        subtitle: { type: [string, "null"], description: 企业端显示岗位或城市，C 端显示行业 }
+
+    LastMessage:
+      type: object
+      required: [type, sent_at]
+      properties:
+        type: { $ref: '#/components/schemas/MessageType' }
+        preview: { type: string, description: 图片/文件显示占位文案 }
+        sent_at: { type: string, format: date-time }
+        sender_type:
+          type: string
+          enum: [self, peer, system]
+
+    ConversationSummary:
+      type: object
+      required: [id, peer, unread_count, updated_at]
+      properties:
+        id: { type: integer, format: int64 }
+        peer: { $ref: '#/components/schemas/ConversationPeer' }
+        job: { $ref: './applications.yaml#/components/schemas/JobRef' }
+        unreplied: { type: boolean, description: 对方最后发言且未回复 }
+        unread_count: { type: integer, minimum: 0 }
+        last_message: { $ref: '#/components/schemas/LastMessage' }
+        assignee:
+          type: [object, "null"]
+          description: 企业端跟进人，C 端为 null
+          properties:
+            company_user_id: { type: integer, format: int64 }
+            name: { type: string }
+        updated_at: { type: string, format: date-time }
+
+    MessageType:
+      type: string
+      enum: [text, image, file, system]
+
+    Message:
+      type: object
+      required: [id, conversation_id, type, sender_type, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        conversation_id: { type: integer, format: int64 }
+        type: { $ref: '#/components/schemas/MessageType' }
+        sender_type:
+          type: string
+          enum: [user, company, system]
+        sender:
+          type: object
+          properties:
+            id: { type: integer, format: int64 }
+            name: { type: string }
+            avatar_url: { type: [string, "null"], format: uri }
+        content: { type: [string, "null"], description: 文本内容或系统提示 }
+        file:
+          type: [object, "null"]
+          properties:
+            file_id: { type: integer, format: int64 }
+            url: { type: string, format: uri }
+            name: { type: string }
+            size: { type: integer, minimum: 0 }
+        client_msg_id: { type: [string, "null"], description: 客户端生成的幂等键 }
+        created_at: { type: string, format: date-time }
+
+    SendMessageRequest:
+      type: object
+      required: [type, client_msg_id]
+      properties:
+        type:
+          type: string
+          enum: [text, image, file]
+        content:
+          type: string
+          maxLength: 2000
+          description: type=text 时必填
+        file_id:
+          type: integer
+          format: int64
+          description: type=image|file 时必填
+        client_msg_id:
+          type: string
+          minLength: 8
+          maxLength: 64
+
+    OpenConversationRequest:
+      type: object
+      description: C 端传 company_id，企业端传 user_id，二者取其一
+      properties:
+        company_id: { type: integer, format: int64 }
+        user_id: { type: integer, format: int64 }
+        job_id: { type: integer, format: int64 }
+
+    ConversationListResult:
+      type: object
+      required: [list, page, page_size]
+      properties:
+        list:
+          type: array
+          items: { $ref: '#/components/schemas/ConversationSummary' }
+        total: { type: integer, minimum: 0 }
+        page: { type: integer, minimum: 1 }
+        page_size: { type: integer, minimum: 1, maximum: 100 }
+
+    MessageListResult:
+      type: object
+      required: [list]
+      properties:
+        list:
+          type: array
+          description: 按时间正序，便于前端直接追加
+          items: { $ref: '#/components/schemas/Message' }
+        next_cursor: { type: [string, "null"] }
+        has_more: { type: boolean }
+
+    ConversationListEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/ConversationListResult' }
+
+    MessageListEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/MessageListResult' }
+
+    MessageEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/Message' }
+
+    UnreadEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [unread_total, unread_conversations]
+              properties:
+                unread_total: { type: integer, minimum: 0 }
+                unread_conversations: { type: integer, minimum: 0 }
+
+  responses:
+    ConversationListOK:
+      description: 会话列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ConversationListEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 6001
+                  peer: { type: company, id: 12, name: "Acme 科技", avatar_url: "https://cdn.example.com/logo.png", subtitle: "互联网" }
+                  job: { id: 9001, title: "Go 后端工程师", status: published }
+                  unreplied: false
+                  unread_count: 2
+                  last_message: { type: text, preview: "方便约个时间聊聊吗？", sent_at: "2026-11-20T16:20:00+08:00", sender_type: peer }
+                  updated_at: "2026-11-20T16:20:00+08:00"
+              total: 3
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"
+    CompanyConversationListOK:
+      description: 会话列表（企业端）
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ConversationListEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 6001
+                  peer: { type: user, id: 37, name: "张三", subtitle: "上海 · 6 年经验" }
+                  job: { id: 9001, title: "Go 后端工程师", status: published }
+                  unreplied: true
+                  unread_count: 1
+                  last_message: { type: text, preview: "您好，我投递了后端岗位", sent_at: "2026-11-20T16:20:00+08:00", sender_type: peer }
+                  assignee: { company_user_id: 31, name: "王五" }
+                  updated_at: "2026-11-20T16:20:00+08:00"
+              total: 1
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"
+    MessageListOK:
+      description: 消息历史
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/MessageListEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - { id: 1001, conversation_id: 6001, type: text, sender_type: user, sender: { id: 37, name: "张三" }, content: "您好，我投递了后端岗位", client_msg_id: "1f6c2b9e", created_at: "2026-11-20T16:18:00+08:00" }
+                - { id: 1002, conversation_id: 6001, type: text, sender_type: company, sender: { id: 31, name: "王五" }, content: "收到，我们看下简历", client_msg_id: "9a2f0c31", created_at: "2026-11-20T16:20:00+08:00" }
+              next_cursor: "eyJpZCI6MTAwMX0"
+              has_more: true
+            trace_id: "01J8X6R5T9WQ3M2N"
+    MessageCreated:
+      description: 消息已发送
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/MessageEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 1003
+              conversation_id: 6001
+              type: text
+              sender_type: company
+              sender: { id: 31, name: "王五" }
+              content: "方便约个时间聊聊吗？"
+              client_msg_id: "3c9d1e77"
+              created_at: "2026-11-20T16:21:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+    ConversationCreated:
+      description: 会话（新建返回 201，复用返回 200）
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: './components.yaml#/components/schemas/Envelope'
+              - type: object
+                properties:
+                  data:
+                    allOf:
+                      - $ref: '#/components/schemas/ConversationSummary'
+                      - type: object
+                        properties:
+                          reused: { type: boolean }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 6001
+              peer: { type: company, id: 12, name: "Acme 科技" }
+              unread_count: 0
+              updated_at: "2026-11-20T16:20:00+08:00"
+              reused: false
+            trace_id: "01J8X6R5T9WQ3M2N"
+    UnreadCountOK:
+      description: 未读数
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/UnreadEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data: { unread_total: 5, unread_conversations: 2 }
+            trace_id: "01J8X6R5T9WQ3M2N"

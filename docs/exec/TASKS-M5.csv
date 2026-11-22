@@ -1,0 +1,6 @@
+id,title,domain,contract_file,endpoints,depends_on,writeset,mode,est_person_days,gate,status,acceptance
+M5-T1,广告位,banners,banners.yaml,6,-,server/api/v1/banners/**|server/internal/modules/banner/**|server/internal/repository/banner/**,串行,2.5,G5-a,done,C 端只返回生效素材且最多 20 条；新建默认停用；删除 204；7 例测试
+M5-T2,反馈,feedback,feedback.yaml,6,M5-T1,server/api/v1/feedback/**|server/internal/modules/feedback/**|server/internal/repository/feedback/**,串行,3,G5-b,done,C 端只能看自己；后台回复写状态与时间；6 例测试
+M5-T3,投诉,feedback,feedback.yaml,6,M5-T2,server/api/v1/feedback/**|server/internal/modules/feedback/**|server/internal/repository/feedback/**,串行,3,G5-b,done,匿名不泄露提交人；upheld 才可处罚；状态机非法 409；6 例测试
+M5-T4,系统配置与看板,system,system.yaml,6,M5-T2,server/api/v1/system/**|server/internal/modules/system/**|server/internal/repository/system/**,串行,3,G5-c,done,app-config 不含密钥；settings PATCH 增量；看板计数正确；6 例测试
+M5-T5,验收,docs,banners.yaml|feedback.yaml|system.yaml,24,M5-T1|M5-T2|M5-T3|M5-T4,docs/exec/ACCEPTANCE-M5.md|tools/exec/check_routes.py,串行,1.5,G5-d,done,check_routes 默认域含 banners/feedback/system 且缺失 0；四脚本 0 问题

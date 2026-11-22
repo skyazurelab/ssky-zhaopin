@@ -1,0 +1,406 @@
+openapi: 3.1.0
+info:
+  title: 广告位接口
+  version: 1.0.0
+  description: |
+    轮播图、开屏、列表插入广告统一收敛到 `banners`，用 `position` 表达投放位置，
+    不再为每种广告单独建表建接口。C 端只按位置取「当前生效」的一组，后台维护素材与投放窗口。
+
+    - 生效条件同时满足：`status=enabled`、`start_at <= now`、`end_at` 为空或 `>= now`；
+    - 列表按 `sort` 升序，`sort` 相同按创建时间倒序；
+    - `link_type` 决定点击行为，`link_value` 存结构化目标，不下发拼接好的 URL；
+    - 素材走文件服务，`image_url` 必须是已上传的 HTTPS 地址；
+    - 删除会丢失曝光/点击统计，只建议删除从未投放的素材，已投放的请置为 `disabled`。
+
+    位置取值（`position`）：
+
+    | position | 说明 |
+    | --- | --- |
+    | `home_top` | 首页顶部轮播 |
+    | `home_middle` | 首页中部运营位 |
+    | `job_list` | 职位列表插入位 |
+    | `job_detail` | 职位详情底部 |
+    | `company_list` | 企业列表插入位 |
+    | `article_list` | 资讯列表插入位 |
+    | `splash` | App 开屏 |
+    | `live_room` | 直播间浮层 |
+    | `sidebar` | PC 侧边栏 |
+
+    单次返回最多 20 条，超过请拆分位置，不要在一个位置堆几十张图。
+servers:
+  - url: https://{tenantHost}
+    variables:
+      tenantHost:
+        default: demo.example.com
+        description: 租户域名
+security:
+  - bearerAuth: []
+tags:
+  - name: C 端广告位
+  - name: 租户后台广告位
+
+paths:
+  /api/v1/banners:
+    get:
+      tags: [C 端广告位]
+      operationId: apiListBanners
+      summary: 按位置获取广告位
+      description: 只返回当前生效的素材，按 `sort` 升序；`client` 不传时返回 `all` 与当前端共用的素材。
+      security:
+        - bearerAuth: []
+        - {}
+      parameters:
+        - name: position
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/BannerPosition' }
+        - name: client
+          in: query
+          schema: { $ref: '#/components/schemas/BannerClient' }
+      responses:
+        '200': { $ref: '#/components/responses/BannerListOK' }
+        '400': { $ref: './components.yaml#/components/responses/BadRequest' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /admin/v1/banners:
+    get:
+      tags: [租户后台广告位]
+      operationId: adminListBanners
+      summary: 广告位列表
+      description: 含未开始、已结束与停用素材；`active_only=true` 只看当前生效。
+      parameters:
+        - name: position
+          in: query
+          schema: { $ref: '#/components/schemas/BannerPosition' }
+        - name: client
+          in: query
+          schema: { $ref: '#/components/schemas/BannerClient' }
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/BannerStatus' }
+        - name: active_only
+          in: query
+          schema: { type: boolean, default: false }
+        - name: keyword
+          in: query
+          description: 匹配标题与副标题
+          schema: { type: string, maxLength: 50 }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+        - $ref: './components.yaml#/components/parameters/Sort'
+      responses:
+        '200': { $ref: '#/components/responses/BannerPageOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+      x-permission: banner.list
+    post:
+      tags: [租户后台广告位]
+      operationId: adminCreateBanner
+      summary: 新建广告位
+      description: 默认 `status=disabled`，确认素材与投放时间后再启用，避免误投。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BannerCreateRequest' }
+            example:
+              position: home_top
+              client: all
+              title: "金秋招聘季"
+              subtitle: "千家企业线上直招"
+              image_url: "https://cdn.example.com/banner/2026-autumn.jpg"
+              link_type: page
+              link_value: "job-fair-autumn"
+              sort: 10
+              start_at: "2026-11-01T00:00:00+08:00"
+              end_at: "2026-11-30T23:59:59+08:00"
+      responses:
+        '201': { $ref: '#/components/responses/BannerCreated' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: banner.update
+
+  /admin/v1/banners/{id}:
+    get:
+      tags: [租户后台广告位]
+      operationId: adminGetBanner
+      summary: 广告位详情
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/BannerOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+      x-permission: banner.list
+    patch:
+      tags: [租户后台广告位]
+      operationId: adminUpdateBanner
+      summary: 修改广告位
+      description: 只传需要变更的字段；修改投放窗口后立即按新窗口生效。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BannerUpdateRequest' }
+            example:
+              status: enabled
+              end_at: "2026-12-31T23:59:59+08:00"
+      responses:
+        '200': { $ref: '#/components/responses/BannerOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: banner.update
+    delete:
+      tags: [租户后台广告位]
+      operationId: adminDeleteBanner
+      summary: 删除广告位
+      description: 物理删除，曝光与点击统计一并丢失；已投放素材建议改为停用。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '204': { description: 已删除 }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+      x-permission: banner.update
+
+components:
+  schemas:
+    BannerPosition:
+      type: string
+      description: 投放位置
+      enum: [home_top, home_middle, job_list, job_detail, company_list, article_list, splash, live_room, sidebar]
+
+    BannerClient:
+      type: string
+      description: 目标端；`all` 表示三端共用
+      enum: [all, app, web, miniprogram]
+
+    BannerLinkType:
+      type: string
+      description: |
+        点击行为：`none` 不跳转；`job`/`company`/`article` 的 `link_value` 为对应 ID；
+        `page` 为前端路由键；`url` 为外部 HTTPS 地址。
+      enum: [none, job, company, article, page, url]
+
+    BannerStatus:
+      type: string
+      enum: [enabled, disabled]
+
+    Banner:
+      type: object
+      required: [id, position, client, title, image_url, link_type, sort, status, created_at, updated_at]
+      properties:
+        id: { type: integer, format: int64 }
+        position: { $ref: '#/components/schemas/BannerPosition' }
+        client: { $ref: '#/components/schemas/BannerClient' }
+        title: { type: string, maxLength: 60 }
+        subtitle: { type: [string, "null"], maxLength: 120 }
+        image_url: { type: string, format: uri }
+        link_type: { $ref: '#/components/schemas/BannerLinkType' }
+        link_value: { type: [string, "null"], maxLength: 500 }
+        sort: { type: integer, description: 升序，越小越靠前 }
+        status: { $ref: '#/components/schemas/BannerStatus' }
+        start_at: { type: [string, "null"], format: date-time, description: 为空表示立即生效 }
+        end_at: { type: [string, "null"], format: date-time, description: 为空表示长期有效 }
+        view_count: { type: integer, minimum: 0 }
+        click_count: { type: integer, minimum: 0 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    BannerCreateRequest:
+      type: object
+      required: [position, client, title, image_url, link_type]
+      properties:
+        position: { $ref: '#/components/schemas/BannerPosition' }
+        client: { $ref: '#/components/schemas/BannerClient' }
+        title: { type: string, minLength: 1, maxLength: 60 }
+        subtitle: { type: string, maxLength: 120 }
+        image_url: { type: string, format: uri }
+        link_type: { $ref: '#/components/schemas/BannerLinkType' }
+        link_value: { type: string, maxLength: 500 }
+        sort: { type: integer, default: 0 }
+        start_at: { type: [string, "null"], format: date-time }
+        end_at: { type: [string, "null"], format: date-time }
+        status:
+          allOf:
+            - $ref: '#/components/schemas/BannerStatus'
+          default: disabled
+
+    BannerUpdateRequest:
+      type: object
+      properties:
+        position: { $ref: '#/components/schemas/BannerPosition' }
+        client: { $ref: '#/components/schemas/BannerClient' }
+        title: { type: string, minLength: 1, maxLength: 60 }
+        subtitle: { type: [string, "null"], maxLength: 120 }
+        image_url: { type: string, format: uri }
+        link_type: { $ref: '#/components/schemas/BannerLinkType' }
+        link_value: { type: [string, "null"], maxLength: 500 }
+        sort: { type: integer }
+        start_at: { type: [string, "null"], format: date-time }
+        end_at: { type: [string, "null"], format: date-time }
+        status: { $ref: '#/components/schemas/BannerStatus' }
+
+    PublicBannerListResult:
+      type: object
+      required: [list, server_time]
+      properties:
+        list:
+          type: array
+          maxItems: 20
+          items: { $ref: '#/components/schemas/Banner' }
+        server_time:
+          type: string
+          format: date-time
+          description: 服务端当前时间，客户端可据此判断本地缓存是否过期
+
+    BannerPageResult:
+      type: object
+      required: [list, page, page_size]
+      properties:
+        list:
+          type: array
+          items: { $ref: '#/components/schemas/Banner' }
+        total: { type: integer, minimum: 0 }
+        page: { type: integer, minimum: 1 }
+        page_size: { type: integer, minimum: 1, maximum: 100 }
+
+    PublicBannerListEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/PublicBannerListResult' }
+
+    BannerPageEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/BannerPageResult' }
+
+    BannerEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/Banner' }
+
+  responses:
+    BannerListOK:
+      description: 当前生效的广告位
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/PublicBannerListEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 8
+                  position: home_top
+                  client: all
+                  title: "金秋招聘季"
+                  subtitle: "千家企业线上直招"
+                  image_url: "https://cdn.example.com/banner/2026-autumn.jpg"
+                  link_type: page
+                  link_value: "job-fair-autumn"
+                  sort: 10
+                  status: enabled
+                  start_at: "2026-11-01T00:00:00+08:00"
+                  end_at: "2026-11-30T23:59:59+08:00"
+                  view_count: 15320
+                  click_count: 864
+                  created_at: "2026-10-20T10:00:00+08:00"
+                  updated_at: "2026-10-28T09:30:00+08:00"
+              server_time: "2026-11-20T14:00:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    BannerPageOK:
+      description: 广告位分页列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/BannerPageEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 8
+                  position: home_top
+                  client: all
+                  title: "金秋招聘季"
+                  subtitle: "千家企业线上直招"
+                  image_url: "https://cdn.example.com/banner/2026-autumn.jpg"
+                  link_type: page
+                  link_value: "job-fair-autumn"
+                  sort: 10
+                  status: enabled
+                  start_at: "2026-11-01T00:00:00+08:00"
+                  end_at: "2026-11-30T23:59:59+08:00"
+                  view_count: 15320
+                  click_count: 864
+                  created_at: "2026-10-20T10:00:00+08:00"
+                  updated_at: "2026-10-28T09:30:00+08:00"
+              total: 6
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    BannerOK:
+      description: 广告位详情
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/BannerEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 9
+              position: job_list
+              client: app
+              title: "名企直招"
+              subtitle: "筛选快人一步"
+              image_url: "https://cdn.example.com/banner/job-list-01.jpg"
+              link_type: company
+              link_value: "12"
+              sort: 20
+              status: disabled
+              start_at: null
+              end_at: null
+              view_count: 0
+              click_count: 0
+              created_at: "2026-11-19T16:20:00+08:00"
+              updated_at: "2026-11-19T16:20:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    BannerCreated:
+      description: 广告位已创建
+      headers:
+        Location:
+          schema: { type: string }
+          description: 如 /admin/v1/banners/9
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/BannerEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 9
+              position: job_list
+              client: app
+              title: "名企直招"
+              image_url: "https://cdn.example.com/banner/job-list-01.jpg"
+              link_type: company
+              link_value: "12"
+              sort: 20
+              status: disabled
+              view_count: 0
+              click_count: 0
+              created_at: "2026-11-19T16:20:00+08:00"
+              updated_at: "2026-11-19T16:20:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"

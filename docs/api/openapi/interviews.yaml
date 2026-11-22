@@ -1,0 +1,460 @@
+openapi: 3.1.0
+info:
+  title: 面试接口
+  version: 1.0.0
+  description: |
+    面试围绕投递展开：企业发起后，投递状态自动推进到 `interviewing`；
+    候选人确认、企业改期、面试完成都会写回投递事件，避免两条状态线各说各话。
+
+    ```
+    pending ──候选人确认──> confirmed ──企业完成──> completed
+       ├──候选人取消──> cancelled
+       └──企业取消──> cancelled
+    confirmed ──企业改期──> pending（需候选人重新确认）
+    ```
+
+    `scheduled_at` 必须晚于当前时间 2 小时；同一投递同一轮次只能有一个未结束的面试。
+servers:
+  - url: https://{tenantHost}
+    variables:
+      tenantHost:
+        default: demo.example.com
+        description: 租户域名
+security:
+  - bearerAuth: []
+tags:
+  - name: C 端面试
+  - name: 企业端面试
+  - name: 租户后台面试
+
+paths:
+  /api/v1/interviews:
+    get:
+      tags: [C 端面试]
+      operationId: apiListInterviews
+      summary: 我的面试
+      description: 按面试时间倒序，返回职位与企业摘要，`status=pending` 时前端提示「待确认」。
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/InterviewStatus' }
+        - name: upcoming_only
+          in: query
+          description: 只看未开始且未取消的面试
+          schema: { type: boolean, default: false }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/InterviewListOK' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+
+  /api/v1/interviews/{id}:
+    get:
+      tags: [C 端面试]
+      operationId: apiGetInterview
+      summary: 面试详情
+      description: 含企业联系方式、面试形式与地址/会议链接，仅本人可见。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/InterviewOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+
+  /api/v1/interviews/{id}/confirm:
+    post:
+      tags: [C 端面试]
+      operationId: apiConfirmInterview
+      summary: 确认面试
+      description: "`pending` → `confirmed`，幂等；已取消或已完成返回 409。"
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/InterviewActionOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+
+  /api/v1/interviews/{id}/cancel:
+    post:
+      tags: [C 端面试]
+      operationId: apiCancelInterview
+      summary: 取消面试
+      description: 候选人取消需填原因，企业端会收到站内信；已完成的面试不可取消。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 2, maxLength: 200 }
+      responses:
+        '200': { $ref: '#/components/responses/InterviewActionOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+
+  /company/v1/interviews:
+    get:
+      tags: [企业端面试]
+      operationId: companyListInterviews
+      summary: 面试列表
+      description: 支持按状态、职位、时间段筛选，附带各状态计数。
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/InterviewStatus' }
+        - name: job_id
+          in: query
+          schema: { type: integer, format: int64, minimum: 1 }
+        - name: scheduled_from
+          in: query
+          schema: { type: string, format: date-time }
+        - name: scheduled_to
+          in: query
+          schema: { type: string, format: date-time }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+        - $ref: './components.yaml#/components/parameters/Sort'
+      responses:
+        '200': { $ref: '#/components/responses/CompanyInterviewListOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+    post:
+      tags: [企业端面试]
+      operationId: companyCreateInterview
+      summary: 发起面试
+      description: |
+        投递必须属于本企业且未结束。创建成功后投递状态自动变为 `interviewing`，
+        并给候选人发站内信与订阅消息。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InterviewCreateRequest' }
+            example:
+              application_id: 7001
+              round: 1
+              type: video
+              scheduled_at: "2026-11-22T14:00:00+08:00"
+              duration_minutes: 60
+              meeting_url: "https://meeting.example.com/abc-defg"
+              remark: "请提前 5 分钟进入会议"
+      responses:
+        '201': { $ref: '#/components/responses/InterviewCreated' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /company/v1/interviews/{id}:
+    get:
+      tags: [企业端面试]
+      operationId: companyGetInterview
+      summary: 面试详情
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/InterviewOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+    patch:
+      tags: [企业端面试]
+      operationId: companyUpdateInterview
+      summary: 改期或修改形式
+      description: 已完成或已取消的面试不可修改；改期后状态回到 `pending`，需候选人重新确认。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InterviewUpdateRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/InterviewOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+
+  /company/v1/interviews/{id}/complete:
+    post:
+      tags: [企业端面试]
+      operationId: companyCompleteInterview
+      summary: 标记面试完成
+      description: "`confirmed` → `completed`；可同时带面试评价（仅企业端可见）。"
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [feedback]
+              properties:
+                feedback: { type: string, minLength: 2, maxLength: 2000, description: 面试评价，仅企业端可见 }
+      responses:
+        '200': { $ref: '#/components/responses/InterviewActionOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+
+  /company/v1/interviews/{id}/cancel:
+    post:
+      tags: [企业端面试]
+      operationId: companyCancelInterview
+      summary: 取消面试
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 2, maxLength: 200 }
+      responses:
+        '200': { $ref: '#/components/responses/InterviewActionOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+
+  /admin/v1/interviews:
+    get:
+      tags: [租户后台面试]
+      operationId: adminListInterviews
+      summary: 面试列表（租户后台）
+      description: 只读，用于投诉与纠纷排查；不返回面试评价正文。
+      parameters:
+        - name: company_id
+          in: query
+          schema: { type: integer, format: int64, minimum: 1 }
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/InterviewStatus' }
+        - name: scheduled_from
+          in: query
+          schema: { type: string, format: date-time }
+        - name: scheduled_to
+          in: query
+          schema: { type: string, format: date-time }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/InterviewListOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+      x-permission: interview.list
+
+components:
+  schemas:
+    InterviewStatus:
+      type: string
+      description: "`pending` 待候选人确认、`confirmed` 已确认、`completed` 已完成、`cancelled` 已取消、`no_show` 未到场"
+      enum: [pending, confirmed, completed, cancelled, no_show]
+
+    InterviewType:
+      type: string
+      description: 面试形式
+      enum: [onsite, video, phone]
+
+    CandidateBrief:
+      type: object
+      required: [user_id]
+      properties:
+        user_id: { type: integer, format: int64 }
+        nickname: { type: string }
+        realname: { type: [string, "null"] }
+        mobile_masked: { type: [string, "null"] }
+
+    InterviewSummary:
+      type: object
+      required: [id, application_id, job, round, type, scheduled_at, duration_minutes, status]
+      properties:
+        id: { type: integer, format: int64 }
+        application_id: { type: integer, format: int64 }
+        job: { $ref: './applications.yaml#/components/schemas/JobRef' }
+        company: { $ref: './components.yaml#/components/schemas/CompanyBrief' }
+        candidate: { $ref: '#/components/schemas/CandidateBrief' }
+        round: { type: integer, minimum: 1, maximum: 10, description: 第几轮 }
+        type: { $ref: '#/components/schemas/InterviewType' }
+        scheduled_at: { type: string, format: date-time }
+        duration_minutes: { type: integer, minimum: 15, maximum: 480 }
+        status: { $ref: '#/components/schemas/InterviewStatus' }
+        location: { type: [string, "null"], description: 现场面试地址 }
+        meeting_url: { type: [string, "null"], format: uri }
+        confirmed_at: { type: [string, "null"], format: date-time }
+        canceled_reason: { type: [string, "null"] }
+
+    Interview:
+      allOf:
+        - $ref: '#/components/schemas/InterviewSummary'
+        - type: object
+          properties:
+            remark: { type: [string, "null"], description: 给候选人的说明 }
+            feedback: { type: [string, "null"], description: 面试评价，仅企业端与后台可见 }
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
+
+    InterviewCreateRequest:
+      type: object
+      required: [application_id, round, type, scheduled_at, duration_minutes]
+      properties:
+        application_id: { type: integer, format: int64, minimum: 1 }
+        round: { type: integer, minimum: 1, maximum: 10 }
+        type: { $ref: '#/components/schemas/InterviewType' }
+        scheduled_at: { type: string, format: date-time }
+        duration_minutes: { type: integer, minimum: 15, maximum: 480, default: 60 }
+        location: { type: string, maxLength: 200, description: 现场面试必填 }
+        meeting_url: { type: string, format: uri, description: 视频面试必填 }
+        remark: { type: string, maxLength: 500 }
+
+    InterviewUpdateRequest:
+      type: object
+      properties:
+        type: { $ref: '#/components/schemas/InterviewType' }
+        scheduled_at: { type: string, format: date-time }
+        duration_minutes: { type: integer, minimum: 15, maximum: 480 }
+        location: { type: string, maxLength: 200 }
+        meeting_url: { type: string, format: uri }
+        remark: { type: string, maxLength: 500 }
+
+    InterviewListResult:
+      type: object
+      required: [list, page, page_size]
+      properties:
+        list:
+          type: array
+          items: { $ref: '#/components/schemas/InterviewSummary' }
+        total: { type: integer, minimum: 0 }
+        page: { type: integer, minimum: 1 }
+        page_size: { type: integer, minimum: 1, maximum: 100 }
+        stats:
+          type: object
+          description: 仅企业端返回
+          properties:
+            pending: { type: integer, minimum: 0 }
+            confirmed: { type: integer, minimum: 0 }
+            completed: { type: integer, minimum: 0 }
+            cancelled: { type: integer, minimum: 0 }
+
+    InterviewListEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/InterviewListResult' }
+
+    InterviewEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/Interview' }
+
+    InterviewActionEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [id, status]
+              properties:
+                id: { type: integer, format: int64 }
+                status: { $ref: '#/components/schemas/InterviewStatus' }
+                scheduled_at: { type: string, format: date-time }
+
+  responses:
+    InterviewListOK:
+      description: 面试列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/InterviewListEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 8001
+                  application_id: 7001
+                  job: { id: 9001, title: "Go 后端工程师", status: published }
+                  company: { id: 12, name: "Acme 科技有限公司", short_name: "Acme" }
+                  round: 1
+                  type: video
+                  scheduled_at: "2026-11-22T14:00:00+08:00"
+                  duration_minutes: 60
+                  status: pending
+                  meeting_url: "https://meeting.example.com/abc-defg"
+                  confirmed_at: null
+                  canceled_reason: null
+              total: 1
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"
+    CompanyInterviewListOK:
+      description: 面试列表（企业端，含状态计数）
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/InterviewListEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 8001
+                  application_id: 7001
+                  job: { id: 9001, title: "Go 后端工程师", status: published }
+                  candidate: { user_id: 37, nickname: "张三", realname: "张三", mobile_masked: "138****0000" }
+                  round: 1
+                  type: video
+                  scheduled_at: "2026-11-22T14:00:00+08:00"
+                  duration_minutes: 60
+                  status: pending
+              total: 1
+              page: 1
+              page_size: 20
+              stats: { pending: 2, confirmed: 3, completed: 8, cancelled: 1 }
+            trace_id: "01J8X6R5T9WQ3M2N"
+    InterviewOK:
+      description: 面试详情
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/InterviewEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 8001
+              application_id: 7001
+              job: { id: 9001, title: "Go 后端工程师", status: published }
+              company: { id: 12, name: "Acme 科技有限公司", short_name: "Acme" }
+              round: 1
+              type: video
+              scheduled_at: "2026-11-22T14:00:00+08:00"
+              duration_minutes: 60
+              status: confirmed
+              meeting_url: "https://meeting.example.com/abc-defg"
+              remark: "请提前 5 分钟进入会议"
+              confirmed_at: "2026-11-20T16:00:00+08:00"
+              created_at: "2026-11-20T15:30:00+08:00"
+              updated_at: "2026-11-20T16:00:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+    InterviewCreated:
+      description: 面试已创建
+      headers:
+        Location:
+          schema: { type: string }
+          description: 如 /company/v1/interviews/8001
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/InterviewEnvelope' }
+    InterviewActionOK:
+      description: 动作执行成功
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/InterviewActionEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data: { id: 8001, status: confirmed, scheduled_at: "2026-11-22T14:00:00+08:00" }
+            trace_id: "01J8X6R5T9WQ3M2N"

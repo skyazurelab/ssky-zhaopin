@@ -1,0 +1,244 @@
+openapi: 3.1.0
+info:
+  title: 招聘 SaaS 公共组件
+  version: 1.0.0
+  description: 被 auth.yaml、job-posts.yaml 通过相对路径引用。
+paths: {}
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Access Token。claims 含 tid/sub/scope/ver/jti；租户必须与 Host 解析结果一致。
+
+  parameters:
+    Page:
+      name: page
+      in: query
+      description: 页码，从 1 开始
+      schema: { type: integer, minimum: 1, default: 1 }
+    PageSize:
+      name: page_size
+      in: query
+      description: 每页条数，最大 100
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    Sort:
+      name: sort
+      in: query
+      description: 逗号分隔；`-` 前缀表示倒序
+      schema: { type: string, example: "-published_at,id" }
+    IdPath:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, format: int64, minimum: 1 }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: 幂等键；资金、投递、退款类 POST 必填
+      schema: { type: string, minLength: 8, maxLength: 64 }
+
+  schemas:
+    Envelope:
+      type: object
+      required: [code, msg, trace_id]
+      properties:
+        code:
+          type: integer
+          description: "0 成功；非 0 为错误码"
+          example: 0
+        msg:
+          type: string
+          example: ok
+        data:
+          description: 业务数据，结构由具体接口定义
+        trace_id:
+          type: string
+          description: 链路 ID，报错时提供给客服或研发
+          example: "01J8X6R5T9WQ3M2N"
+
+    Error:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            code:
+              type: integer
+              enum: [40001, 40101, 40301, 40401, 40901, 42201, 42901, 50001]
+            data:
+              type: [object, "null"]
+              properties:
+                errors:
+                  type: array
+                  items:
+                    type: object
+                    required: [field, code, message]
+                    properties:
+                      field: { type: string, example: "mobile" }
+                      code: { type: string, example: "invalid_format" }
+                      message: { type: string, example: "手机号格式不正确" }
+                retry_after:
+                  type: integer
+                  description: 建议重试等待秒数
+                task_id:
+                  type: string
+
+    TenantSummary:
+      type: object
+      required: [id, code, name]
+      properties:
+        id: { type: integer, format: int64 }
+        code: { type: string, example: "acme" }
+        name: { type: string, example: "Acme 集团" }
+
+    UserSummary:
+      type: object
+      required: [id, nickname]
+      properties:
+        id: { type: integer, format: int64 }
+        nickname: { type: string, example: "张三" }
+        avatar_url: { type: string, format: uri }
+        mobile_masked: { type: string, example: "138****0000" }
+
+    CityBrief:
+      type: object
+      description: 行政区划，编码遵循 GB/T 2260
+      required: [code, name]
+      properties:
+        code: { type: string, example: "310100" }
+        name: { type: string, example: "上海" }
+        province_code: { type: [string, "null"], example: "310000" }
+        district_code: { type: [string, "null"], example: "310115" }
+        district_name: { type: [string, "null"], example: "浦东新区" }
+
+    IndustryBrief:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string, example: "互联网" }
+
+    CategoryBrief:
+      type: object
+      description: 职位分类
+      required: [id, name]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string, example: "后端开发" }
+        parent_id: { type: [integer, "null"], format: int64 }
+
+    CompanyBrief:
+      type: object
+      description: 企业摘要，列表与详情通用
+      required: [id, name]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string, example: "Acme 科技" }
+        short_name: { type: string, example: "Acme" }
+        logo_url: { type: string, format: uri }
+        industry: { $ref: '#/components/schemas/IndustryBrief' }
+        scale: { type: string, example: "100-499 人" }
+        city: { $ref: '#/components/schemas/CityBrief' }
+        verified: { type: boolean, description: 是否已完成企业认证 }
+
+    ExperienceLevel:
+      type: string
+      description: 经验档位，职位要求与简历经验共用
+      enum: [none, under_1, one_to_3, three_to_5, five_to_10, over_10]
+      example: one_to_3
+
+    EducationLevel:
+      type: string
+      description: 学历档位，职位要求与简历教育共用
+      enum: [none, high_school, associate, bachelor, master, doctor]
+      example: bachelor
+
+    PageMeta:
+      type: object
+      required: [page, page_size, total]
+      properties:
+        page: { type: integer, minimum: 1 }
+        page_size: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, minimum: 0 }
+
+  responses:
+    BadRequest:
+      description: 参数格式错误
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            code: 40001
+            msg: 请求参数格式错误
+            data: { errors: [{ field: "page", code: "invalid", message: "必须为正整数" }] }
+            trace_id: "01J8X6R5T9WQ3M2N"
+    Unauthorized:
+      description: 未认证或 token 无效
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            code: 40101
+            msg: 登录已过期
+            data: null
+            trace_id: "01J8X6R5T9WQ3M2N"
+    Forbidden:
+      description: 无权限
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            code: 40301
+            msg: 无权执行该操作
+            data: null
+            trace_id: "01J8X6R5T9WQ3M2N"
+    NotFound:
+      description: 资源不存在，或不属于当前租户
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            code: 40401
+            msg: 资源不存在
+            data: null
+            trace_id: "01J8X6R5T9WQ3M2N"
+    Conflict:
+      description: 状态冲突
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            code: 40901
+            msg: 当前状态不允许该操作
+            data: null
+            trace_id: "01J8X6R5T9WQ3M2N"
+    ValidationFailed:
+      description: 业务校验失败
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            code: 42201
+            msg: 字段校验失败
+            data:
+              errors:
+                - { field: "mobile", code: "invalid_format", message: "手机号格式不正确" }
+            trace_id: "01J8X6R5T9WQ3M2N"
+    TooManyRequests:
+      description: 触发限流
+      headers:
+        Retry-After:
+          schema: { type: integer }
+          description: 建议重试等待秒数
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            code: 42901
+            msg: 请求过于频繁
+            data: { retry_after: 60 }
+            trace_id: "01J8X6R5T9WQ3M2N"

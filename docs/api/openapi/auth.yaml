@@ -1,0 +1,792 @@
+openapi: 3.1.0
+info:
+  title: 认证接口
+  version: 1.0.0
+  description: |
+    四个端共用一套认证语义：登录、刷新、登出、当前用户。
+    租户由 Host 或小程序 appid 解析，不放在 URL 中；JWT 的 `tid` 必须与解析结果一致。
+servers:
+  - url: https://{tenantHost}
+    variables:
+      tenantHost:
+        default: demo.example.com
+        description: 租户域名
+security:
+  - bearerAuth: []
+tags:
+  - name: C 端认证
+  - name: 租户后台认证
+  - name: 企业端认证
+  - name: 平台认证
+  - name: C 端资料
+
+paths:
+  /api/v1/auth/login:
+    post:
+      tags: [C 端认证]
+      operationId: apiLogin
+      summary: 手机号密码或验证码登录
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MobileLoginRequest' }
+            example:
+              mobile: "13800000000"
+              password: "Passw0rd!demo"
+      responses:
+        '200': { $ref: '#/components/responses/LoginOK' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /api/v1/auth/sms-code:
+    post:
+      tags: [C 端认证]
+      operationId: apiSendSmsCode
+      summary: 发送短信验证码
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SmsCodeRequest' }
+            example: { mobile: "13800000000", scene: login }
+      responses:
+        '200': { $ref: '#/components/responses/SmsCodeOK' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /api/v1/auth/register:
+    post:
+      tags: [C 端认证]
+      operationId: apiRegister
+      summary: 手机号注册
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterRequest' }
+            example:
+              mobile: "13800000000"
+              sms_code: "123456"
+              password: "Passw0rd!demo"
+              nickname: "张三"
+      responses:
+        '201': { $ref: '#/components/responses/RegisterCreated' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /api/v1/auth/wechat-login:
+    post:
+      tags: [C 端认证]
+      operationId: apiWechatLogin
+      summary: 微信小程序登录
+      description: |
+        `code` 换 openid；若同时传 `phone_code`，一次完成注册与登录。
+        openid 按租户小程序 appid 隔离，同一微信人在不同租户是两条账号。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WechatLoginRequest' }
+            example: { code: "081Xyz...", phone_code: "e31...", invite_code: "INV2026" }
+      responses:
+        '200': { $ref: '#/components/responses/LoginOK' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /api/v1/auth/password/reset:
+    post:
+      tags: [C 端认证]
+      operationId: apiResetPassword
+      summary: 验证码重置密码
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasswordResetRequest' }
+      responses:
+        '204': { description: 重置成功，所有旧 token 失效 }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /api/v1/auth/refresh:
+    post:
+      tags: [C 端认证]
+      operationId: apiRefresh
+      summary: 刷新 access token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefreshRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/LoginOK' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+
+  /api/v1/auth/logout:
+    post:
+      tags: [C 端认证]
+      operationId: apiLogout
+      summary: 登出并吊销 token
+      security: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LogoutRequest' }
+      responses:
+        '204': { description: 已登出 }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+
+  /api/v1/auth/me:
+    get:
+      tags: [C 端认证]
+      operationId: apiMe
+      summary: 当前登录用户
+      responses:
+        '200': { $ref: '#/components/responses/MeOK' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+
+  /admin/v1/auth/login:
+    post:
+      tags: [租户后台认证]
+      operationId: adminLogin
+      summary: 租户后台登录
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminLoginRequest' }
+            example: { username: "admin", password: "Passw0rd!demo" }
+      responses:
+        '200': { $ref: '#/components/responses/LoginOK' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /admin/v1/auth/impersonate:
+    post:
+      tags: [租户后台认证]
+      operationId: adminImpersonate
+      summary: 用平台签发的进入票据换取租户后台只读会话
+      description: |
+        平台侧签发的一次性票据，5 分钟内有效且只能使用一次。票据本身即凭证，无需 Bearer token。
+        返回的 access_token 带 act_by / imp / readonly 声明，所有非安全方法（POST/PUT/PATCH/DELETE）一律 403。
+        票据只能在其所属租户域名下兑换，重复兑换返回 409。
+      security: []
+      parameters:
+        - name: ticket
+          in: query
+          required: false
+          schema: { type: string, pattern: '^imp_[a-f0-9]{32}$' }
+          description: 票据号；也可放在请求体，二者择一
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ImpersonationRequest' }
+            example: { ticket: "imp_9f2c4d7a1b6e8c0d3a5f7b9e2c4d6a8b" }
+      responses:
+        '200': { $ref: '#/components/responses/ImpersonationOK' }
+        '400': { $ref: './components.yaml#/components/responses/BadRequest' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+  /admin/v1/auth/refresh:
+    post:
+      tags: [租户后台认证]
+      operationId: adminRefresh
+      summary: 刷新租户后台 token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefreshRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/LoginOK' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+
+  /admin/v1/auth/logout:
+    post:
+      tags: [租户后台认证]
+      operationId: adminLogout
+      summary: 租户后台登出
+      security: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LogoutRequest' }
+      responses:
+        '204': { description: 已登出 }
+
+  /admin/v1/auth/me:
+    get:
+      tags: [租户后台认证]
+      operationId: adminMe
+      summary: 当前管理员与权限
+      responses:
+        '200': { $ref: '#/components/responses/MeOK' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+
+  /company/v1/auth/register:
+    post:
+      tags: [企业端认证]
+      operationId: companyRegister
+      summary: 企业注册
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CompanyRegisterRequest' }
+      responses:
+        '201': { $ref: '#/components/responses/RegisterCreated' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /company/v1/auth/login:
+    post:
+      tags: [企业端认证]
+      operationId: companyLogin
+      summary: 企业端登录
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CompanyLoginRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/LoginOK' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /company/v1/auth/impersonate:
+    post:
+      tags: [企业端认证]
+      operationId: companyImpersonate
+      summary: 用平台签发的进入票据换取企业端只读会话
+      description: |
+        与租户后台代登录一致：票据一次性、5 分钟有效；只能兑换 target=company 的票据。
+        返回的企业主账号会话为只读，写操作返回 403。
+      security: []
+      parameters:
+        - name: ticket
+          in: query
+          required: false
+          schema: { type: string, pattern: '^imp_[a-f0-9]{32}$' }
+          description: 票据号；也可放在请求体，二者择一
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ImpersonationRequest' }
+            example: { ticket: "imp_9f2c4d7a1b6e8c0d3a5f7b9e2c4d6a8b" }
+      responses:
+        '200': { $ref: '#/components/responses/ImpersonationOK' }
+        '400': { $ref: './components.yaml#/components/responses/BadRequest' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+  /company/v1/auth/refresh:
+    post:
+      tags: [企业端认证]
+      operationId: companyRefresh
+      summary: 刷新企业端 token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefreshRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/LoginOK' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+
+  /company/v1/auth/logout:
+    post:
+      tags: [企业端认证]
+      operationId: companyLogout
+      summary: 企业端登出
+      security: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LogoutRequest' }
+      responses:
+        '204': { description: 已登出 }
+
+  /company/v1/auth/me:
+    get:
+      tags: [企业端认证]
+      operationId: companyMe
+      summary: 当前企业账号与权限
+      responses:
+        '200': { $ref: '#/components/responses/MeOK' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+
+  /platform/v1/auth/login:
+    post:
+      tags: [平台认证]
+      operationId: platformLogin
+      summary: 平台后台登录
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlatformLoginRequest' }
+            example: { username: "ops", password: "Passw0rd!demo", totp_code: "123456" }
+      responses:
+        '200': { $ref: '#/components/responses/LoginOK' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /platform/v1/auth/refresh:
+    post:
+      tags: [平台认证]
+      operationId: platformRefresh
+      summary: 刷新平台 token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefreshRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/LoginOK' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+
+  /platform/v1/auth/logout:
+    post:
+      tags: [平台认证]
+      operationId: platformLogout
+      summary: 平台登出
+      security: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LogoutRequest' }
+      responses:
+        '204': { description: 已登出 }
+
+  /platform/v1/auth/me:
+    get:
+      tags: [平台认证]
+      operationId: platformMe
+      summary: 当前平台账号
+      responses:
+        '200': { $ref: '#/components/responses/MeOK' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+  /api/v1/profile:
+    put:
+      tags: [C 端资料]
+      operationId: apiUpdateProfile
+      summary: 更新个人资料
+      description: |
+        全量提交可编辑字段；未传或 `null` 表示清空。手机号与实名信息不经此接口修改：
+        换绑手机号走 `POST /api/v1/auth/sms-code` 后由服务端校验新号归属，实名信息随简历认证提交。
+        昵称与头像更新后，新会话与新投递使用新值，历史消息不回溯。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProfileUpdateRequest' }
+            example:
+              nickname: "张三"
+              avatar_url: "https://cdn.example.com/avatar/37.png"
+              gender: male
+              birthday: "1996-04-18"
+              city: { code: "310100", name: "上海", province_code: "310000" }
+              email: "zhangsan@example.com"
+              job_status: looking
+      responses:
+        '200': { $ref: '#/components/responses/ProfileOK' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+
+  /api/v1/profile/password:
+    put:
+      tags: [C 端资料]
+      operationId: apiChangePassword
+      summary: 设置或修改密码
+      description: |
+        校验原密码；成功后吊销该用户除当前会话外的全部 refresh token。
+        验证码注册的账号初始无密码，`old_password` 传空字符串即首次设置。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasswordChangeRequest' }
+            example:
+              old_password: "OldPassw0rd!"
+              new_password: "NewPassw0rd!"
+      responses:
+        '204': { description: 修改成功，无响应体 }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+
+
+components:
+  schemas:
+    MobileLoginRequest:
+      type: object
+      required: [mobile]
+      properties:
+        mobile: { type: string, pattern: '^1[3-9][0-9]{9}$' }
+        password:
+          type: string
+          minLength: 8
+          description: 与 sms_code 二选一
+        sms_code:
+          type: string
+          minLength: 4
+          maxLength: 8
+          description: 与 password 二选一
+
+    SmsCodeRequest:
+      type: object
+      required: [mobile, scene]
+      properties:
+        mobile: { type: string, pattern: '^1[3-9][0-9]{9}$' }
+        scene:
+          type: string
+          enum: [login, register, reset]
+        captcha_token:
+          type: string
+          description: 风控要求时必填
+
+    RegisterRequest:
+      type: object
+      required: [mobile, sms_code, password]
+      properties:
+        mobile: { type: string, pattern: '^1[3-9][0-9]{9}$' }
+        sms_code: { type: string, minLength: 4, maxLength: 8 }
+        password: { type: string, minLength: 8, maxLength: 64 }
+        nickname: { type: string, maxLength: 32 }
+        invite_code: { type: string, maxLength: 32 }
+
+    WechatLoginRequest:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
+          description: wx.login 返回的 code
+        phone_code:
+          type: string
+          description: getPhoneNumber 返回的 code；传了才完成注册
+        invite_code: { type: string, maxLength: 32 }
+
+    PasswordResetRequest:
+      type: object
+      required: [mobile, sms_code, new_password]
+      properties:
+        mobile: { type: string, pattern: '^1[3-9][0-9]{9}$' }
+        sms_code: { type: string, minLength: 4, maxLength: 8 }
+        new_password: { type: string, minLength: 8, maxLength: 64 }
+
+    AdminLoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string, maxLength: 64 }
+        password: { type: string, minLength: 8, maxLength: 64 }
+        captcha_token: { type: string }
+
+    CompanyLoginRequest:
+      type: object
+      required: [mobile, password]
+      properties:
+        mobile: { type: string, pattern: '^1[3-9][0-9]{9}$' }
+        password: { type: string, minLength: 8, maxLength: 64 }
+
+    CompanyRegisterRequest:
+      type: object
+      required: [mobile, sms_code, password, company_name, contact_name]
+      properties:
+        mobile: { type: string, pattern: '^1[3-9][0-9]{9}$' }
+        sms_code: { type: string, minLength: 4, maxLength: 8 }
+        password: { type: string, minLength: 8, maxLength: 64 }
+        company_name: { type: string, maxLength: 100 }
+        contact_name: { type: string, maxLength: 32 }
+
+    PlatformLoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string, maxLength: 64 }
+        password: { type: string, minLength: 8, maxLength: 64 }
+        totp_code:
+          type: string
+          description: 平台账号强制二次验证
+          minLength: 6
+          maxLength: 6
+
+    ImpersonationRequest:
+      type: object
+      required: [ticket]
+      properties:
+        ticket:
+          type: string
+          pattern: '^imp_[a-f0-9]{32}$'
+          description: 平台签发的进入票据
+
+    ImpersonationOperator:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+
+    ImpersonationResult:
+      type: object
+      required: [access_token, token_type, expires_in, scope, tenant, user, readonly, impersonation_id, ticket_id, operator, expires_at]
+      properties:
+        access_token: { type: string }
+        token_type: { type: string, const: Bearer }
+        expires_in: { type: integer, example: 7200 }
+        scope:
+          type: string
+          enum: [tenant_admin, company]
+        tenant: { $ref: './components.yaml#/components/schemas/TenantSummary' }
+        user: { $ref: './components.yaml#/components/schemas/UserSummary' }
+        readonly: { type: boolean, const: true }
+        impersonation_id: { type: string, description: 代登录记录 ULID }
+        ticket_id: { type: string }
+        operator: { $ref: '#/components/schemas/ImpersonationOperator' }
+        expires_at: { type: string, format: date-time }
+    RefreshRequest:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token: { type: string }
+
+    LogoutRequest:
+      type: object
+      properties:
+        refresh_token:
+          type: string
+          description: 传了则一并吊销 refresh token
+
+    LoginResult:
+      type: object
+      required: [access_token, refresh_token, token_type, expires_in, scope, tenant, user]
+      properties:
+        access_token: { type: string }
+        refresh_token: { type: string }
+        token_type: { type: string, const: Bearer }
+        expires_in: { type: integer, example: 7200 }
+        scope:
+          type: string
+          enum: [user, tenant_admin, company, platform]
+        tenant: { $ref: './components.yaml#/components/schemas/TenantSummary' }
+        user: { $ref: './components.yaml#/components/schemas/UserSummary' }
+
+    MeResult:
+      type: object
+      required: [user, tenant, scope, roles, permissions]
+      properties:
+        user: { $ref: './components.yaml#/components/schemas/UserSummary' }
+        tenant: { $ref: './components.yaml#/components/schemas/TenantSummary' }
+        scope:
+          type: string
+          enum: [user, tenant_admin, company, platform]
+        roles:
+          type: array
+          items: { type: string }
+          example: ["tenant_admin"]
+        permissions:
+          type: array
+          items: { type: string }
+          example: ["job_post.read", "job_post.audit"]
+
+    SmsCodeResult:
+      type: object
+      required: [expires_in]
+      properties:
+        expires_in: { type: integer, example: 300 }
+
+    LoginEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/LoginResult' }
+
+    MeEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/MeResult' }
+
+    SmsCodeEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/SmsCodeResult' }
+
+    ProfileGender:
+      type: string
+      enum: [male, female, undisclosed]
+
+    JobStatus:
+      type: string
+      description: 求职状态，影响企业端人才库筛选与打招呼策略
+      enum: [looking, open, not_looking]
+
+    Profile:
+      type: object
+      required: [id, nickname, gender, job_status, mobile_masked, updated_at]
+      properties:
+        id: { type: integer, format: int64 }
+        nickname: { type: string, maxLength: 20 }
+        avatar_url: { type: [string, "null"], format: uri }
+        gender: { $ref: '#/components/schemas/ProfileGender' }
+        birthday: { type: [string, "null"], format: date }
+        city:
+          oneOf:
+            - { $ref: './components.yaml#/components/schemas/CityBrief' }
+            - { type: "null" }
+          description: 所在城市，未填写时为 null
+        email: { type: [string, "null"], format: email, maxLength: 100 }
+        job_status: { $ref: '#/components/schemas/JobStatus' }
+        mobile_masked: { type: string, example: "138****0000" }
+        updated_at: { type: string, format: date-time }
+
+    ProfileUpdateRequest:
+      type: object
+      required: [nickname, gender, job_status]
+      properties:
+        nickname: { type: string, minLength: 1, maxLength: 20 }
+        avatar_url: { type: [string, "null"], format: uri }
+        gender: { $ref: '#/components/schemas/ProfileGender' }
+        birthday: { type: [string, "null"], format: date }
+        city:
+          oneOf:
+            - { $ref: './components.yaml#/components/schemas/CityBrief' }
+            - { type: "null" }
+        email: { type: [string, "null"], format: email, maxLength: 100 }
+        job_status: { $ref: '#/components/schemas/JobStatus' }
+
+    PasswordChangeRequest:
+      type: object
+      required: [old_password, new_password]
+      properties:
+        old_password: { type: string, maxLength: 64, description: 首次设置密码时传空字符串 }
+        new_password:
+          type: string
+          minLength: 8
+          maxLength: 32
+          pattern: '^(?=.*[A-Za-z])(?=.*\d).+$'
+          description: 至少 8 位，需同时包含字母与数字
+
+    ProfileEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/Profile' }
+
+  responses:
+    LoginOK:
+      description: 登录成功
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/LoginEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              access_token: "eyJhbGciOi..."
+              refresh_token: "demo-refresh-token"
+              token_type: Bearer
+              expires_in: 7200
+              scope: user
+              tenant: { id: 2, code: "acme", name: "Acme 集团" }
+              user: { id: 37, nickname: "张三", mobile_masked: "138****0000" }
+            trace_id: "01J8X6R5T9WQ3M2N"
+    ImpersonationOK:
+      description: 进入成功，返回只读会话；refresh_token 不下发，过期后需平台重新签发票据
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: './components.yaml#/components/schemas/Envelope'
+              - type: object
+                properties:
+                  data: { $ref: '#/components/schemas/ImpersonationResult' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              access_token: "eyJhbGciOiJIUzI1NiJ9.impersonation"
+              token_type: Bearer
+              expires_in: 7200
+              scope: tenant_admin
+              tenant: { id: 2, code: "acme", name: "Acme 集团" }
+              user: { id: 1, nickname: "租户管理员" }
+              readonly: true
+              impersonation_id: "01J8X6R5T9WQ3M2N8Q1ZY"
+              ticket_id: "imp_9f2c4d7a1b6e8c0d3a5f7b9e2c4d6a8b"
+              operator: { id: 9, name: "平台运营" }
+              expires_at: "2026-11-22T20:30:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+    RegisterCreated:
+      description: 注册成功并自动登录
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/LoginEnvelope' }
+    MeOK:
+      description: 当前用户与权限
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/MeEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              user: { id: 37, nickname: "张三", mobile_masked: "138****0000" }
+              tenant: { id: 2, code: "acme", name: "Acme 集团" }
+              scope: tenant_admin
+              roles: ["tenant_admin"]
+              permissions: ["job_post.read", "job_post.audit"]
+            trace_id: "01J8X6R5T9WQ3M2N"
+    SmsCodeOK:
+      description: 验证码已发送
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SmsCodeEnvelope' }
+
+    ProfileOK:
+      description: 个人资料
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ProfileEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 37
+              nickname: "张三"
+              avatar_url: "https://cdn.example.com/avatar/37.png"
+              gender: male
+              birthday: "1996-04-18"
+              city: { code: "310100", name: "上海", province_code: "310000" }
+              email: "zhangsan@example.com"
+              job_status: looking
+              mobile_masked: "138****0000"
+              updated_at: "2026-11-20T18:30:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"

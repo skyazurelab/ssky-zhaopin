@@ -1,0 +1,500 @@
+openapi: 3.1.0
+info:
+  title: 投递接口
+  version: 1.0.0
+  description: |
+    投递（application）连接求职者、简历与职位，是全系统唯一需要严格幂等与状态机的业务对象。
+
+    状态机（服务端校验，非法迁移返回 409）：
+
+    ```
+    submitted ──查看──> viewed ──沟通──> communicating ──约面──> interviewing
+                                                          ├──录用──> offered
+                                                          └──淘汰──> rejected
+    submitted / viewed / communicating ──撤回──> withdrawn（求职者，录用后不可撤回）
+    ```
+
+    旧的 `mark-read / communicate / reject / hire` 四个动作合并为一个 `PATCH /company/v1/applications/{id}`，
+    状态与备注一起提交，减少端点和前端分支。
+
+    投递创建必须带 `Idempotency-Key`：小程序弱网重试、用户连点都只能产生一条记录。
+    企业查看简历详情消耗套餐的简历查看额度，额度不足返回 422（`quota_exceeded`）。
+servers:
+  - url: https://{tenantHost}
+    variables:
+      tenantHost:
+        default: demo.example.com
+        description: 租户域名
+security:
+  - bearerAuth: []
+tags:
+  - name: C 端投递
+  - name: 企业端投递
+  - name: 租户后台投递
+
+paths:
+  /api/v1/applications:
+    get:
+      tags: [C 端投递]
+      operationId: apiListApplications
+      summary: 我的投递
+      description: 按投递时间倒序，返回职位与企业摘要，前端不再需要二次查职位。
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/ApplicationStatus' }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/ApplicationListOK' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+    post:
+      tags: [C 端投递]
+      operationId: apiCreateApplication
+      summary: 投递职位
+      description: |
+        同一用户对同一职位重复投递返回 409（`already_applied`），换简历重投也算重复。
+        职位已下线、已过期或企业停用时返回 422。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApplicationCreateRequest' }
+            example:
+              job_id: 9001
+              resume_id: 501
+              remark: "可随时到岗"
+      responses:
+        '201': { $ref: '#/components/responses/ApplicationCreated' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /api/v1/applications/{id}:
+    get:
+      tags: [C 端投递]
+      operationId: apiGetApplication
+      summary: 投递详情
+      description: 含职位、企业摘要与完整状态时间线，用于进度页展示。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/ApplicationOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+
+  /api/v1/applications/{id}/withdraw:
+    post:
+      tags: [C 端投递]
+      operationId: apiWithdrawApplication
+      summary: 撤回投递
+      description: 仅 `submitted` / `viewed` / `communicating` 可撤回；已录用或已淘汰返回 409。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, maxLength: 200 }
+      responses:
+        '200': { $ref: '#/components/responses/ApplicationActionOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+
+  /company/v1/applications:
+    get:
+      tags: [企业端投递]
+      operationId: companyListApplications
+      summary: 投递列表
+      description: |
+        按状态、职位、投递时间筛选，附带各状态计数（`stats`），供列表页 Tab 直接使用。
+        `unread_only=true` 只看未查看的投递。
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/ApplicationStatus' }
+        - name: job_id
+          in: query
+          schema: { type: integer, format: int64, minimum: 1 }
+        - name: keyword
+          in: query
+          description: 匹配候选人姓名、手机号
+          schema: { type: string, maxLength: 50 }
+        - name: unread_only
+          in: query
+          schema: { type: boolean, default: false }
+        - name: applied_from
+          in: query
+          description: 投递时间下界（含）
+          schema: { type: string, format: date-time }
+        - name: applied_to
+          in: query
+          description: 投递时间上界（不含）
+          schema: { type: string, format: date-time }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+        - $ref: './components.yaml#/components/parameters/Sort'
+      responses:
+        '200': { $ref: '#/components/responses/CompanyApplicationListOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+
+  /company/v1/applications/{id}:
+    get:
+      tags: [企业端投递]
+      operationId: companyGetApplication
+      summary: 投递详情（含简历）
+      description: |
+        返回候选人简历快照、联系方式、状态时间线与备注。
+        首次查看会消耗简历查看额度并自动把状态从 `submitted` 置为 `viewed`，同时写入事件。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/CompanyApplicationOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+    patch:
+      tags: [企业端投递]
+      operationId: companyUpdateApplicationStatus
+      summary: 变更投递状态
+      description: |
+        替代旧的 `mark-read / communicate / reject / hire` 四个动作接口。
+        服务端按状态机校验，非法迁移返回 409；`rejected` 时 `remark` 必填并通知求职者。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApplicationStatusUpdateRequest' }
+            example:
+              status: interviewing
+              remark: "已约 11 月 22 日下午技术面"
+      responses:
+        '200': { $ref: '#/components/responses/ApplicationActionOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+
+  /admin/v1/applications:
+    get:
+      tags: [租户后台投递]
+      operationId: adminListApplications
+      summary: 投递列表（租户后台）
+      description: 客服排查用，只读；支持按企业、职位、状态、时间筛选，不返回简历全文。
+      parameters:
+        - name: company_id
+          in: query
+          schema: { type: integer, format: int64, minimum: 1 }
+        - name: job_id
+          in: query
+          schema: { type: integer, format: int64, minimum: 1 }
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/ApplicationStatus' }
+        - name: keyword
+          in: query
+          description: 匹配职位名、企业名、候选人昵称
+          schema: { type: string, maxLength: 50 }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/ApplicationListOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+      x-permission: application.list
+
+  /admin/v1/applications/{id}:
+    get:
+      tags: [租户后台投递]
+      operationId: adminGetApplication
+      summary: 投递详情（租户后台）
+      description: 含完整时间线与双方备注，用于投诉处理；简历正文仍需企业端额度，后台不做二次扣减。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/AdminApplicationOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+      x-permission: application.view
+
+components:
+  schemas:
+    ApplicationStatus:
+      type: string
+      description: "`submitted` 已投递、`viewed` 已查看、`communicating` 沟通中、`interviewing` 面试中、`offered` 已录用、`rejected` 已淘汰、`withdrawn` 已撤回"
+      enum: [submitted, viewed, communicating, interviewing, offered, rejected, withdrawn]
+
+    ApplicationSource:
+      type: string
+      enum: [miniapp, h5, web]
+
+    JobRef:
+      type: object
+      required: [id, title]
+      properties:
+        id: { type: integer, format: int64 }
+        title: { type: string, example: "Go 后端工程师" }
+        status:
+          allOf:
+            - $ref: './job-posts.yaml#/components/schemas/JobPostStatus'
+          description: 职位当前状态，用于提示「职位已关闭」
+
+    ApplicationSummary:
+      type: object
+      required: [id, job, company, status, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        job: { $ref: '#/components/schemas/JobRef' }
+        company: { $ref: './components.yaml#/components/schemas/CompanyBrief' }
+        status: { $ref: '#/components/schemas/ApplicationStatus' }
+        source: { $ref: '#/components/schemas/ApplicationSource' }
+        candidate:
+          type: object
+          description: 候选人摘要，C 端为本人
+          properties:
+            user_id: { type: integer, format: int64 }
+            nickname: { type: string }
+            avatar_url: { type: [string, "null"], format: uri }
+            realname: { type: [string, "null"], description: 仅企业端与后台返回 }
+            mobile_masked: { type: [string, "null"] }
+        is_unread: { type: boolean, description: 企业端是否未查看 }
+        last_action_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+
+    ApplicationEvent:
+      type: object
+      required: [to_status, operator_type, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        from_status: { $ref: '#/components/schemas/ApplicationStatus' }
+        to_status: { $ref: '#/components/schemas/ApplicationStatus' }
+        operator_type:
+          type: string
+          enum: [user, company, system]
+        operator_name: { type: [string, "null"] }
+        remark: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
+
+    ApplicationDetail:
+      allOf:
+        - $ref: '#/components/schemas/ApplicationSummary'
+        - type: object
+          properties:
+            resume_id: { type: integer, format: int64 }
+            user_remark: { type: [string, "null"], description: 投递留言 }
+            company_remark: { type: [string, "null"], description: 企业备注，仅企业端与后台可见 }
+            resume:
+              type: [object, "null"]
+              description: 简历快照摘要；企业端未查看时仅返回脱敏字段
+              properties:
+                id: { type: integer, format: int64 }
+                title: { type: string }
+                name: { type: [string, "null"] }
+                gender: { type: [string, "null"] }
+                age: { type: [integer, "null"] }
+                education_level: { type: [string, "null"] }
+                experience_years: { type: [number, "null"] }
+                expect_city: { type: [string, "null"] }
+                expect_salary_min_cent: { type: [integer, "null"], format: int64 }
+                attachment_url: { type: [string, "null"], format: uri }
+            events:
+              type: array
+              items: { $ref: '#/components/schemas/ApplicationEvent' }
+
+    ApplicationCreateRequest:
+      type: object
+      required: [job_id, resume_id]
+      properties:
+        job_id: { type: integer, format: int64, minimum: 1 }
+        resume_id: { type: integer, format: int64, minimum: 1 }
+        remark: { type: string, maxLength: 200 }
+
+    ApplicationStatusUpdateRequest:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          description: 目标状态，只允许状态机中的正向迁移
+          enum: [viewed, communicating, interviewing, offered, rejected]
+        remark: { type: string, maxLength: 500, description: rejected 时必填 }
+
+    ApplicationListResult:
+      type: object
+      required: [list, page, page_size]
+      properties:
+        list:
+          type: array
+          items: { $ref: '#/components/schemas/ApplicationSummary' }
+        total: { type: integer, minimum: 0 }
+        page: { type: integer, minimum: 1 }
+        page_size: { type: integer, minimum: 1, maximum: 100 }
+        stats:
+          type: object
+          description: 各状态计数，忽略 status 筛选
+          properties:
+            submitted: { type: integer, minimum: 0 }
+            viewed: { type: integer, minimum: 0 }
+            communicating: { type: integer, minimum: 0 }
+            interviewing: { type: integer, minimum: 0 }
+            offered: { type: integer, minimum: 0 }
+            rejected: { type: integer, minimum: 0 }
+
+    ApplicationListEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/ApplicationListResult' }
+
+    ApplicationEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/ApplicationDetail' }
+
+    ApplicationActionEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [id, status]
+              properties:
+                id: { type: integer, format: int64 }
+                status: { $ref: '#/components/schemas/ApplicationStatus' }
+                last_action_at: { type: string, format: date-time }
+
+  responses:
+    ApplicationListOK:
+      description: 投递列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApplicationListEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 7001
+                  job: { id: 9001, title: "Go 后端工程师", status: published }
+                  company: { id: 12, name: "Acme 科技有限公司", short_name: "Acme", verified: true }
+                  status: interviewing
+                  source: miniapp
+                  is_unread: false
+                  last_action_at: "2026-11-20T10:20:00+08:00"
+                  created_at: "2026-11-19T09:00:00+08:00"
+              total: 12
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"
+    CompanyApplicationListOK:
+      description: 投递列表（企业端，含状态计数）
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApplicationListEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 7001
+                  job: { id: 9001, title: "Go 后端工程师", status: published }
+                  company: { id: 12, name: "Acme 科技有限公司", short_name: "Acme" }
+                  status: submitted
+                  source: miniapp
+                  candidate: { user_id: 37, nickname: "张三", mobile_masked: "138****0000", realname: "张三" }
+                  is_unread: true
+                  last_action_at: "2026-11-20T09:30:00+08:00"
+                  created_at: "2026-11-20T09:30:00+08:00"
+              total: 1
+              page: 1
+              page_size: 20
+              stats: { submitted: 12, viewed: 5, communicating: 3, interviewing: 2, offered: 1, rejected: 4 }
+            trace_id: "01J8X6R5T9WQ3M2N"
+    ApplicationCreated:
+      description: 投递成功
+      headers:
+        Location:
+          schema: { type: string }
+          description: 如 /api/v1/applications/7001
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApplicationEnvelope' }
+    ApplicationOK:
+      description: 投递详情
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApplicationEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 7001
+              job: { id: 9001, title: "Go 后端工程师", status: published }
+              company: { id: 12, name: "Acme 科技有限公司", short_name: "Acme" }
+              status: interviewing
+              source: miniapp
+              resume_id: 501
+              user_remark: "可随时到岗"
+              events:
+                - { id: 1, from_status: submitted, to_status: submitted, operator_type: user, remark: "提交投递", created_at: "2026-11-19T09:00:00+08:00" }
+                - { id: 2, from_status: submitted, to_status: viewed, operator_type: company, remark: "已查看", created_at: "2026-11-19T15:10:00+08:00" }
+                - { id: 3, from_status: viewed, to_status: interviewing, operator_type: company, remark: "已约技术面", created_at: "2026-11-20T10:20:00+08:00" }
+              last_action_at: "2026-11-20T10:20:00+08:00"
+              created_at: "2026-11-19T09:00:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+    CompanyApplicationOK:
+      description: 投递详情（企业端，含简历快照）
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApplicationEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 7001
+              job: { id: 9001, title: "Go 后端工程师", status: published }
+              company: { id: 12, name: "Acme 科技有限公司", short_name: "Acme" }
+              status: viewed
+              source: miniapp
+              candidate: { user_id: 37, nickname: "张三", realname: "张三", mobile_masked: "138****0000" }
+              resume_id: 501
+              resume:
+                id: 501
+                title: "后端工程师-张三"
+                name: "张三"
+                gender: "男"
+                age: 29
+                education_level: bachelor
+                experience_years: 6
+                expect_city: "上海"
+                expect_salary_min_cent: 2500000
+              user_remark: "可随时到岗"
+              company_remark: null
+              events:
+                - { id: 1, from_status: submitted, to_status: submitted, operator_type: user, remark: "提交投递", created_at: "2026-11-19T09:00:00+08:00" }
+                - { id: 2, from_status: submitted, to_status: viewed, operator_type: company, remark: "已查看", created_at: "2026-11-19T15:10:00+08:00" }
+              last_action_at: "2026-11-19T15:10:00+08:00"
+              created_at: "2026-11-19T09:00:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+    AdminApplicationOK:
+      description: 投递详情（租户后台）
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApplicationEnvelope' }
+    ApplicationActionOK:
+      description: 动作执行成功
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApplicationActionEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data: { id: 7001, status: interviewing, last_action_at: "2026-11-20T10:20:00+08:00" }
+            trace_id: "01J8X6R5T9WQ3M2N"

@@ -1,0 +1,66 @@
+# 生产/开发默认配置。敏感信息部署时通过环境变量或配置中心覆盖。
+server:
+  address: ":8000"
+  dumpRouterMap: false
+  accessLogEnabled: false
+  errorLogEnabled: true
+  openapiPath: ""
+  swaggerPath: ""
+
+logger:
+  path: "logs"
+  level: "info"
+  stdout: true
+
+database:
+  # 生产：MySQL 8。无数据库时 /healthz 仍可用，/readyz 返回 503。
+  default:
+    link: "mysql:root:root@tcp(127.0.0.1:3306)/recruit?charset=utf8mb4&parseTime=True&loc=UTC&timeout=2s&readTimeout=2s&writeTimeout=2s"
+    debug: false
+    maxIdle: 10
+    maxOpen: 100
+  # 测试：sqlite。单元测试通过 gdb.New 自建临时库，不依赖本组配置。
+  sqlite:
+    link: "sqlite::@file(./data/recruit.db)"
+    debug: false
+
+cache:
+  # 认证/会话共享状态驱动：memory（单实例默认）| redis（多实例，使用 redis.default）。
+  # Redis 下保存验证码、登录失败计数、refresh token、jti 吊销与登录态版本。
+  driver: "memory"
+
+redis:
+  default:
+    address: "127.0.0.1:6379"
+    db: 0
+    pass: ""
+
+jwt:
+  secret: "dev-only-change-me-please"
+  issuer: "recruit"
+  accessTTL: "2h"
+  refreshTTL: "720h"
+
+tenant:
+  defaultId: 1
+  # /t/{code} 仅调试与灰度启用，生产必须 false。
+  debugPath: false
+
+auth:
+  # 开发/联调固定验证码 123456。生产部署必须覆盖为 false。
+  # 也可用环境变量 RECRUIT_AUTH_DEV_SMS_CODE 临时覆盖。
+  devSmsCode: true
+
+audit:
+  enabled: true
+
+metrics:
+  # Prometheus 文本指标（GET /metrics）。生产按网络策略限制抓取来源。
+  enabled: false
+
+lifecycle:
+  # 租户订阅状态定时推进：active -> grace -> frozen，注销满 90 天 -> archived。
+  # 默认关闭；生产确认执行窗口与数据库时区后开启。
+  enabled: false
+  advanceCron: "0 0 2 * * *"
+  archiveCron: "0 0 3 * * *"

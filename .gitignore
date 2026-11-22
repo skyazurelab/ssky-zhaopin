@@ -1,0 +1,30 @@
+node_modules/
+dist/
+__pycache__/
+*.pyc
+.venv/
+
+# build outputs
+bin/
+*.exe
+coverage.out
+
+# server runtime
+server/logs/
+server/data/
+data/
+*.db
+*.log
+
+# local env & editor
+.env
+.env.local
+.tmp/
+tmp_*
+.claude/
+.idea/
+.vscode/
+.DS_Store
+
+# keep example env
+!.env.example

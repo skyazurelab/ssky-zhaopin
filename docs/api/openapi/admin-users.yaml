@@ -1,0 +1,610 @@
+openapi: 3.1.0
+info:
+  title: 后台账号与权限接口
+  version: 1.0.0
+  description: |
+    租户后台的账号、角色与权限。平台管理员不在此域，平台账号由平台侧维护。
+
+    - 账号以手机号为登录名，`username` 创建后不可改；
+    - 角色是权限的集合，`permission_codes` 全量替换，不做增量；
+    - 系统内置角色（`is_system=true`）不可删除、不可改编码，只能改名称与权限；
+    - 权限树是代码里静态注册的，接口只读，用于角色配置页渲染；
+    - 菜单是权限树的前端投影，`GET /menus` 返回当前账号可见的菜单；
+    - 停用账号立即失效其所有 Token，操作写审计；
+    - 不能停用自己，也不能停用最后一个超级管理员。
+
+    账号状态：
+
+    ```
+    active <──enable──> disabled
+       │
+       └── 连续 5 次密码错误 ──> locked（30 分钟后自动解锁）
+    ```
+servers:
+  - url: https://{tenantHost}
+    variables:
+      tenantHost:
+        default: demo.example.com
+        description: 租户域名
+security:
+  - bearerAuth: []
+tags:
+  - name: 后台账号
+  - name: 角色与权限
+
+paths:
+  /admin/v1/users:
+    get:
+      tags: [后台账号]
+      operationId: adminListUsers
+      summary: 账号列表
+      parameters:
+        - name: keyword
+          in: query
+          description: 匹配用户名、姓名、手机号
+          schema: { type: string, maxLength: 50 }
+        - name: role_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/AdminUserStatus' }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/AdminUserPageOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+      x-permission: admin_user.read
+    post:
+      tags: [后台账号]
+      operationId: adminCreateUser
+      summary: 新建账号
+      description: |
+        `password` 不传时随机生成，仅在创建响应返回一次。
+        手机号在租户内唯一，重复返回 409。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminUserCreateRequest' }
+            example:
+              username: "13800138001"
+              name: "李四"
+              phone: "13800138001"
+              email: "lisi@example.com"
+              role_ids: [2]
+      responses:
+        '201': { $ref: '#/components/responses/AdminUserCreated' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: admin_user.create
+
+  /admin/v1/users/{id}:
+    get:
+      tags: [后台账号]
+      operationId: adminGetUser
+      summary: 账号详情
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/AdminUserOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+      x-permission: admin_user.read
+    patch:
+      tags: [后台账号]
+      operationId: adminUpdateUser
+      summary: 修改账号
+      description: 角色列表全量替换；修改自己的角色会被拒绝，避免误锁权限。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminUserUpdateRequest' }
+            example:
+              name: "李四"
+              email: "lisi@example.com"
+              role_ids: [2, 4]
+      responses:
+        '200': { $ref: '#/components/responses/AdminUserOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: admin_user.update
+
+  /admin/v1/users/{id}/status:
+    post:
+      tags: [后台账号]
+      operationId: adminSetUserStatus
+      summary: 启用/停用账号
+      description: 停用即刻吊销该账号全部 Token；启用不会恢复旧 Token。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminUserStatusRequest' }
+            example:
+              status: disabled
+              reason: "离职，回收账号"
+      responses:
+        '200': { $ref: '#/components/responses/AdminUserOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+      x-permission: admin_user.update
+  /admin/v1/roles:
+    get:
+      tags: [角色与权限]
+      operationId: adminListRoles
+      summary: 角色列表
+      description: 返回全部角色与用户数，不做分页；租户角色通常不超过 50 个。
+      responses:
+        '200': { $ref: '#/components/responses/RoleListOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+      x-permission: role.read
+    post:
+      tags: [角色与权限]
+      operationId: adminCreateRole
+      summary: 新建角色
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RoleUpsertRequest' }
+            example:
+              code: recruiter
+              name: "招聘专员"
+              description: "负责职位发布与简历筛选"
+              permission_codes: ["job_post.read", "job_post.create", "resume.read"]
+      responses:
+        '201': { $ref: '#/components/responses/RoleCreated' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: role.create
+
+  /admin/v1/roles/{id}:
+    get:
+      tags: [角色与权限]
+      operationId: adminGetRole
+      summary: 角色详情
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/RoleOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+      x-permission: role.read
+    patch:
+      tags: [角色与权限]
+      operationId: adminUpdateRole
+      summary: 修改角色
+      description: |
+        `permission_codes` 全量替换；提交未知权限码返回 422。
+        系统角色允许调整权限，但不允许改 `code`。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RoleUpsertRequest' }
+            example:
+              name: "招聘专员"
+              permission_codes: ["job_post.read", "job_post.create", "resume.read", "interview.read"]
+      responses:
+        '200': { $ref: '#/components/responses/RoleOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: role.update
+
+  /admin/v1/permissions/tree:
+    get:
+      tags: [角色与权限]
+      operationId: adminGetPermissionTree
+      summary: 权限树
+      description: 只读；按模块分组，节点含权限码与类型，用于角色配置页勾选。
+      responses:
+        '200': { $ref: '#/components/responses/PermissionTreeOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+      x-permission: role.read
+
+  /admin/v1/menus:
+    get:
+      tags: [角色与权限]
+      operationId: adminGetMenus
+      summary: 我的菜单
+      description: 返回当前账号可见的菜单树，已按权限过滤，不需要前端二次裁剪。
+      responses:
+        '200': { $ref: '#/components/responses/MenuListOK' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+components:
+  schemas:
+    AdminUserStatus:
+      type: string
+      enum: [active, disabled, locked]
+
+    AdminUserRole:
+      type: object
+      required: [id, code, name]
+      properties:
+        id: { type: integer, format: int64 }
+        code: { type: string }
+        name: { type: string }
+
+    AdminUser:
+      type: object
+      required: [id, username, name, status, roles, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        username: { type: string }
+        name: { type: string }
+        phone: { type: [string, "null"] }
+        email: { type: [string, "null"] }
+        status: { $ref: '#/components/schemas/AdminUserStatus' }
+        roles:
+          type: array
+          items: { $ref: '#/components/schemas/AdminUserRole' }
+        last_login_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+
+    AdminUserCreateResult:
+      allOf:
+        - $ref: '#/components/schemas/AdminUser'
+        - type: object
+          properties:
+            initial_password:
+              type: [string, "null"]
+              description: 仅创建时返回一次；传了 password 时为 null
+
+    AdminUserCreateRequest:
+      type: object
+      required: [username, name, phone, role_ids]
+      properties:
+        username: { type: string, pattern: '^1[3-9]\d{9}$', description: 手机号即登录名 }
+        name: { type: string, minLength: 2, maxLength: 40 }
+        phone: { type: string, pattern: '^1[3-9]\d{9}$' }
+        email: { type: string, format: email }
+        password: { type: string, minLength: 8, maxLength: 64 }
+        role_ids:
+          type: array
+          minItems: 1
+          items: { type: integer, format: int64 }
+
+    AdminUserUpdateRequest:
+      type: object
+      properties:
+        name: { type: string, minLength: 2, maxLength: 40 }
+        phone: { type: string, pattern: '^1[3-9]\d{9}$' }
+        email: { type: [string, "null"], format: email }
+        role_ids:
+          type: array
+          minItems: 1
+          items: { type: integer, format: int64 }
+
+    AdminUserStatusRequest:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [active, disabled] }
+        reason: { type: string, maxLength: 255 }
+
+    Role:
+      type: object
+      required: [id, code, name, is_system, permission_codes]
+      properties:
+        id: { type: integer, format: int64 }
+        code: { type: string }
+        name: { type: string }
+        description: { type: [string, "null"] }
+        is_system: { type: boolean }
+        user_count: { type: integer, minimum: 0 }
+        permission_codes:
+          type: array
+          items: { type: string }
+        created_at: { type: string, format: date-time }
+
+    RoleUpsertRequest:
+      type: object
+      properties:
+        code: { type: string, pattern: '^[a-z][a-z0-9_]{2,39}$' }
+        name: { type: string, minLength: 2, maxLength: 40 }
+        description: { type: [string, "null"], maxLength: 255 }
+        permission_codes:
+          type: array
+          items: { type: string, maxLength: 80 }
+
+    PermissionNode:
+      type: object
+      required: [code, name, type]
+      properties:
+        code: { type: string }
+        name: { type: string }
+        type: { type: string, enum: [menu, action] }
+        children:
+          type: array
+          items: { $ref: '#/components/schemas/PermissionNode' }
+
+    MenuItem:
+      type: object
+      required: [id, name, path]
+      properties:
+        id: { type: integer, format: int64 }
+        parent_id: { type: [integer, "null"], format: int64 }
+        name: { type: string }
+        path: { type: string }
+        icon: { type: [string, "null"] }
+        sort: { type: integer }
+        children:
+          type: array
+          items: { $ref: '#/components/schemas/MenuItem' }
+
+    AdminUserPageEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list, page, page_size]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/AdminUser' }
+                total: { type: integer, minimum: 0 }
+                page: { type: integer, minimum: 1 }
+                page_size: { type: integer, minimum: 1, maximum: 100 }
+
+    AdminUserEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/AdminUser' }
+
+    AdminUserCreateEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/AdminUserCreateResult' }
+
+    RoleListEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/Role' }
+
+    RoleEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/Role' }
+
+    PermissionTreeEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/PermissionNode' }
+
+    MenuListEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/MenuItem' }
+  responses:
+    AdminUserPageOK:
+      description: 后台账号分页列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AdminUserPageEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 3
+                  username: "13800138001"
+                  name: "李四"
+                  phone: "13800138001"
+                  email: "lisi@example.com"
+                  status: active
+                  roles:
+                    - { id: 2, code: recruiter, name: "招聘专员" }
+                  last_login_at: "2026-11-20T09:00:00+08:00"
+                  created_at: "2026-06-01T10:00:00+08:00"
+              total: 1
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    AdminUserOK:
+      description: 后台账号详情
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AdminUserEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 3
+              username: "13800138001"
+              name: "李四"
+              phone: "13800138001"
+              email: "lisi@example.com"
+              status: active
+              roles:
+                - { id: 2, code: recruiter, name: "招聘专员" }
+                - { id: 4, code: interviewer, name: "面试官" }
+              last_login_at: "2026-11-20T09:00:00+08:00"
+              created_at: "2026-06-01T10:00:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    AdminUserCreated:
+      description: 账号已创建
+      headers:
+        Location:
+          schema: { type: string }
+          description: 如 /admin/v1/users/3
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AdminUserCreateEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 3
+              username: "13800138001"
+              name: "李四"
+              phone: "13800138001"
+              email: "lisi@example.com"
+              status: active
+              roles:
+                - { id: 2, code: recruiter, name: "招聘专员" }
+              last_login_at: null
+              created_at: "2026-11-20T18:00:00+08:00"
+              initial_password: "{{SECRET_w8m2k4pz}}"
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    RoleListOK:
+      description: 角色列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/RoleListEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 2
+                  code: recruiter
+                  name: "招聘专员"
+                  description: "负责职位发布与简历筛选"
+                  is_system: false
+                  user_count: 6
+                  permission_codes: ["job_post.read", "job_post.create", "resume.read"]
+                  created_at: "2026-06-01T10:00:00+08:00"
+                - id: 1
+                  code: super_admin
+                  name: "超级管理员"
+                  description: "拥有全部权限"
+                  is_system: true
+                  user_count: 2
+                  permission_codes: ["*"]
+                  created_at: "2026-05-10T10:00:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    RoleCreated:
+      description: 角色已创建
+      headers:
+        Location:
+          schema: { type: string }
+          description: 如 /admin/v1/roles/5
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/RoleEnvelope' }
+
+    RoleOK:
+      description: 角色详情
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/RoleEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 2
+              code: recruiter
+              name: "招聘专员"
+              description: "负责职位发布与简历筛选"
+              is_system: false
+              user_count: 6
+              permission_codes: ["job_post.read", "job_post.create", "resume.read", "interview.read"]
+              created_at: "2026-06-01T10:00:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    PermissionTreeOK:
+      description: 权限树
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/PermissionTreeEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - code: job_post
+                  name: "职位管理"
+                  type: menu
+                  children:
+                    - { code: job_post.read, name: "查看职位", type: action }
+                    - { code: job_post.create, name: "新建职位", type: action }
+                    - { code: job_post.review, name: "审核职位", type: action }
+                - code: resume
+                  name: "简历管理"
+                  type: menu
+                  children:
+                    - { code: resume.read, name: "查看简历", type: action }
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    MenuListOK:
+      description: 当前账号菜单
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/MenuListEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 1
+                  parent_id: null
+                  name: "工作台"
+                  path: "/dashboard"
+                  icon: "dashboard"
+                  sort: 1
+                  children: []
+                - id: 2
+                  parent_id: null
+                  name: "招聘管理"
+                  path: "/recruit"
+                  icon: "briefcase"
+                  sort: 2
+                  children:
+                    - id: 21
+                      parent_id: 2
+                      name: "职位管理"
+                      path: "/recruit/jobs"
+                      icon: null
+                      sort: 1
+                      children: []
+            trace_id: "01J8X6R5T9WQ3M2N"

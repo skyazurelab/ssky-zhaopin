@@ -1,0 +1,195 @@
+package main
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+
+	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
+	"github.com/gogf/gf/v2/database/gdb"
+)
+
+func TestSQLFilesSortedByNumericPrefix(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"003_tenant.sql", "001_platform.sql", "002_global.sql", "notes.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("SELECT 1;"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := sqlFiles(dir)
+	if err != nil {
+		t.Fatalf("sqlFiles: %v", err)
+	}
+	var names []string
+	for _, file := range files {
+		names = append(names, filepath.Base(file))
+	}
+	want := []string{"001_platform.sql", "002_global.sql", "003_tenant.sql"}
+	if !reflect.DeepEqual(names, want) {
+		t.Fatalf("order = %v, want %v", names, want)
+	}
+}
+
+func TestSplitStatements(t *testing.T) {
+	script := `
+-- leading comment with ; semicolon
+CREATE TABLE a (id int);
+/* block ; comment */
+INSERT INTO a VALUES ('x;y');
+INSERT INTO a VALUES ("a;b");
+UPDATE a SET id = 2;
+`
+	statements := splitStatements(script)
+	if len(statements) != 4 {
+		t.Fatalf("statements = %d (%v), want 4", len(statements), statements)
+	}
+	if statements[0] != "CREATE TABLE a (id int)" {
+		t.Fatalf("first statement = %q", statements[0])
+	}
+	if statements[1] != "INSERT INTO a VALUES ('x;y')" {
+		t.Fatalf("second statement = %q", statements[1])
+	}
+	if statements[2] != `INSERT INTO a VALUES ("a;b")` {
+		t.Fatalf("third statement = %q", statements[2])
+	}
+	if statements[3] != "UPDATE a SET id = 2" {
+		t.Fatalf("fourth statement = %q", statements[3])
+	}
+}
+
+func TestSplitStatementsKeepsTrailingStatement(t *testing.T) {
+	statements := splitStatements("SELECT 1")
+	if len(statements) != 1 || statements[0] != "SELECT 1" {
+		t.Fatalf("statements = %v", statements)
+	}
+}
+
+func setupMigrationDB(t *testing.T) gdb.DB {
+	t.Helper()
+	node := gdb.ConfigNode{
+		Type: "sqlite",
+		Link: "sqlite::@file(" + filepath.ToSlash(filepath.Join(t.TempDir(), "migrate.db")) + ")",
+	}
+	db, err := gdb.New(node)
+	if err != nil {
+		t.Fatalf("new sqlite: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	return db
+}
+
+func writeMigration(t *testing.T, dir, name, sql string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(sql), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestApplyWritesLedgerAndSkipsOnSecondRun(t *testing.T) {
+	dir := t.TempDir()
+	writeMigration(t, dir, "001_a.sql", "CREATE TABLE a (id INTEGER PRIMARY KEY);")
+	writeMigration(t, dir, "002_b.sql", "CREATE TABLE b (id INTEGER PRIMARY KEY);")
+	plan, err := buildPlan(dir, "")
+	if err != nil {
+		t.Fatalf("buildPlan: %v", err)
+	}
+	if len(plan) != 2 {
+		t.Fatalf("plan = %d, want 2", len(plan))
+	}
+
+	db := setupMigrationDB(t)
+	ctx := context.Background()
+	if err = ensureLedger(ctx, db); err != nil {
+		t.Fatalf("ensureLedger: %v", err)
+	}
+	records, err := loadRecords(ctx, db)
+	if err != nil {
+		t.Fatalf("loadRecords: %v", err)
+	}
+	state := classify(plan, records)
+	if len(state.Pending) != 2 || len(state.Applied) != 0 || len(state.Drift) != 0 {
+		t.Fatalf("initial state = %+v", state)
+	}
+	for _, item := range state.Pending {
+		if err = apply(ctx, db, item); err != nil {
+			t.Fatalf("apply %s: %v", item.Version, err)
+		}
+	}
+
+	records, err = loadRecords(ctx, db)
+	if err != nil {
+		t.Fatalf("loadRecords after apply: %v", err)
+	}
+	state = classify(plan, records)
+	if len(state.Applied) != 2 || len(state.Pending) != 0 || len(state.Drift) != 0 {
+		t.Fatalf("state after apply = %+v", state)
+	}
+	if _, err = db.GetOne(ctx, "SELECT id FROM a"); err != nil {
+		t.Fatalf("table a should exist: %v", err)
+	}
+	if _, err = db.GetOne(ctx, "SELECT id FROM b"); err != nil {
+		t.Fatalf("table b should exist: %v", err)
+	}
+}
+
+func TestChecksumDriftIsDetected(t *testing.T) {
+	dir := t.TempDir()
+	writeMigration(t, dir, "001_a.sql", "CREATE TABLE a (id INTEGER PRIMARY KEY);")
+	plan, err := buildPlan(dir, "")
+	if err != nil {
+		t.Fatalf("buildPlan: %v", err)
+	}
+
+	db := setupMigrationDB(t)
+	ctx := context.Background()
+	if err = ensureLedger(ctx, db); err != nil {
+		t.Fatalf("ensureLedger: %v", err)
+	}
+	if err = apply(ctx, db, plan[0]); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+
+	writeMigration(t, dir, "001_a.sql", "CREATE TABLE a (id INTEGER PRIMARY KEY, name TEXT);")
+	changed, err := buildPlan(dir, "")
+	if err != nil {
+		t.Fatalf("buildPlan changed: %v", err)
+	}
+	records, err := loadRecords(ctx, db)
+	if err != nil {
+		t.Fatalf("loadRecords: %v", err)
+	}
+	state := classify(changed, records)
+	if len(state.Drift) != 1 || state.Drift[0].Version != "001_a.sql" {
+		t.Fatalf("state = %+v, want one drift", state)
+	}
+}
+
+func TestBaselineRecordsWithoutExecutingSQL(t *testing.T) {
+	dir := t.TempDir()
+	writeMigration(t, dir, "001_a.sql", "CREATE TABLE a (id INTEGER PRIMARY KEY);")
+	plan, err := buildPlan(dir, "")
+	if err != nil {
+		t.Fatalf("buildPlan: %v", err)
+	}
+
+	db := setupMigrationDB(t)
+	ctx := context.Background()
+	if err = ensureLedger(ctx, db); err != nil {
+		t.Fatalf("ensureLedger: %v", err)
+	}
+	if err = baselineAll(ctx, db, plan); err != nil {
+		t.Fatalf("baselineAll: %v", err)
+	}
+	if _, err = db.GetOne(ctx, "SELECT id FROM a"); err == nil {
+		t.Fatal("baseline must not execute migration SQL")
+	}
+	records, err := loadRecords(ctx, db)
+	if err != nil {
+		t.Fatalf("loadRecords: %v", err)
+	}
+	if len(records) != 1 || records["001_a.sql"] != plan[0].Checksum {
+		t.Fatalf("records = %+v", records)
+	}
+}

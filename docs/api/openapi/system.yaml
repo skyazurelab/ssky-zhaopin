@@ -1,0 +1,531 @@
+openapi: 3.1.0
+info:
+  title: 系统支撑接口
+  version: 1.0.0
+  description: |
+    系统支撑域提供四类能力：租户后台工作台、租户审计日志、异步任务查询、C 端应用配置。
+
+    - 工作台只做聚合，不承载业务写入；计数允许 30 秒缓存；
+    - 审计日志只读，保留 180 天，敏感字段已脱敏，不支持删除；
+    - 异步任务用于导出、批量通知、数据迁移等长动作，创建任务的接口返回 `202 + task_id`，
+      客户端轮询 `GET /tasks/{id}`，`result_url` 有效期 30 分钟；
+    - App 配置是 C 端启动时拉取的公共配置，不鉴权，可 CDN 缓存 5 分钟；
+    - 功能开关只影响前端入口展示，服务端仍会校验权限与套餐。
+
+    任务状态：
+
+    ```
+    pending ──start──> running ──done──> succeeded
+                           │
+                           └──error──> failed
+    ```
+servers:
+  - url: https://{tenantHost}
+    variables:
+      tenantHost:
+        default: demo.example.com
+        description: 租户域名
+security:
+  - bearerAuth: []
+tags:
+  - name: 租户工作台
+  - name: 租户审计
+  - name: 异步任务
+  - name: C 端应用配置
+  - name: 租户配置
+
+paths:
+  /admin/v1/settings:
+    get:
+      tags: [租户配置]
+      operationId: adminGetSettings
+      summary: 读取租户配置
+      description: |
+        返回站点、联系方式、招聘规则、通知开关四组配置。未配置的字段为默认值，
+        默认值在服务端定义，前端不做兜底。敏感配置（支付、微信密钥）不在此接口。
+      responses:
+        '200': { $ref: '#/components/responses/SettingsOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+      x-permission: setting
+
+    patch:
+      tags: [租户配置]
+      operationId: adminUpdateSettings
+      summary: 更新租户配置
+      description: |
+        部分更新：只提交需要改的分组即可，组内按字段合并，未出现的字段保持不变。
+        关闭 `job_review_required` 需要 `setting.write_audit` 权限，且会写审计日志；
+        站点名称变更会同步到 C 端页脚与分享卡片，无需重新审核。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TenantSettingsUpdateRequest' }
+            example:
+              recruit:
+                job_review_required: true
+                job_expire_days: 60
+              notify:
+                sms_enabled: true
+                daily_sms_limit: 3000
+      responses:
+        '200': { $ref: '#/components/responses/SettingsOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: setting.update
+
+  /admin/v1/dashboard:
+    get:
+      tags: [租户工作台]
+      operationId: adminGetDashboard
+      summary: 工作台
+      description: 返回待办计数、关键指标与 7 日趋势；数据允许 30 秒缓存。
+      responses:
+        '200': { $ref: '#/components/responses/AdminDashboardOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+      x-permission: dashboard
+
+  /admin/v1/audit-logs:
+    get:
+      tags: [租户审计]
+      operationId: adminListAuditLogs
+      summary: 审计日志
+      description: 租户内操作审计，只读；`action` 形如 `job_post.approve`、`user.disable`。
+      parameters:
+        - name: action
+          in: query
+          schema: { type: string, maxLength: 60 }
+        - name: target_type
+          in: query
+          schema: { type: string, maxLength: 40 }
+        - name: target_id
+          in: query
+          schema: { type: string, maxLength: 40 }
+        - name: operator_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: created_from
+          in: query
+          schema: { type: string, format: date-time }
+        - name: created_to
+          in: query
+          schema: { type: string, format: date-time }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/AuditLogPageOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+      x-permission: audit_log
+
+  /admin/v1/tasks/{id}:
+    get:
+      tags: [异步任务]
+      operationId: adminGetTask
+      summary: 查询任务
+      description: '`status=succeeded` 时返回 `result_url`；失败时返回 `error` 与可重试标记。'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, maxLength: 40 }
+      responses:
+        '200': { $ref: '#/components/responses/TaskOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+      x-permission: task.view
+
+  /api/v1/app-config:
+    get:
+      tags: [C 端应用配置]
+      operationId: apiGetAppConfig
+      summary: 应用配置
+      description: 公共配置，不需要登录；建议客户端缓存 5 分钟并在启动时异步刷新。
+      security: []
+      responses:
+        '200': { $ref: '#/components/responses/AppConfigOK' }
+components:
+  schemas:
+    AdminDashboardCounts:
+      type: object
+      required: [pending_job_posts, pending_companies, pending_complaints, applications_today, active_job_posts, active_companies]
+      properties:
+        pending_job_posts: { type: integer, minimum: 0 }
+        pending_companies: { type: integer, minimum: 0 }
+        pending_complaints: { type: integer, minimum: 0 }
+        open_feedback: { type: integer, minimum: 0 }
+        applications_today: { type: integer, minimum: 0 }
+        active_job_posts: { type: integer, minimum: 0 }
+        active_companies: { type: integer, minimum: 0 }
+        expiring_subscriptions: { type: integer, minimum: 0, description: 7 天内到期的企业订阅数 }
+
+    AdminDashboardTodo:
+      type: object
+      required: [type, title, count, path]
+      properties:
+        type: { type: string, enum: [job_review, company_review, complaint, feedback] }
+        title: { type: string }
+        count: { type: integer, minimum: 0 }
+        path: { type: string, description: 前端路由 }
+        priority: { type: string, enum: [high, normal], default: normal }
+
+    TrendPoint:
+      type: object
+      required: [date, count]
+      properties:
+        date: { type: string, format: date }
+        count: { type: integer, minimum: 0 }
+
+    AdminDashboard:
+      type: object
+      required: [counts, todos, generated_at]
+      properties:
+        counts: { $ref: '#/components/schemas/AdminDashboardCounts' }
+        todos:
+          type: array
+          items: { $ref: '#/components/schemas/AdminDashboardTodo' }
+        applications_7d:
+          type: array
+          items: { $ref: '#/components/schemas/TrendPoint' }
+        new_companies_7d:
+          type: array
+          items: { $ref: '#/components/schemas/TrendPoint' }
+        generated_at: { type: string, format: date-time }
+
+    TenantAuditLog:
+      type: object
+      required: [id, action, target_type, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        operator: { $ref: './components.yaml#/components/schemas/UserSummary' }
+        action: { type: string }
+        target_type: { type: string }
+        target_id: { type: [string, "null"] }
+        detail:
+          type: object
+          additionalProperties: true
+          description: 变更前后差异，敏感字段已脱敏
+        ip: { type: [string, "null"] }
+        user_agent: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
+
+    TaskStatus:
+      type: string
+      enum: [pending, running, succeeded, failed]
+
+    AsyncTask:
+      type: object
+      required: [id, type, status, progress, created_at]
+      properties:
+        id: { type: string, description: 任务 ID，ULID }
+        type: { type: string, description: 如 export_job_posts、export_signups }
+        status: { $ref: '#/components/schemas/TaskStatus' }
+        progress: { type: integer, minimum: 0, maximum: 100 }
+        result_url: { type: [string, "null"], format: uri, description: 有效期 30 分钟 }
+        error: { type: [string, "null"] }
+        retryable: { type: boolean, default: false }
+        created_at: { type: string, format: date-time }
+        started_at: { type: [string, "null"], format: date-time }
+        finished_at: { type: [string, "null"], format: date-time }
+
+    AppFeatures:
+      type: object
+      properties:
+        live: { type: boolean, default: true }
+        red_packet: { type: boolean, default: true }
+        distribution: { type: boolean, default: true }
+        job_fair: { type: boolean, default: true }
+
+    AppAgreementRef:
+      type: object
+      required: [code, title, version]
+      properties:
+        code: { type: string }
+        title: { type: string }
+        version: { type: integer, minimum: 1 }
+
+    AppConfig:
+      type: object
+      required: [app_name, company_name, features, agreements, updated_at]
+      properties:
+        app_name: { type: string }
+        company_name: { type: string }
+        icp_no: { type: [string, "null"] }
+        customer_service_phone: { type: [string, "null"] }
+        customer_service_wechat: { type: [string, "null"] }
+        work_time: { type: [string, "null"], description: 如 09:00-18:00 }
+        download:
+          type: object
+          properties:
+            ios_url: { type: [string, "null"], format: uri }
+            android_url: { type: [string, "null"], format: uri }
+        share:
+          type: object
+          properties:
+            title: { type: [string, "null"] }
+            description: { type: [string, "null"] }
+            url: { type: [string, "null"], format: uri }
+        features: { $ref: '#/components/schemas/AppFeatures' }
+        agreements:
+          type: array
+          items: { $ref: '#/components/schemas/AppAgreementRef' }
+        updated_at: { type: string, format: date-time }
+
+    AdminDashboardEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/AdminDashboard' }
+
+    AuditLogPageEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list, page, page_size]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/TenantAuditLog' }
+                total: { type: integer, minimum: 0 }
+                page: { type: integer, minimum: 1 }
+                page_size: { type: integer, minimum: 1, maximum: 100 }
+
+    TaskEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/AsyncTask' }
+
+    AppConfigEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/AppConfig' }
+
+    TenantSiteSettings:
+      type: object
+      properties:
+        name: { type: string, minLength: 2, maxLength: 60 }
+        logo_url: { type: [string, "null"], format: uri }
+        favicon_url: { type: [string, "null"], format: uri }
+        seo_title: { type: [string, "null"], maxLength: 120 }
+        seo_keywords: { type: [string, "null"], maxLength: 255 }
+        seo_description: { type: [string, "null"], maxLength: 255 }
+
+    TenantContactSettings:
+      type: object
+      properties:
+        service_phone: { type: [string, "null"], maxLength: 32 }
+        service_wechat: { type: [string, "null"], maxLength: 64 }
+        service_email: { type: [string, "null"], format: email, maxLength: 100 }
+        work_time: { type: [string, "null"], maxLength: 60, example: "09:00-18:00" }
+        address: { type: [string, "null"], maxLength: 200 }
+        longitude: { type: [number, "null"], format: double }
+        latitude: { type: [number, "null"], format: double }
+
+    TenantRecruitSettings:
+      type: object
+      properties:
+        job_review_required: { type: boolean, description: 关闭后企业提交即上线，仅信任租户可关 }
+        job_expire_days: { type: integer, minimum: 1, maximum: 365 }
+        resume_visibility_default:
+          type: string
+          enum: [public, applied_only, hidden]
+        allow_anonymous_apply: { type: boolean }
+        max_job_posts_per_company: { type: [integer, "null"], minimum: 1, description: 为空表示不限 }
+
+    TenantNotifySettings:
+      type: object
+      properties:
+        sms_enabled: { type: boolean }
+        email_enabled: { type: boolean }
+        wechat_subscribe_enabled: { type: boolean }
+        daily_sms_limit: { type: [integer, "null"], minimum: 0 }
+
+    TenantSettings:
+      type: object
+      required: [site, contact, recruit, notify, updated_at]
+      properties:
+        site: { $ref: '#/components/schemas/TenantSiteSettings' }
+        contact: { $ref: '#/components/schemas/TenantContactSettings' }
+        recruit: { $ref: '#/components/schemas/TenantRecruitSettings' }
+        notify: { $ref: '#/components/schemas/TenantNotifySettings' }
+        updated_at: { type: string, format: date-time }
+        updated_by: { $ref: './components.yaml#/components/schemas/UserSummary' }
+
+    TenantSettingsUpdateRequest:
+      type: object
+      description: 部分更新，只提交需要修改的分组
+      properties:
+        site: { $ref: '#/components/schemas/TenantSiteSettings' }
+        contact: { $ref: '#/components/schemas/TenantContactSettings' }
+        recruit: { $ref: '#/components/schemas/TenantRecruitSettings' }
+        notify: { $ref: '#/components/schemas/TenantNotifySettings' }
+
+    TenantSettingsEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/TenantSettings' }
+
+
+  responses:
+    AdminDashboardOK:
+      description: 工作台数据
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AdminDashboardEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              counts:
+                pending_job_posts: 12
+                pending_companies: 3
+                pending_complaints: 2
+                open_feedback: 5
+                applications_today: 86
+                active_job_posts: 420
+                active_companies: 118
+                expiring_subscriptions: 4
+              todos:
+                - { type: job_review, title: "待审职位", count: 12, path: "/recruit/job-reviews", priority: high }
+                - { type: company_review, title: "待审企业", count: 3, path: "/companies/reviews", priority: normal }
+                - { type: complaint, title: "待处理投诉", count: 2, path: "/moderation/complaints", priority: high }
+              applications_7d:
+                - { date: "2026-11-14", count: 72 }
+                - { date: "2026-11-15", count: 68 }
+                - { date: "2026-11-16", count: 91 }
+                - { date: "2026-11-17", count: 105 }
+                - { date: "2026-11-18", count: 97 }
+                - { date: "2026-11-19", count: 88 }
+                - { date: "2026-11-20", count: 86 }
+              new_companies_7d:
+                - { date: "2026-11-14", count: 2 }
+                - { date: "2026-11-15", count: 1 }
+                - { date: "2026-11-16", count: 3 }
+                - { date: "2026-11-17", count: 2 }
+                - { date: "2026-11-18", count: 4 }
+                - { date: "2026-11-19", count: 1 }
+                - { date: "2026-11-20", count: 2 }
+              generated_at: "2026-11-20T18:00:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    AuditLogPageOK:
+      description: 审计日志分页列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AuditLogPageEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 81001
+                  operator: { id: 2, nickname: "运营管理员", mobile_masked: "138****0001" }
+                  action: job_post.approve
+                  target_type: job_post
+                  target_id: "9001"
+                  detail: { before: { status: pending_review }, after: { status: published } }
+                  ip: "203.0.113.10"
+                  user_agent: "Mozilla/5.0"
+                  created_at: "2026-11-20T15:00:00+08:00"
+              total: 1
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    TaskOK:
+      description: 任务进度
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/TaskEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: "01J8X7A2K4M6P8R0S2T4V6W8"
+              type: export_job_posts
+              status: succeeded
+              progress: 100
+              result_url: "https://cdn.example.com/export/20261120/job-posts.xlsx"
+              error: null
+              retryable: false
+              created_at: "2026-11-20T17:00:00+08:00"
+              started_at: "2026-11-20T17:00:02+08:00"
+              finished_at: "2026-11-20T17:00:18+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    AppConfigOK:
+      description: 应用配置
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AppConfigEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              app_name: "某某招聘"
+              company_name: "杭州某某科技有限公司"
+              icp_no: "浙ICP备2026000000号"
+              customer_service_phone: "400-800-1234"
+              customer_service_wechat: "recruit_service"
+              work_time: "09:00-18:00"
+              download:
+                ios_url: "https://apps.apple.com/app/id000000000"
+                android_url: "https://cdn.example.com/app/recruit-latest.apk"
+              share:
+                title: "好工作，就近找"
+                description: "覆盖互联网、制造、零售的本地招聘平台"
+                url: "https://demo.example.com"
+              features: { live: true, red_packet: true, distribution: false, job_fair: true }
+              agreements:
+                - { code: user_agreement, title: "用户服务协议", version: 4 }
+                - { code: privacy_policy, title: "隐私政策", version: 3 }
+              updated_at: "2026-11-20T10:00:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    SettingsOK:
+      description: 租户配置
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/TenantSettingsEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              site:
+                name: "某某招聘"
+                logo_url: "https://cdn.example.com/tenant/acme/logo.png"
+                favicon_url: "https://cdn.example.com/tenant/acme/favicon.ico"
+                seo_title: "某某招聘 - 本地好工作"
+                seo_keywords: "招聘,求职,上海"
+                seo_description: "覆盖互联网、制造、零售的本地招聘平台"
+              contact:
+                service_phone: "400-800-1234"
+                service_wechat: "recruit_service"
+                service_email: "service@example.com"
+                work_time: "09:00-18:00"
+                address: "上海市浦东新区张江路 1 号"
+                longitude: 121.5999
+                latitude: 31.2033
+              recruit:
+                job_review_required: true
+                job_expire_days: 60
+                resume_visibility_default: applied_only
+                allow_anonymous_apply: false
+                max_job_posts_per_company: 200
+              notify:
+                sms_enabled: true
+                email_enabled: false
+                wechat_subscribe_enabled: true
+                daily_sms_limit: 3000
+              updated_at: "2026-11-20T16:10:00+08:00"
+              updated_by: { id: 2, nickname: "运营管理员", mobile_masked: "138****0001" }
+            trace_id: "01J8X6R5T9WQ3M2N"

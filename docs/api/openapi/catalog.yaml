@@ -1,0 +1,592 @@
+openapi: 3.1.0
+info:
+  title: 基础目录与收藏接口
+  version: 1.0.0
+  description: |
+    基础目录是所有表单与筛选器的数据源，收藏与浏览历史是 C 端的个人资产。
+
+    - 字典按 `group` 分组读取，整组返回，前端本地缓存 10 分钟；
+    - 字典维护是整组全量替换，`value` 唯一，删除前需确认无业务引用；
+    - 行业与职位分类由平台初始化，租户只读；职位分类是树，最多三层；
+    - 收藏对「用户 + 职位」唯一，重复收藏幂等，取消收藏幂等；
+    - 浏览历史保留 90 天，同一职位只保留最近一次浏览；
+    - 收藏与浏览历史只返回职位摘要，不返回职位正文，避免列表过重。
+
+    字典分组：
+
+    | group | 用途 |
+    | --- | --- |
+    | `gender` | 性别 |
+    | `education` | 学历 |
+    | `experience` | 经验 |
+    | `company_scale` | 企业规模 |
+    | `financing_stage` | 融资阶段 |
+    | `salary_unit` | 薪资单位 |
+    | `job_status` | 职位状态展示文案 |
+    | `application_status` | 投递状态展示文案 |
+    | `interview_status` | 面试状态展示文案 |
+    | `invoice_type` | 发票类型 |
+    | `feedback_type` | 反馈类型 |
+    | `complaint_reason` | 投诉原因 |
+servers:
+  - url: https://{tenantHost}
+    variables:
+      tenantHost:
+        default: demo.example.com
+        description: 租户域名
+security:
+  - bearerAuth: []
+tags:
+  - name: 基础字典
+  - name: 行业与分类
+  - name: 收藏
+  - name: 浏览历史
+
+paths:
+  /api/v1/dictionaries/{group}:
+    get:
+      tags: [基础字典]
+      operationId: apiGetDictionary
+      summary: 读取字典
+      description: 整组返回，按 `sort` 升序；`extra` 用于放颜色、图标等展示附加信息。
+      security:
+        - bearerAuth: []
+        - {}
+      parameters:
+        - name: group
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/DictionaryGroup' }
+      responses:
+        '200': { $ref: '#/components/responses/DictionaryOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+
+  /admin/v1/dictionaries/{group}:
+    put:
+      tags: [基础字典]
+      operationId: adminReplaceDictionary
+      summary: 全量替换字典
+      description: |
+        整组替换，未提交的项会被删除；`value` 重复或为空返回 422。
+        删除仍被业务引用的值不会阻断保存，但前端可能显示为未知值，请谨慎操作。
+      parameters:
+        - name: group
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/DictionaryGroup' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DictionaryReplaceRequest' }
+            example:
+              items:
+                - { value: full_time, label: "全职", sort: 1 }
+                - { value: part_time, label: "兼职", sort: 2 }
+                - { value: internship, label: "实习", sort: 3 }
+      responses:
+        '200': { $ref: '#/components/responses/DictionaryOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: dictionary.update
+
+  /api/v1/industries:
+    get:
+      tags: [行业与分类]
+      operationId: apiListIndustries
+      summary: 行业列表
+      description: 平铺返回，`hot=true` 用于首页快捷筛选；按 `sort` 升序。
+      security:
+        - bearerAuth: []
+        - {}
+      responses:
+        '200': { $ref: '#/components/responses/IndustryListOK' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /api/v1/job-categories:
+    get:
+      tags: [行业与分类]
+      operationId: apiListJobCategories
+      summary: 职位分类树
+      description: 最多三层，按 `sort` 升序；`job_count` 为当前在招职位数，供筛选器展示。
+      security:
+        - bearerAuth: []
+        - {}
+      responses:
+        '200': { $ref: '#/components/responses/JobCategoryTreeOK' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+  /api/v1/favorites:
+    get:
+      tags: [收藏]
+      operationId: apiListFavorites
+      summary: 我的收藏
+      description: 按收藏时间倒序；职位已下线仍返回，前端置灰展示。
+      parameters:
+        - name: keyword
+          in: query
+          schema: { type: string, maxLength: 50 }
+        - name: city_code
+          in: query
+          schema: { type: string, maxLength: 12 }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/FavoritePageOK' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+
+  /api/v1/favorites/{job_id}:
+    put:
+      tags: [收藏]
+      operationId: apiAddFavorite
+      summary: 收藏职位
+      description: 幂等；重复收藏返回 `favorited=true`，不会产生重复记录。
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200': { $ref: '#/components/responses/FavoriteOK' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+    delete:
+      tags: [收藏]
+      operationId: apiRemoveFavorite
+      summary: 取消收藏
+      description: 幂等；未收藏也返回 204。
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '204': { description: 已取消 }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+
+  /api/v1/browse-history:
+    get:
+      tags: [浏览历史]
+      operationId: apiListBrowseHistory
+      summary: 浏览历史
+      description: 同一职位只保留最近一次，默认返回 90 天内记录。
+      parameters:
+        - name: days
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 90, default: 90 }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/BrowseHistoryPageOK' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+    delete:
+      tags: [浏览历史]
+      operationId: apiClearBrowseHistory
+      summary: 清空浏览历史
+      description: 删除当前账号全部浏览记录，返回实际删除条数。
+      responses:
+        '200': { $ref: '#/components/responses/BrowseHistoryClearOK' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+
+  /api/v1/regions:
+    get:
+      tags: [基础字典]
+      operationId: apiListRegions
+      summary: 行政区划
+      description: |
+        按 `parent_code` 逐级懒加载：不传返回省级，传省级编码返回下属城市。
+        编码遵循 GB/T 2260，与职位、企业、简历的 `city` 字段共用；客户端可缓存 24 小时。
+      security: []
+      parameters:
+        - name: parent_code
+          in: query
+          description: 上级区划编码
+          schema: { type: string, maxLength: 12 }
+        - name: level
+          in: query
+          description: 仅按层级筛选；与 parent_code 同时传时以 parent_code 为准
+          schema: { type: string, enum: [province, city, district] }
+      responses:
+        '200': { $ref: '#/components/responses/RegionListOK' }
+
+
+components:
+  schemas:
+    DictionaryGroup:
+      type: string
+      enum: [gender, education, experience, company_scale, financing_stage, salary_unit, job_status, application_status, interview_status, invoice_type, feedback_type, complaint_reason]
+
+    DictionaryItem:
+      type: object
+      required: [value, label, sort]
+      properties:
+        value: { type: string }
+        label: { type: string }
+        sort: { type: integer }
+        extra:
+          type: [object, "null"]
+          additionalProperties: true
+          description: 颜色、图标等展示附加信息
+
+    DictionaryResult:
+      type: object
+      required: [group, list]
+      properties:
+        group: { $ref: '#/components/schemas/DictionaryGroup' }
+        list:
+          type: array
+          items: { $ref: '#/components/schemas/DictionaryItem' }
+
+    DictionaryReplaceRequest:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 200
+          items: { $ref: '#/components/schemas/DictionaryItem' }
+
+    IndustryItem:
+      type: object
+      required: [id, name, sort]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        icon: { type: [string, "null"] }
+        hot: { type: boolean }
+        sort: { type: integer }
+        job_count: { type: integer, minimum: 0 }
+
+    JobCategoryNode:
+      type: object
+      required: [id, name, sort]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        parent_id: { type: [integer, "null"], format: int64 }
+        icon: { type: [string, "null"] }
+        sort: { type: integer }
+        job_count: { type: integer, minimum: 0 }
+        children:
+          type: array
+          items: { $ref: '#/components/schemas/JobCategoryNode' }
+
+    Favorite:
+      type: object
+      required: [id, job, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        job: { $ref: './job-posts.yaml#/components/schemas/JobPostSummary' }
+        created_at: { type: string, format: date-time }
+
+    FavoriteResult:
+      type: object
+      required: [job_id, favorited]
+      properties:
+        job_id: { type: integer, format: int64 }
+        favorited: { type: boolean }
+
+    BrowseHistoryItem:
+      type: object
+      required: [id, job, viewed_at]
+      properties:
+        id: { type: integer, format: int64 }
+        job: { $ref: './job-posts.yaml#/components/schemas/JobPostSummary' }
+        viewed_at: { type: string, format: date-time }
+
+    BrowseHistoryClearResult:
+      type: object
+      required: [deleted]
+      properties:
+        deleted: { type: integer, minimum: 0 }
+
+    DictionaryEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/DictionaryResult' }
+
+    IndustryListEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/IndustryItem' }
+
+    JobCategoryTreeEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/JobCategoryNode' }
+
+    FavoritePageEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list, page, page_size]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/Favorite' }
+                total: { type: integer, minimum: 0 }
+                page: { type: integer, minimum: 1 }
+                page_size: { type: integer, minimum: 1, maximum: 100 }
+
+    FavoriteEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/FavoriteResult' }
+
+    BrowseHistoryPageEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list, page, page_size]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/BrowseHistoryItem' }
+                total: { type: integer, minimum: 0 }
+                page: { type: integer, minimum: 1 }
+                page_size: { type: integer, minimum: 1, maximum: 100 }
+
+    BrowseHistoryClearEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/BrowseHistoryClearResult' }
+
+    RegionItem:
+      type: object
+      required: [code, name, level, has_children]
+      properties:
+        code: { type: string, example: "310100" }
+        name: { type: string, example: "上海市" }
+        level: { type: string, enum: [province, city, district] }
+        parent_code: { type: [string, "null"], example: "310000" }
+        has_children: { type: boolean, example: true }
+        sort: { type: integer, example: 10 }
+
+    RegionListEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/RegionItem' }
+
+
+  responses:
+    DictionaryOK:
+      description: 字典整组数据
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/DictionaryEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              group: gender
+              list:
+                - { value: male, label: "男", sort: 1, extra: null }
+                - { value: female, label: "女", sort: 2, extra: null }
+                - { value: undisclosed, label: "保密", sort: 3, extra: null }
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    IndustryListOK:
+      description: 行业列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/IndustryListEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - { id: 1, name: "互联网", icon: "internet", hot: true, sort: 1, job_count: 1280 }
+                - { id: 2, name: "智能制造", icon: "factory", hot: true, sort: 2, job_count: 860 }
+                - { id: 3, name: "零售", icon: "retail", hot: false, sort: 3, job_count: 430 }
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    JobCategoryTreeOK:
+      description: 职位分类树
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/JobCategoryTreeEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 20
+                  name: "技术"
+                  parent_id: null
+                  icon: "code"
+                  sort: 1
+                  job_count: 560
+                  children:
+                    - id: 21
+                      name: "后端开发"
+                      parent_id: 20
+                      icon: null
+                      sort: 1
+                      job_count: 210
+                      children: []
+                    - id: 22
+                      name: "前端开发"
+                      parent_id: 20
+                      icon: null
+                      sort: 2
+                      job_count: 180
+                      children: []
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    FavoritePageOK:
+      description: 收藏分页列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/FavoritePageEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 601
+                  job:
+                    id: 9001
+                    title: "高级 Go 后端工程师"
+                    company:
+                      id: 12
+                      name: "杭州某某科技有限公司"
+                      short_name: "某某科技"
+                      logo_url: "https://cdn.example.com/logo/12.png"
+                      industry: { id: 1, name: "互联网" }
+                      scale: "100-499 人"
+                      city: { code: "330100", name: "杭州", province_code: "330000", district_code: "330106", district_name: "西湖区" }
+                      verified: true
+                    category: { id: 21, name: "后端开发", parent_id: 20 }
+                    city: { code: "330100", name: "杭州", province_code: "330000", district_code: null, district_name: null }
+                    employment_type: full_time
+                    salary: { min_cent: 2000000, max_cent: 3500000, months: 13, negotiable: false }
+                    experience_level: three_to_5
+                    education_level: bachelor
+                    headcount: 3
+                    status: published
+                    is_top: true
+                    published_at: "2026-11-18T10:00:00+08:00"
+                    refreshed_at: "2026-11-19T09:00:00+08:00"
+                    expires_at: "2026-12-18T10:00:00+08:00"
+                    view_count: 3280
+                    application_count: 46
+                  created_at: "2026-11-19T20:00:00+08:00"
+              total: 1
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    FavoriteOK:
+      description: 收藏结果
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/FavoriteEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data: { job_id: 9001, favorited: true }
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    BrowseHistoryPageOK:
+      description: 浏览历史分页列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/BrowseHistoryPageEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 701
+                  job:
+                    id: 9002
+                    title: "Java 开发工程师"
+                    company:
+                      id: 13
+                      name: "杭州某某网络科技有限公司"
+                      short_name: "某某网络"
+                      logo_url: "https://cdn.example.com/logo/13.png"
+                      industry: { id: 1, name: "互联网" }
+                      scale: "500-999 人"
+                      city: { code: "330100", name: "杭州", province_code: "330000", district_code: null, district_name: null }
+                      verified: true
+                    category: { id: 21, name: "后端开发", parent_id: 20 }
+                    city: { code: "330100", name: "杭州", province_code: "330000", district_code: null, district_name: null }
+                    employment_type: full_time
+                    salary: { min_cent: 1800000, max_cent: 3000000, months: 12, negotiable: false }
+                    experience_level: one_to_3
+                    education_level: bachelor
+                    headcount: 2
+                    status: published
+                    is_top: false
+                    published_at: "2026-11-17T10:00:00+08:00"
+                    refreshed_at: "2026-11-18T09:00:00+08:00"
+                    expires_at: "2026-12-17T10:00:00+08:00"
+                    view_count: 1520
+                    application_count: 23
+                  viewed_at: "2026-11-20T12:00:00+08:00"
+              total: 1
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    BrowseHistoryClearOK:
+      description: 已清空
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/BrowseHistoryClearEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data: { deleted: 18 }
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    RegionListOK:
+      description: 行政区划列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/RegionListEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - { code: "310100", name: "上海市", level: city, parent_code: "310000", has_children: true, sort: 10 }
+                - { code: "310115", name: "浦东新区", level: district, parent_code: "310100", has_children: false, sort: 20 }
+            trace_id: "01J8X6R5T9WQ3M2N"

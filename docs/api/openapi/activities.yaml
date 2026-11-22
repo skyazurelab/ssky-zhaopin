@@ -1,0 +1,843 @@
+openapi: 3.1.0
+info:
+  title: 运营活动接口
+  version: 1.0.0
+  description: |
+    运营活动聚合了直播、招聘会、红包与分销四类玩法，C 端只读或轻交互，后台负责配置。
+
+    - 直播是「预告 + 回放」，不承载实时推流信令；`playback_url` 在结束后才下发；
+    - 直播预约幂等，重复预约返回已预约状态；
+    - 红包按用户去重，重复领取返回首次金额；金额进入用户余额，余额与提现接口不在本契约范围；
+    - 分销只读展示邀请码、邀请人数与佣金，佣金结算由资金域处理；
+    - `GET /activities/summary` 是首页活动位的唯一聚合入口，避免前端串联多次请求；
+    - 活动时间统一用 RFC3339，客户端按服务端时间判断进行中/已结束。
+
+    直播状态：
+
+    ```
+    scheduled ──start──> live ──end──> ended
+         │                  │
+         └──cancel──> cancelled <──cancel──┘
+    ```
+servers:
+  - url: https://{tenantHost}
+    variables:
+      tenantHost:
+        default: demo.example.com
+        description: 租户域名
+security:
+  - bearerAuth: []
+tags:
+  - name: C 端直播
+  - name: C 端红包
+  - name: C 端分销
+  - name: C 端活动聚合
+  - name: 租户后台运营
+
+paths:
+  /api/v1/live-rooms:
+    get:
+      tags: [C 端直播]
+      operationId: apiListLiveRooms
+      summary: 直播列表
+      description: 只返回 `scheduled/live/ended`；进行中的排在最前，其余按开始时间升序。
+      security:
+        - bearerAuth: []
+        - {}
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/LiveRoomStatus' }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/LiveRoomPageOK' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /api/v1/live-rooms/{id}:
+    get:
+      tags: [C 端直播]
+      operationId: apiGetLiveRoom
+      summary: 直播详情
+      description: 含关联职位与回放地址；未结束时 `playback_url` 为 null。
+      security:
+        - bearerAuth: []
+        - {}
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/LiveRoomDetailOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+
+  /api/v1/live-rooms/{id}/reserve:
+    post:
+      tags: [C 端直播]
+      operationId: apiReserveLiveRoom
+      summary: 预约直播
+      description: 幂等；已预约返回 `reserved=true`，首次预约返回 201。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '201': { $ref: '#/components/responses/LiveReserveOK' }
+        '200': { $ref: '#/components/responses/LiveReserveOK' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+  /api/v1/red-packets:
+    get:
+      tags: [C 端红包]
+      operationId: apiListRedPackets
+      summary: 红包列表
+      description: 返回进行中与即将开始的红包；已结束的仅在详情页回看时可见。
+      security:
+        - bearerAuth: []
+        - {}
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/RedPacketStatus' }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/RedPacketPageOK' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /api/v1/red-packets/{id}/claim:
+    post:
+      tags: [C 端红包]
+      operationId: apiClaimRedPacket
+      summary: 领取红包
+      description: |
+        每个用户每个红包只能领取一次；重复领取返回首次金额（200），不重复入账。
+        未开始、已结束或已领完返回 422。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '201': { $ref: '#/components/responses/RedPacketClaimOK' }
+        '200': { $ref: '#/components/responses/RedPacketClaimOK' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /api/v1/distribution:
+    get:
+      tags: [C 端分销]
+      operationId: apiGetDistribution
+      summary: 我的分销概览
+      description: 返回邀请码、邀请链接与佣金汇总；未开通分销时 `enabled=false`。
+      responses:
+        '200': { $ref: '#/components/responses/DistributionOK' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+
+  /api/v1/distribution/records:
+    get:
+      tags: [C 端分销]
+      operationId: apiListDistributionRecords
+      summary: 佣金明细
+      description: 按创建时间倒序；`status` 可筛选待结算/已结算。
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/CommissionStatus' }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/CommissionPageOK' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+
+  /api/v1/activities/summary:
+    get:
+      tags: [C 端活动聚合]
+      operationId: apiGetActivitiesSummary
+      summary: 首页活动聚合
+      description: 一次返回直播、招聘会、红包三类正在进行或即将开始的活动，最多各 5 条。
+      security:
+        - bearerAuth: []
+        - {}
+      responses:
+        '200': { $ref: '#/components/responses/ActivitiesSummaryOK' }
+
+  /admin/v1/live-rooms:
+    get:
+      tags: [租户后台运营]
+      operationId: adminListLiveRooms
+      summary: 直播列表（后台）
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/LiveRoomStatus' }
+        - name: keyword
+          in: query
+          schema: { type: string, maxLength: 50 }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/LiveRoomPageOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+      x-permission: live_room.read
+    post:
+      tags: [租户后台运营]
+      operationId: adminCreateLiveRoom
+      summary: 新建直播
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LiveRoomUpsertRequest' }
+            example:
+              title: "大厂技术岗专场"
+              host_name: "招聘运营"
+              cover_url: "https://cdn.example.com/live/2026-tech.jpg"
+              start_at: "2026-12-05T19:00:00+08:00"
+              end_at: "2026-12-05T21:00:00+08:00"
+              job_post_ids: [9001, 9002]
+      responses:
+        '201': { $ref: '#/components/responses/LiveRoomCreated' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: live_room.create
+
+  /admin/v1/live-rooms/{id}:
+    patch:
+      tags: [租户后台运营]
+      operationId: adminUpdateLiveRoom
+      summary: 修改直播
+      description: 结束直播时传 `status=ended` 并补充 `playback_url`。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LiveRoomUpsertRequest' }
+            example:
+              status: ended
+              playback_url: "https://cdn.example.com/live/2026-tech-replay.m3u8"
+      responses:
+        '200': { $ref: '#/components/responses/LiveRoomDetailOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: live_room.update
+
+  /admin/v1/red-packets:
+    get:
+      tags: [租户后台运营]
+      operationId: adminListRedPackets
+      summary: 红包列表（后台）
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/RedPacketStatus' }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/AdminRedPacketPageOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+      x-permission: red_packet.read
+    post:
+      tags: [租户后台运营]
+      operationId: adminCreateRedPacket
+      summary: 新建红包
+      description: 总额与单人上下限必须自洽，创建后金额不可修改，只能停用。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RedPacketUpsertRequest' }
+            example:
+              title: "新人见面礼"
+              amount_total_cent: 100000
+              per_user_min_cent: 100
+              per_user_max_cent: 1000
+              start_at: "2026-12-01T00:00:00+08:00"
+              end_at: "2026-12-31T23:59:59+08:00"
+      responses:
+        '201': { $ref: '#/components/responses/RedPacketCreated' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: red_packet.create
+
+  /admin/v1/red-packets/{id}:
+    patch:
+      tags: [租户后台运营]
+      operationId: adminUpdateRedPacket
+      summary: 修改红包
+      description: 只允许改标题、时间与启停；金额与发放规则不可变。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RedPacketUpsertRequest' }
+            example:
+              status: ended
+      responses:
+        '200': { $ref: '#/components/responses/RedPacketOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: red_packet.update
+
+  /admin/v1/distribution/records:
+    get:
+      tags: [租户后台运营]
+      operationId: adminListDistributionRecords
+      summary: 分销佣金记录（后台）
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/CommissionStatus' }
+        - name: scene
+          in: query
+          schema: { $ref: '#/components/schemas/CommissionScene' }
+        - name: created_from
+          in: query
+          schema: { type: string, format: date-time }
+        - name: created_to
+          in: query
+          schema: { type: string, format: date-time }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/AdminCommissionPageOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+      x-permission: distribution.read
+components:
+  schemas:
+    LiveRoomStatus:
+      type: string
+      enum: [scheduled, live, ended, cancelled]
+
+    LiveRoomSummary:
+      type: object
+      required: [id, title, start_at, end_at, status]
+      properties:
+        id: { type: integer, format: int64 }
+        title: { type: string }
+        host_name: { type: [string, "null"] }
+        cover_url: { type: [string, "null"], format: uri }
+        start_at: { type: string, format: date-time }
+        end_at: { type: string, format: date-time }
+        status: { $ref: '#/components/schemas/LiveRoomStatus' }
+        reserve_count: { type: integer, minimum: 0 }
+        viewer_count: { type: integer, minimum: 0 }
+
+    LiveRoom:
+      allOf:
+        - $ref: '#/components/schemas/LiveRoomSummary'
+        - type: object
+          properties:
+            description: { type: [string, "null"] }
+            playback_url: { type: [string, "null"], format: uri }
+            jobs:
+              type: array
+              items: { $ref: '#/components/schemas/LiveJobRef' }
+            reserved: { type: boolean }
+
+    LiveJobRef:
+      type: object
+      required: [id, title]
+      properties:
+        id: { type: integer, format: int64 }
+        title: { type: string }
+        company_name: { type: [string, "null"] }
+        city_name: { type: [string, "null"] }
+        salary_text: { type: [string, "null"] }
+
+    LiveRoomUpsertRequest:
+      type: object
+      properties:
+        title: { type: string, minLength: 2, maxLength: 100 }
+        host_name: { type: string, maxLength: 40 }
+        cover_url: { type: string, format: uri }
+        start_at: { type: string, format: date-time }
+        end_at: { type: string, format: date-time }
+        description: { type: string, maxLength: 20000 }
+        job_post_ids:
+          type: array
+          maxItems: 50
+          items: { type: integer, format: int64 }
+        playback_url: { type: [string, "null"], format: uri }
+        status: { $ref: '#/components/schemas/LiveRoomStatus' }
+
+    LiveReserveResult:
+      type: object
+      required: [live_room_id, reserved]
+      properties:
+        live_room_id: { type: integer, format: int64 }
+        reserved: { type: boolean }
+        reserved_at: { type: [string, "null"], format: date-time }
+
+    RedPacketStatus:
+      type: string
+      enum: [scheduled, active, ended, disabled]
+
+    RedPacket:
+      type: object
+      required: [id, title, amount_total_cent, amount_remaining_cent, start_at, end_at, status]
+      properties:
+        id: { type: integer, format: int64 }
+        title: { type: string }
+        amount_total_cent: { type: integer, minimum: 1 }
+        amount_remaining_cent: { type: integer, minimum: 0 }
+        per_user_min_cent: { type: integer, minimum: 1 }
+        per_user_max_cent: { type: integer, minimum: 1 }
+        start_at: { type: string, format: date-time }
+        end_at: { type: string, format: date-time }
+        status: { $ref: '#/components/schemas/RedPacketStatus' }
+        claim_count: { type: integer, minimum: 0 }
+        my_claimed_amount_cent: { type: [integer, "null"], minimum: 0 }
+
+    RedPacketUpsertRequest:
+      type: object
+      properties:
+        title: { type: string, minLength: 2, maxLength: 60 }
+        amount_total_cent: { type: integer, minimum: 1 }
+        per_user_min_cent: { type: integer, minimum: 1 }
+        per_user_max_cent: { type: integer, minimum: 1 }
+        start_at: { type: string, format: date-time }
+        end_at: { type: string, format: date-time }
+        status: { $ref: '#/components/schemas/RedPacketStatus' }
+
+    RedPacketClaimResult:
+      type: object
+      required: [claim_id, packet_id, amount_cent, claimed_at]
+      properties:
+        claim_id: { type: integer, format: int64 }
+        packet_id: { type: integer, format: int64 }
+        amount_cent: { type: integer, minimum: 1 }
+        claimed_at: { type: string, format: date-time }
+        balance_cent: { type: [integer, "null"], minimum: 0, description: 领取后余额，余额域未接入时为 null }
+
+    CommissionStatus:
+      type: string
+      enum: [pending, settled, cancelled]
+
+    CommissionScene:
+      type: string
+      enum: [invite_register, invite_purchase, activity]
+
+    DistributionSummary:
+      type: object
+      required: [enabled, invited_count, registered_count, commission_total_cent]
+      properties:
+        enabled: { type: boolean }
+        invite_code: { type: [string, "null"] }
+        invite_url: { type: [string, "null"], format: uri }
+        invited_count: { type: integer, minimum: 0 }
+        registered_count: { type: integer, minimum: 0 }
+        commission_total_cent: { type: integer, minimum: 0 }
+        commission_pending_cent: { type: integer, minimum: 0 }
+        commission_settled_cent: { type: integer, minimum: 0 }
+
+    CommissionRecord:
+      type: object
+      required: [id, scene, amount_cent, status, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        scene: { $ref: '#/components/schemas/CommissionScene' }
+        invitee_name: { type: [string, "null"], description: 脱敏后的被邀请人 }
+        amount_cent: { type: integer, minimum: 0 }
+        status: { $ref: '#/components/schemas/CommissionStatus' }
+        created_at: { type: string, format: date-time }
+        settled_at: { type: [string, "null"], format: date-time }
+
+    AdminCommissionRecord:
+      allOf:
+        - $ref: '#/components/schemas/CommissionRecord'
+        - type: object
+          properties:
+            inviter: { $ref: './components.yaml#/components/schemas/UserSummary' }
+            order_no: { type: [string, "null"] }
+
+    ActivitiesSummary:
+      type: object
+      required: [live_rooms, job_fairs, red_packets]
+      properties:
+        live_rooms:
+          type: array
+          maxItems: 5
+          items: { $ref: '#/components/schemas/LiveRoomSummary' }
+        job_fairs:
+          type: array
+          maxItems: 5
+          items: { $ref: './job-fairs.yaml#/components/schemas/JobFairSummary' }
+        red_packets:
+          type: array
+          maxItems: 5
+          items: { $ref: '#/components/schemas/RedPacket' }
+    LiveRoomPageEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list, page, page_size]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/LiveRoomSummary' }
+                total: { type: integer, minimum: 0 }
+                page: { type: integer, minimum: 1 }
+                page_size: { type: integer, minimum: 1, maximum: 100 }
+
+    LiveRoomDetailEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/LiveRoom' }
+
+    LiveReserveEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/LiveReserveResult' }
+
+    RedPacketPageEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list, page, page_size]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/RedPacket' }
+                total: { type: integer, minimum: 0 }
+                page: { type: integer, minimum: 1 }
+                page_size: { type: integer, minimum: 1, maximum: 100 }
+
+    RedPacketEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/RedPacket' }
+
+    RedPacketClaimEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/RedPacketClaimResult' }
+
+    DistributionEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/DistributionSummary' }
+
+    CommissionPageEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list, page, page_size]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/CommissionRecord' }
+                total: { type: integer, minimum: 0 }
+                page: { type: integer, minimum: 1 }
+                page_size: { type: integer, minimum: 1, maximum: 100 }
+
+    AdminCommissionPageEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list, page, page_size]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/AdminCommissionRecord' }
+                total: { type: integer, minimum: 0 }
+                page: { type: integer, minimum: 1 }
+                page_size: { type: integer, minimum: 1, maximum: 100 }
+
+    ActivitiesSummaryEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/ActivitiesSummary' }
+
+  responses:
+    LiveRoomPageOK:
+      description: 直播分页列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/LiveRoomPageEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 61
+                  title: "大厂技术岗专场"
+                  host_name: "招聘运营"
+                  cover_url: "https://cdn.example.com/live/2026-tech.jpg"
+                  start_at: "2026-12-05T19:00:00+08:00"
+                  end_at: "2026-12-05T21:00:00+08:00"
+                  status: scheduled
+                  reserve_count: 860
+                  viewer_count: 0
+              total: 1
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    LiveRoomDetailOK:
+      description: 直播详情
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/LiveRoomDetailEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 61
+              title: "大厂技术岗专场"
+              host_name: "招聘运营"
+              cover_url: "https://cdn.example.com/live/2026-tech.jpg"
+              start_at: "2026-12-05T19:00:00+08:00"
+              end_at: "2026-12-05T21:00:00+08:00"
+              status: scheduled
+              reserve_count: 860
+              viewer_count: 0
+              description: "技术岗专场，覆盖后端、前端、算法。"
+              playback_url: null
+              jobs:
+                - id: 9001
+                  title: "高级 Go 后端工程师"
+                  city_name: "杭州"
+                  salary_text: "20-35K"
+                  company_name: "杭州某某科技有限公司"
+              reserved: false
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    LiveRoomCreated:
+      description: 直播已创建
+      headers:
+        Location:
+          schema: { type: string }
+          description: 如 /admin/v1/live-rooms/62
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/LiveRoomDetailEnvelope' }
+
+    LiveReserveOK:
+      description: 预约成功或已预约
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/LiveReserveEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data: { live_room_id: 61, reserved: true, reserved_at: "2026-11-20T18:30:00+08:00" }
+            trace_id: "01J8X6R5T9WQ3M2N"
+    RedPacketPageOK:
+      description: 红包分页列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/RedPacketPageEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 71
+                  title: "新人见面礼"
+                  amount_total_cent: 100000
+                  amount_remaining_cent: 86500
+                  per_user_min_cent: 100
+                  per_user_max_cent: 1000
+                  start_at: "2026-12-01T00:00:00+08:00"
+                  end_at: "2026-12-31T23:59:59+08:00"
+                  status: scheduled
+                  claim_count: 0
+                  my_claimed_amount_cent: null
+              total: 1
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    RedPacketCreated:
+      description: 红包已创建
+      headers:
+        Location:
+          schema: { type: string }
+          description: 如 /admin/v1/red-packets/72
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/RedPacketEnvelope' }
+
+    RedPacketOK:
+      description: 红包详情
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/RedPacketEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 71
+              title: "新人见面礼"
+              amount_total_cent: 100000
+              amount_remaining_cent: 86500
+              per_user_min_cent: 100
+              per_user_max_cent: 1000
+              start_at: "2026-12-01T00:00:00+08:00"
+              end_at: "2026-12-31T23:59:59+08:00"
+              status: active
+              claim_count: 32
+              my_claimed_amount_cent: 500
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    RedPacketClaimOK:
+      description: 领取成功或已领取
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/RedPacketClaimEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              claim_id: 91001
+              packet_id: 71
+              amount_cent: 500
+              claimed_at: "2026-11-20T18:40:00+08:00"
+              balance_cent: null
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    DistributionOK:
+      description: 分销概览
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/DistributionEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              enabled: true
+              invite_code: "W5K8Q2"
+              invite_url: "https://demo.example.com/register?invite=W5K8Q2"
+              invited_count: 18
+              registered_count: 12
+              commission_total_cent: 45600
+              commission_pending_cent: 12300
+              commission_settled_cent: 33300
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    CommissionPageOK:
+      description: 佣金明细分页
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/CommissionPageEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 501
+                  scene: invite_purchase
+                  invitee_name: "王*"
+                  amount_cent: 990
+                  status: settled
+                  created_at: "2026-11-10T10:00:00+08:00"
+                  settled_at: "2026-11-12T10:00:00+08:00"
+              total: 1
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    ActivitiesSummaryOK:
+      description: 活动聚合
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ActivitiesSummaryEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              live_rooms:
+                - id: 61
+                  title: "大厂技术岗专场"
+                  host_name: "招聘运营"
+                  cover_url: "https://cdn.example.com/live/2026-tech.jpg"
+                  start_at: "2026-12-05T19:00:00+08:00"
+                  end_at: "2026-12-05T21:00:00+08:00"
+                  status: scheduled
+                  reserve_count: 860
+                  viewer_count: 0
+              job_fairs:
+                - id: 21
+                  title: "2026 金秋线上招聘会"
+                  type: online
+                  city: "杭州"
+                  venue: null
+                  start_at: "2026-12-01T09:00:00+08:00"
+                  end_at: "2026-12-01T18:00:00+08:00"
+                  signup_deadline: "2026-11-30T18:00:00+08:00"
+                  cover_url: "https://cdn.example.com/fair/2026-autumn.jpg"
+                  company_count: 86
+                  job_count: 420
+                  status: published
+              red_packets:
+                - id: 71
+                  title: "新人见面礼"
+                  amount_total_cent: 100000
+                  amount_remaining_cent: 86500
+                  per_user_min_cent: 100
+                  per_user_max_cent: 1000
+                  start_at: "2026-12-01T00:00:00+08:00"
+                  end_at: "2026-12-31T23:59:59+08:00"
+                  status: scheduled
+                  claim_count: 0
+                  my_claimed_amount_cent: null
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    AdminRedPacketPageOK:
+      description: 后台红包分页列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/RedPacketPageEnvelope' }
+
+    AdminCommissionPageOK:
+      description: 后台佣金分页列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AdminCommissionPageEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 501
+                  scene: invite_purchase
+                  invitee_name: "王*"
+                  amount_cent: 990
+                  status: settled
+                  created_at: "2026-11-10T10:00:00+08:00"
+                  settled_at: "2026-11-12T10:00:00+08:00"
+                  inviter: { id: 501, nickname: "王五", mobile_masked: "138****0001" }
+                  order_no: "PO20261110000089"
+              total: 1
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"

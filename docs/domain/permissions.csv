@@ -1,0 +1,180 @@
+code,name,type,scope,parent_code,sort,note
+dashboard,工作台,menu,admin,,10,GET /admin/v1/dashboard
+job_post,职位管理,menu,admin,,20,
+job_post.list,职位列表,action,admin,job_post,21,GET /admin/v1/job-posts
+job_post.view,职位详情,action,admin,job_post,22,GET /admin/v1/job-posts/{id}
+job_post.create,新增职位,action,admin,job_post,23,POST 代企业建职位
+job_post.update,编辑职位,action,admin,job_post,24,PATCH /admin/v1/job-posts/{id}
+job_post.delete,删除职位,action,admin,job_post,25,DELETE /admin/v1/job-posts/{id}
+job_post.approve,审核通过,action,admin,job_post,26,POST /admin/v1/job-posts/{id}/approve 与批量
+job_post.reject,审核驳回,action,admin,job_post,27,POST /admin/v1/job-posts/{id}/reject 与批量
+job_post.offline,强制下架,action,admin,job_post,28,POST /admin/v1/job-posts/{id}/offline
+company,企业管理,menu,admin,,30,
+company.list,企业列表,action,admin,company,31,GET /admin/v1/companies
+company.view,企业详情,action,admin,company,32,GET /admin/v1/companies/{id}
+company.update,编辑企业,action,admin,company,33,PATCH /admin/v1/companies/{id}
+company.approve,企业审核通过,action,admin,company,34,POST /admin/v1/companies/{id}/approve 与批量
+company.reject,企业审核驳回,action,admin,company,35,POST /admin/v1/companies/{id}/reject 与批量
+company.disable,停用或恢复企业,action,admin,company,36,PATCH status 切换 active/disabled
+company.close,企业注销,action,admin,company,37,转 closed 并下架全部职位
+user,求职者,menu,admin,,40,
+user.list,求职者列表,action,admin,user,41,GET /admin/v1/users
+user.view,求职者详情,action,admin,user,42,
+user.update,编辑求职者,action,admin,user,43,
+user.status,封禁或解封,action,admin,user,44,POST /admin/v1/users/{id}/status
+resume,简历库,menu,admin,,50,
+resume.list,简历列表,action,admin,resume,51,GET /admin/v1/resumes
+resume.view,简历详情,action,admin,resume,52,
+resume.status,简历屏蔽,action,admin,resume,53,PATCH status=blocked
+application,投递管理,menu,admin,,60,
+application.list,投递列表,action,admin,application,61,GET /admin/v1/applications
+application.view,投递详情,action,admin,application,62,
+interview,面试管理,menu,admin,,65,
+interview.list,面试列表,action,admin,interview,66,GET /admin/v1/interviews
+order,订单管理,menu,admin,,70,
+order.list,订单列表,action,admin,order,71,GET /admin/v1/orders
+order.view,订单详情,action,admin,order,72,
+order.refund,发起退款,action,admin,order,73,POST /admin/v1/orders/{id}/refund
+invoice,发票管理,menu,admin,,75,
+invoice.list,发票列表,action,admin,invoice,76,GET /admin/v1/invoices
+invoice.issue,开票,action,admin,invoice,77,POST /admin/v1/invoices/{id}/issue
+invoice.reject,驳回开票,action,admin,invoice,78,POST /admin/v1/invoices/{id}/reject
+package,套餐管理,menu,admin,,80,
+package.list,套餐列表,action,admin,package,81,GET /admin/v1/packages
+package.update,编辑套餐,action,admin,package,82,PATCH 价格与配额
+subscription,订阅管理,menu,admin,,85,
+subscription.list,订阅列表,action,admin,subscription,86,
+subscription.cancel,取消订阅,action,admin,subscription,87,
+job_fair,招聘会,menu,admin,,90,
+job_fair.list,招聘会列表,action,admin,job_fair,91,
+job_fair.update,编辑招聘会,action,admin,job_fair,92,
+job_fair.signup,报名管理,action,admin,job_fair,93,GET /admin/v1/job-fairs/{id}/signups
+job_fair.export,导出报名,action,admin,job_fair,94,写 signup_export_log
+live_room,直播管理,menu,admin,,95,
+red_packet,红包管理,menu,admin,,96,
+distribution,分销管理,menu,admin,,97,
+article,文章管理,menu,admin,,100,
+article.list,文章列表,action,admin,article,101,
+article.update,编辑文章,action,admin,article,102,
+article.publish,发布文章,action,admin,article,103,POST /admin/v1/articles/{id}/publish
+article.offline,下线文章,action,admin,article,104,POST /admin/v1/articles/{id}/offline
+banner,广告位,menu,admin,,105,
+banner.list,广告位列表,action,admin,banner,106,
+banner.update,编辑广告位,action,admin,banner,107,
+agreement,协议管理,menu,admin,,110,
+agreement.update,编辑协议,action,admin,agreement,111,
+agreement.publish,发布协议,action,admin,agreement,112,
+notice,公告管理,menu,admin,,115,
+notice.create,新增公告,action,admin,notice,116,
+notice.publish,发布公告,action,admin,notice,117,
+notification,消息推送,menu,admin,,120,
+notification.send,发送通知或广播,action,admin,notification,121,POST /admin/v1/notifications
+notification.template,通知模板,action,admin,notification,122,PUT /admin/v1/notification-templates/{code}
+moderation,内容审核,menu,admin,,125,
+moderation.queue,待审队列,action,admin,moderation,126,GET /admin/v1/moderation/queue
+moderation.approve,审核通过,action,admin,moderation,127,
+moderation.reject,审核驳回,action,admin,moderation,128,
+sensitive_word,敏感词,menu,admin,,130,
+sensitive_word.create,新增敏感词,action,admin,sensitive_word,131,
+sensitive_word.update,编辑敏感词,action,admin,sensitive_word,132,
+sensitive_word.delete,删除敏感词,action,admin,sensitive_word,133,
+sensitive_word.import,批量导入,action,admin,sensitive_word,134,POST /admin/v1/sensitive-words/import
+feedback,意见反馈,menu,admin,,135,
+feedback.list,反馈列表,action,admin,feedback,136,
+feedback.reply,回复反馈,action,admin,feedback,137,POST /admin/v1/feedback/{id}/reply
+complaint,举报投诉,menu,admin,,140,
+complaint.list,举报列表,action,admin,complaint,141,
+complaint.handle,处理举报,action,admin,complaint,142,POST /admin/v1/complaints/{id}/handle
+dictionary,数据字典,menu,admin,,145,
+dictionary.update,编辑字典,action,admin,dictionary,146,PUT /admin/v1/dictionaries/{group}
+setting,系统设置,menu,admin,,150,
+setting.update,修改设置,action,admin,setting,151,PATCH /admin/v1/settings
+admin_user,管理员,menu,admin,,155,
+admin_user.create,新增管理员,action,admin,admin_user,156,POST /admin/v1/users
+admin_user.update,编辑管理员,action,admin,admin_user,157,
+admin_user.status,启用禁用管理员,action,admin,admin_user,158,POST /admin/v1/users/{id}/status
+role,角色权限,menu,admin,,160,
+role.create,新增角色,action,admin,role,161,
+role.update,编辑角色,action,admin,role,162,
+menu.view,菜单配置,action,admin,role,163,GET /admin/v1/menus
+audit_log,操作日志,menu,admin,,165,GET /admin/v1/audit-logs
+file,文件管理,menu,admin,,168,
+file.upload,文件上传,action,admin,file,170,POST /files/v1/uploads
+task,异步任务,menu,admin,,169,
+task.view,异步任务详情,action,admin,task,171,GET /admin/v1/tasks/{id}
+company_dashboard,工作台,menu,company,,10,GET /company/v1/dashboard
+company_profile,企业资料,menu,company,,20,
+company_profile.update,编辑资料,action,company,company_profile,21,PATCH /company/v1/profile
+company_auth,实名认证,menu,company,,25,
+company_auth.submit,提交认证,action,company,company_auth,26,PUT /company/v1/company-auth
+company_member,子账号,menu,company,,30,
+company_member.create,新增子账号,action,company,company_member,31,POST /company/v1/members
+company_member.update,编辑子账号,action,company,company_member,32,PATCH /company/v1/members/{id}
+company_member.delete,停用子账号,action,company,company_member,33,DELETE /company/v1/members/{id}
+company_member.reset,重置子账号密码,action,company,company_member,34,POST /company/v1/members/{id}/reset-password
+c_job_post,职位管理,menu,company,,40,
+c_job_post.create,发布职位,action,company,c_job_post,41,含配额校验
+c_job_post.update,编辑职位,action,company,c_job_post,42,编辑已发布职位触发重新审核
+c_job_post.submit,提交审核,action,company,c_job_post,43,
+c_job_post.close,关闭职位,action,company,c_job_post,44,
+c_job_post.refresh,刷新职位,action,company,c_job_post,45,扣配额需幂等键
+c_job_post.delete,删除职位,action,company,c_job_post,46,
+c_application,投递管理,menu,company,,50,
+c_application.view,查看投递,action,company,c_application,51,查看简历扣配额
+c_application.update,推进投递状态,action,company,c_application,52,
+c_talent,人才库,menu,company,,55,
+c_talent.view,查看人才,action,company,c_talent,56,GET /company/v1/talents
+c_interview,面试管理,menu,company,,60,
+c_interview.create,发起面试,action,company,c_interview,61,
+c_interview.update,改期或取消,action,company,c_interview,62,
+c_interview.complete,完成面试,action,company,c_interview,63,
+c_conversation,在线沟通,menu,company,,65,
+c_conversation.send,发送消息,action,company,c_conversation,66,
+c_order,套餐与订单,menu,company,,70,
+c_order.create,下单,action,company,c_order,71,
+c_order.pay,支付,action,company,c_order,72,
+c_order.cancel,取消订单,action,company,c_order,73,
+c_invoice,发票,menu,company,,75,
+c_invoice.create,申请开票,action,company,c_invoice,76,
+c_invoice.cancel,撤销申请,action,company,c_invoice,77,
+platform_tenant,租户管理,menu,platform,,10,GET /platform/v1/tenants
+platform_tenant.create,开通租户,action,platform,platform_tenant,11,POST /platform/v1/tenants
+platform_tenant.update,编辑租户,action,platform,platform_tenant,12,
+platform_tenant.disable,停用或恢复,action,platform,platform_tenant,13,
+platform_domain,域名管理,menu,platform,,20,
+platform_domain.create,新增域名,action,platform,platform_domain,21,
+platform_domain.verify,域名校验,action,platform,platform_domain,22,
+platform_domain.primary,设为主域名,action,platform,platform_domain,23,
+platform_package,套餐模板,menu,platform,,25,
+platform_package.update,编辑模板,action,platform,platform_package,26,
+platform_subscription,订阅管理,menu,platform,,30,
+platform_subscription.cancel,取消订阅,action,platform,platform_subscription,31,
+platform_quota,配额管理,menu,platform,,35,
+platform_quota.update,调整配额,action,platform,platform_quota,36,GET|PATCH /platform/v1/tenants/{id}/quotas
+platform_wechat,微信配置,menu,platform,,40,
+platform_wechat.update,修改配置,action,platform,platform_wechat,41,
+platform_wechat.verify,配置校验,action,platform,platform_wechat,42,
+platform_impersonation,代操作,menu,platform,,45,
+platform_impersonation.issue,签发进入票据,action,platform,platform_impersonation,46,需填原因且写审计
+platform_impersonation.revoke,吊销票据,action,platform,platform_impersonation,47,
+platform_audit_log,平台审计,menu,platform,,50,GET /platform/v1/audit-logs
+moderation.read,审核记录查看,action,admin,moderation,129,GET /admin/v1/moderation/records
+moderation.review,人工审核,action,admin,moderation,126,POST /admin/v1/moderation/{type}/{id}/approve|reject
+sensitive_word.read,敏感词列表,action,admin,sensitive_word,130,GET /admin/v1/sensitive-words
+article.read,文章查看,action,admin,article,100,GET /admin/v1/articles
+article.create,新增文章,action,admin,article,101,POST /admin/v1/articles
+article.delete,删除文章,action,admin,article,105,DELETE /admin/v1/articles/{id}
+job_fair.read,招聘会查看,action,admin,job_fair,90,GET /admin/v1/job-fairs
+job_fair.create,新增招聘会,action,admin,job_fair,91,POST /admin/v1/job-fairs
+agreement.read,协议查看,action,admin,agreement,110,GET /admin/v1/agreements
+agreement.create,新增协议,action,admin,agreement,111,POST /admin/v1/agreements
+agreement.delete,删除协议,action,admin,agreement,113,DELETE /admin/v1/agreements/{id}
+admin_user.read,管理员列表,action,admin,admin_user,155,GET /admin/v1/users
+role.read,角色查看,action,admin,role,160,GET /admin/v1/roles
+live_room.read,直播列表,action,admin,live_room,181,GET /admin/v1/live-rooms
+live_room.create,新增直播,action,admin,live_room,182,POST /admin/v1/live-rooms
+live_room.update,编辑直播,action,admin,live_room,183,PATCH /admin/v1/live-rooms/{id}
+red_packet.read,红包列表,action,admin,red_packet,186,GET /admin/v1/red-packets
+red_packet.create,新增红包,action,admin,red_packet,187,POST /admin/v1/red-packets
+red_packet.update,编辑红包,action,admin,red_packet,188,PATCH /admin/v1/red-packets/{id}
+distribution.read,分销记录,action,admin,distribution,191,GET /admin/v1/distribution/records

@@ -1,0 +1,5 @@
+id,title,domain,contract_file,endpoints,depends_on,writeset,mode,est_person_days,gate,acceptance
+M3-T1,通知域,notifications,notifications.yaml,13,M2-T4,server/api/v1/notifications/**|server/internal/modules/notification/**|server/internal/repository/notification/**,串行,4,G3-d,13 端点接通且 11 例测试全绿；未读与已读幂等
+M3-T2,会话域,conversations,conversations.yaml,12,M3-T1,server/api/v1/conversations/**|server/internal/modules/conversation/**|server/internal/repository/conversation/**,串行,5,G3-e,12 端点接通且 10 例测试全绿；client_msg_id 去重
+M3-T3,事件接线,notifications+cross,notifications.yaml,0,M3-T2,server/internal/modules/application/**|server/internal/modules/interview/**,串行,2,G3-f,4 类事件均落 user_notice 且失败不回滚主业务
+M3-T4,验收,docs,"notifications.yaml|conversations.yaml",25,"M3-T1|M3-T2|M3-T3",docs/exec/ACCEPTANCE-M3.md,串行,1.5,G3-f,check_routes 缺失 0；25 端点全部接通

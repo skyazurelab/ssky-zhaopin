@@ -1,0 +1,1657 @@
+openapi: 3.1.0
+info:
+  title: 平台接口
+  version: 1.0.0
+  description: |
+    平台侧是跨租户的唯一入口：租户生命周期、域名、套餐模板、配额、订阅、微信配置、
+    代登录与平台审计都在这里。所有请求必须携带平台管理员 Token，租户 Token 一律 403。
+
+    - 平台接口不接收 `tenant_id` 之外的租户上下文，不做 Host 解析；
+    - 创建租户会同时生成租户编码、默认管理员与初始订阅，返回一次性初始密码；
+    - 域名绑定后必须完成 DNS TXT 校验才算生效，主域名唯一；
+    - 套餐模板是全局的，租户购买后生成订阅快照，后续改价不影响已购订阅；
+    - 配额调整支持覆盖（`override`）与追加（`add`），追加用于补偿；
+    - 微信配置中的 `app_secret` 只写不读，读取时返回掩码；
+    - 代登录签发一次性 ticket，5 分钟内有效，使用后立即失效并写审计；
+    - 平台审计只读，保留 180 天，敏感字段（密码、密钥）不落库。
+
+    租户状态机：
+
+    ```
+    active ──disable──> disabled ──enable──> active
+       │
+       └──close──> closed（不可逆，域名与账号全部冻结）
+    ```
+servers:
+  - url: https://{platformHost}
+    variables:
+      platformHost:
+        default: platform.example.com
+        description: 平台管理域名
+security:
+  - bearerAuth: []
+tags:
+  - name: 平台租户
+  - name: 平台域名
+  - name: 平台套餐
+  - name: 平台配额与订阅
+  - name: 平台微信配置
+  - name: 平台代登录
+  - name: 平台审计
+  - name: 微信回调
+
+paths:
+  /platform/v1/tenants:
+    get:
+      tags: [平台租户]
+      operationId: platformListTenants
+      summary: 租户列表
+      description: 按创建时间倒序；`keyword` 匹配名称、编码与主域名。
+      parameters:
+        - name: keyword
+          in: query
+          schema: { type: string, maxLength: 64 }
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/TenantStatus' }
+        - name: package_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/TenantPageOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+      x-permission: platform.tenant.read
+    post:
+      tags: [平台租户]
+      operationId: platformCreateTenant
+      summary: 创建租户
+      description: |
+        创建租户、默认管理员与初始订阅。`admin_password` 不传时随机生成，
+        仅在本次响应中返回一次；同时返回默认子域名，可直接访问。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TenantCreateRequest' }
+            example:
+              name: "杭州某某科技有限公司"
+              code: hzxxkj
+              contact_name: "张三"
+              contact_phone: "13800138000"
+              admin_name: "张三"
+              admin_phone: "13800138000"
+              package_id: 3
+      responses:
+        '201': { $ref: '#/components/responses/TenantCreated' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: platform.tenant.create
+
+  /platform/v1/tenants/{id}:
+    get:
+      tags: [平台租户]
+      operationId: platformGetTenant
+      summary: 租户详情
+      description: 含订阅摘要、配额用量、域名数量与账号数量，用于平台运营看板。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/TenantOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+      x-permission: platform.tenant.read
+    patch:
+      tags: [平台租户]
+      operationId: platformUpdateTenant
+      summary: 修改租户资料
+      description: 编码创建后不可改；状态变更请用停用/启用动作。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TenantUpdateRequest' }
+            example:
+              name: "杭州某某科技有限公司"
+              contact_name: "李四"
+              contact_phone: "13900139000"
+              remark: "重点客户"
+      responses:
+        '200': { $ref: '#/components/responses/TenantOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: platform.tenant.update
+
+  /platform/v1/tenants/{id}/disable:
+    post:
+      tags: [平台租户]
+      operationId: platformDisableTenant
+      summary: 停用租户
+      description: 停用后所有端返回 403，数据保留；可随时启用。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 2, maxLength: 255 }
+            example:
+              reason: "长期欠费，暂停服务"
+      responses:
+        '200': { $ref: '#/components/responses/TenantActionOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+      x-permission: platform.tenant.disable
+
+  /platform/v1/tenants/{id}/enable:
+    post:
+      tags: [平台租户]
+      operationId: platformEnableTenant
+      summary: 启用租户
+      description: 仅 `disabled` 可启用；`closed` 不可逆。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/TenantActionOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+      x-permission: platform.tenant.disable
+  /platform/v1/tenants/{tenant_id}/domains:
+    get:
+      tags: [平台域名]
+      operationId: platformListDomains
+      summary: 租户域名列表
+      description: 含待校验与失败记录；`is_primary=true` 的域名最多一个。
+      parameters:
+        - name: tenant_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200': { $ref: '#/components/responses/DomainListOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+      x-permission: platform.domain.read
+    post:
+      tags: [平台域名]
+      operationId: platformCreateDomain
+      summary: 绑定域名
+      description: |
+        新增域名后状态为 `pending`，返回需要配置的 DNS TXT 记录。
+        平台子域名（`*.example.com`）可直接校验通过。
+      parameters:
+        - name: tenant_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DomainCreateRequest' }
+            example:
+              host: "jobs.example.com"
+              is_primary: true
+      responses:
+        '201': { $ref: '#/components/responses/DomainCreated' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: platform.domain.create
+
+  /platform/v1/domains/{id}/verify:
+    post:
+      tags: [平台域名]
+      operationId: platformVerifyDomain
+      summary: 校验域名
+      description: 重新检查 DNS TXT 记录；成功后状态变为 `verified`，失败返回 422 并更新 `last_error`。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/DomainOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: platform.domain.update
+
+  /platform/v1/domains/{id}/set-primary:
+    post:
+      tags: [平台域名]
+      operationId: platformSetPrimaryDomain
+      summary: 设为主域名
+      description: 只有 `verified` 域名可设为主域名；切换后旧主域名自动取消。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/DomainOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: platform.domain.update
+
+  /platform/v1/domains/{id}:
+    delete:
+      tags: [平台域名]
+      operationId: platformDeleteDomain
+      summary: 解绑域名
+      description: 主域名不可直接删除，请先切换主域名。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '204': { description: 已解绑 }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+      x-permission: platform.domain.delete
+  /platform/v1/packages:
+    get:
+      tags: [平台套餐]
+      operationId: platformListPackages
+      summary: 套餐模板列表
+      description: 含停用模板；`tenant_count` 为当前有效订阅数，用于下架前评估影响。
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/PackageStatus' }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/PackagePageOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+      x-permission: platform.package.read
+    post:
+      tags: [平台套餐]
+      operationId: platformCreatePackage
+      summary: 新建套餐模板
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PackageUpsertRequest' }
+            example:
+              code: standard_30
+              name: "标准版 30 天"
+              description: "适合稳定招聘的中小企业"
+              duration_days: 30
+              price_cent: 9900
+              original_price_cent: 12900
+              quota: { job_post_limit: 20, resume_view_limit: 200, boost_count: 3, member_limit: 5 }
+              features: ["20 个在招职位", "200 次简历查看", "3 次职位置顶"]
+              recommended: true
+              sort: 10
+      responses:
+        '201': { $ref: '#/components/responses/PackageCreated' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: platform.package.create
+
+  /platform/v1/packages/{id}:
+    get:
+      tags: [平台套餐]
+      operationId: platformGetPackage
+      summary: 套餐模板详情
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/PackageOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+      x-permission: platform.package.read
+    patch:
+      tags: [平台套餐]
+      operationId: platformUpdatePackage
+      summary: 修改套餐模板
+      description: |
+        修改只影响后续新购；已生成订阅按快照执行。
+        `status=disabled` 为下架，不影响已购租户到期前使用。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PackageUpsertRequest' }
+            example:
+              price_cent: 8900
+              status: enabled
+      responses:
+        '200': { $ref: '#/components/responses/PackageOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: platform.package.update
+
+  /platform/v1/tenants/{tenant_id}/quotas:
+    get:
+      tags: [平台配额与订阅]
+      operationId: platformGetQuotas
+      summary: 查询租户配额
+      description: |
+        `storage_mb.used` 由文件服务按租户实时用量回写；其余资源的 `used` 为平台台账值。
+        企业侧业务扣减仍以 `company_package_order` 快照为准，`remaining` 按 `limit - used` 计算。
+      parameters:
+        - name: tenant_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200': { $ref: '#/components/responses/QuotaListOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+      x-permission: platform.quota.read
+    patch:
+      tags: [平台配额与订阅]
+      operationId: platformUpdateQuotas
+      summary: 调整租户配额
+      description: |
+        `mode=override` 直接覆盖上限；`mode=add` 在当前上限上追加，用于补偿。
+        调整立即写入平台台账并写审计，`remaining` 会按已用量重算；
+        `storage_mb` 上限对文件上传即时生效，其余资源的企业侧扣减仍以套餐订单快照为准。
+      parameters:
+        - name: tenant_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/QuotaUpdateRequest' }
+            example:
+              mode: add
+              items:
+                - resource: job_post
+                  limit: 10
+                - resource: resume_view
+                  limit: 100
+              reason: "双十一活动补偿"
+      responses:
+        '200': { $ref: '#/components/responses/QuotaListOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: platform.quota.update
+
+  /platform/v1/tenants/{tenant_id}/subscriptions:
+    get:
+      tags: [平台配额与订阅]
+      operationId: platformListSubscriptions
+      summary: 租户订阅记录
+      description: 按创建时间倒序，含手工赠送与购买，用于续费与对账。
+      parameters:
+        - name: tenant_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - name: status
+          in: query
+          schema: { type: string, enum: [active, expired, cancelled] }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/SubscriptionPageOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+      x-permission: platform.subscription.read
+    post:
+      tags: [平台配额与订阅]
+      operationId: platformGrantSubscription
+      summary: 开通/续费订阅
+      description: |
+        平台手工开通，用于线下收款、补偿或试用。`start_at` 不传时从当前订阅到期日续接，
+        无有效订阅则从当前时间开始；`duration_days` 不传时取套餐时长。
+      parameters:
+        - name: tenant_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SubscriptionGrantRequest' }
+            example:
+              package_id: 3
+              duration_days: 30
+              start_at: null
+              remark: "线下转账已到账"
+      responses:
+        '201': { $ref: '#/components/responses/SubscriptionCreated' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: platform.subscription.grant
+
+  /platform/v1/subscriptions/{id}/cancel:
+    post:
+      tags: [平台配额与订阅]
+      operationId: platformCancelSubscription
+      summary: 取消订阅
+      description: 立即取消并回收配额，已产生的订单不自动退款。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 2, maxLength: 255 }
+            example:
+              reason: "客户申请终止合作"
+      responses:
+        '200': { $ref: '#/components/responses/SubscriptionActionOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+      x-permission: platform.subscription.grant
+  /platform/v1/tenants/{tenant_id}/wechat:
+    get:
+      tags: [平台微信配置]
+      operationId: platformGetWechatConfig
+      summary: 微信配置
+      description: 返回掩码后的 `app_secret`（如 `abcd****wxyz`），完整密钥只在写入时提交。
+      parameters:
+        - name: tenant_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200': { $ref: '#/components/responses/WechatConfigOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+      x-permission: platform.wechat.read
+    put:
+      tags: [平台微信配置]
+      operationId: platformUpdateWechatConfig
+      summary: 保存微信配置
+      description: |
+        公众号与小程序分别配置；`app_secret` 只在写入时传输，加密后存储。
+        已存在配置时只需传变更项，未传字段保持原值。
+      parameters:
+        - name: tenant_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WechatConfigUpdateRequest' }
+            example:
+              official_account:
+                app_id: "wx1234567890abcdef"
+                app_secret: "0123456789abcdef0123456789abcdef"
+              mini_program:
+                app_id: "wxabcdef1234567890"
+                app_secret: "abcdef0123456789abcdef0123456789"
+      responses:
+        '200': { $ref: '#/components/responses/WechatConfigOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: platform.wechat.update
+
+  /platform/v1/tenants/{tenant_id}/wechat/verify:
+    post:
+      tags: [平台微信配置]
+      operationId: platformVerifyWechatConfig
+      summary: 校验微信配置
+      description: 调用微信接口拉取 access_token 并检查 unionid 能力，成功后写 `unionid_ready`。
+      parameters:
+        - name: tenant_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '200': { $ref: '#/components/responses/WechatVerifyOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: platform.wechat.update
+
+  /platform/v1/tenants/{tenant_id}/impersonations:
+    post:
+      tags: [平台代登录]
+      operationId: platformCreateImpersonation
+      summary: 签发代登录票据
+      description: |
+        生成一次性 ticket，5 分钟内有效、仅可使用一次。
+        调用方用 `login_url` 打开租户后台并自动登录，进入后所有操作仍写审计。
+      parameters:
+        - name: tenant_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 2, maxLength: 255 }
+                target:
+                  type: string
+                  enum: [admin, company]
+                  default: admin
+                  description: 进入租户后台还是企业工作台
+            example:
+              reason: "客服排查职位发布失败"
+              target: admin
+      responses:
+        '201': { $ref: '#/components/responses/ImpersonationCreated' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+      x-permission: platform.impersonation.create
+
+  /platform/v1/impersonations:
+    get:
+      tags: [平台代登录]
+      operationId: platformListImpersonations
+      summary: 代登录记录
+      description: 只读审计视图，按创建时间倒序；可按租户、操作人、状态筛选。
+      parameters:
+        - name: tenant_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: operator_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: status
+          in: query
+          schema: { type: string, enum: [issued, used, revoked, expired] }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/ImpersonationPageOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+      x-permission: platform.impersonation.read
+
+  /platform/v1/impersonations/{id}:
+    delete:
+      tags: [平台代登录]
+      operationId: platformRevokeImpersonation
+      summary: 吊销代登录票据
+      description: 未使用的票据吊销后立即失效；已使用的会话需租户管理员在后台强制下线。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '204': { description: 已吊销 }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+      x-permission: platform.impersonation.revoke
+
+  /platform/v1/audit-logs:
+    get:
+      tags: [平台审计]
+      operationId: platformListAuditLogs
+      summary: 平台审计日志
+      description: 只读；`action` 形如 `tenant.disable`、`package.update`，敏感字段已脱敏。
+      parameters:
+        - name: action
+          in: query
+          schema: { type: string, maxLength: 60 }
+        - name: target_type
+          in: query
+          schema: { type: string, maxLength: 40 }
+        - name: target_id
+          in: query
+          schema: { type: string, maxLength: 40 }
+        - name: operator_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: created_from
+          in: query
+          schema: { type: string, format: date-time }
+        - name: created_to
+          in: query
+          schema: { type: string, format: date-time }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/AuditLogPageOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+      x-permission: platform.audit.read
+
+  /webhooks/wechat/message:
+    get:
+      tags: [微信回调]
+      operationId: webhookWechatVerify
+      summary: 微信服务器地址校验
+      description: |
+        在微信公众平台配置服务器地址时调用，校验签名后原样返回 `echostr`。
+        租户由 Host 解析（每租户一个自有域名）；未配置微信或验签失败返回 403。
+        本接口不参与租户鉴权，不写审计日志。
+      security: []
+      parameters:
+        - name: signature
+          in: query
+          required: true
+          schema: { type: string }
+        - name: timestamp
+          in: query
+          required: true
+          schema: { type: string }
+        - name: nonce
+          in: query
+          required: true
+          schema: { type: string }
+        - name: echostr
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: 校验通过，返回 echostr 原文
+          content:
+            text/plain:
+              schema: { type: string }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+    post:
+      tags: [微信回调]
+      operationId: webhookWechatMessage
+      summary: 微信消息与事件推送
+      description: |
+        微信推送入口，不带 Bearer Token。验签失败、租户未配置微信或已停用时返回 403。
+        官方要求 5 秒内响应，超时会重试，因此必须异步处理并按 `MsgId` 幂等；
+        成功时返回纯文本 `success`，返回其他内容会让微信继续重试。
+        支付结果通知不复用本端点，仍走 `POST /payments/callback/{channel}`。
+      security: []
+      parameters:
+        - name: signature
+          in: query
+          required: true
+          schema: { type: string }
+        - name: timestamp
+          in: query
+          required: true
+          schema: { type: string }
+        - name: nonce
+          in: query
+          required: true
+          schema: { type: string }
+        - name: encrypt_type
+          in: query
+          schema: { type: string, enum: [raw, aes] }
+      requestBody:
+        required: true
+        description: 微信 XML 报文；`aes` 模式下为加密体，解密后再解析
+        content:
+          application/xml:
+            schema: { type: string }
+      responses:
+        '200':
+          description: 处理成功
+          content:
+            text/plain:
+              schema: { type: string, const: success }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+
+
+components:
+  schemas:
+    TenantStatus:
+      type: string
+      description: "`provisioning` 开通中、`active` 正常、`grace` 续费宽限期（只读）、`frozen` 冻结、`disabled` 平台手工停用、`archived` 已归档"
+      enum: [provisioning, active, grace, frozen, disabled, archived]
+
+    Tenant:
+      type: object
+      required: [id, code, name, status, created_at, updated_at]
+      properties:
+        id: { type: integer, format: int64 }
+        code: { type: string, description: 租户编码，创建后不可修改 }
+        name: { type: string }
+        status: { $ref: '#/components/schemas/TenantStatus' }
+        contact_name: { type: [string, "null"] }
+        contact_phone: { type: [string, "null"] }
+        remark: { type: [string, "null"] }
+        package_id: { type: [integer, "null"], format: int64 }
+        package_name: { type: [string, "null"] }
+        subscription_status: { type: [string, "null"], enum: [active, expired, cancelled, null] }
+        subscription_end_at: { type: [string, "null"], format: date-time }
+        primary_domain: { type: [string, "null"] }
+        domain_count: { type: integer, minimum: 0 }
+        admin_count: { type: integer, minimum: 0 }
+        company_count: { type: integer, minimum: 0 }
+        user_count: { type: integer, minimum: 0 }
+        disabled_reason: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    TenantCreateRequest:
+      type: object
+      required: [name, code, admin_name, admin_phone]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 80 }
+        code:
+          type: string
+          pattern: '^[a-z][a-z0-9-]{2,39}$'
+          description: 小写字母开头，可含数字与连字符，用作子域名前缀
+        contact_name: { type: string, maxLength: 40 }
+        contact_phone: { type: string, pattern: '^1[3-9]\d{9}$' }
+        admin_name: { type: string, minLength: 2, maxLength: 40 }
+        admin_phone: { type: string, pattern: '^1[3-9]\d{9}$' }
+        admin_password:
+          type: string
+          minLength: 8
+          maxLength: 64
+          description: 不传则随机生成，仅在创建响应返回一次
+        package_id: { type: integer, format: int64, description: 不传则使用平台默认套餐 }
+
+    TenantUpdateRequest:
+      type: object
+      properties:
+        name: { type: string, minLength: 2, maxLength: 80 }
+        contact_name: { type: [string, "null"], maxLength: 40 }
+        contact_phone: { type: [string, "null"], pattern: '^1[3-9]\d{9}$' }
+        remark: { type: [string, "null"], maxLength: 255 }
+
+    TenantInitialAdmin:
+      type: object
+      required: [username, phone]
+      properties:
+        username: { type: string }
+        phone: { type: string }
+        initial_password:
+          type: [string, "null"]
+          description: 仅创建时返回一次，未生成时为 null
+
+    TenantCreateResult:
+      allOf:
+        - $ref: '#/components/schemas/Tenant'
+        - type: object
+          required: [default_host]
+          properties:
+            default_host: { type: string, description: 默认租户域名 }
+            initial_admin: { $ref: '#/components/schemas/TenantInitialAdmin' }
+
+    DomainStatus:
+      type: string
+      enum: [pending, verified, failed]
+
+    DnsRecord:
+      type: object
+      required: [type, name, value]
+      properties:
+        type: { type: string, enum: [TXT, CNAME] }
+        name: { type: string, description: 主机记录 }
+        value: { type: string, description: 记录值 }
+
+    Domain:
+      type: object
+      required: [id, tenant_id, host, type, status, is_primary]
+      properties:
+        id: { type: integer, format: int64 }
+        tenant_id: { type: integer, format: int64 }
+        host: { type: string }
+        type: { type: string, enum: [custom, subdomain] }
+        status: { $ref: '#/components/schemas/DomainStatus' }
+        is_primary: { type: boolean }
+        dns_record: { oneOf: [{ $ref: '#/components/schemas/DnsRecord' }, { type: "null" }] }
+        last_error: { type: [string, "null"] }
+        verified_at: { type: [string, "null"], format: date-time }
+        last_checked_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+
+    DomainCreateRequest:
+      type: object
+      required: [host]
+      properties:
+        host:
+          type: string
+          maxLength: 253
+          description: 完整域名，不含协议与路径
+          example: jobs.example.com
+        is_primary: { type: boolean, default: false }
+    PackageStatus:
+      type: string
+      enum: [enabled, disabled]
+
+    PackageTemplate:
+      type: object
+      required: [id, code, name, duration_days, price_cent, status]
+      properties:
+        id: { type: integer, format: int64 }
+        code: { type: string }
+        name: { type: string }
+        description: { type: [string, "null"] }
+        duration_days: { type: integer, minimum: 1 }
+        price_cent: { type: integer, minimum: 0 }
+        original_price_cent: { type: [integer, "null"], minimum: 0 }
+        quota: { $ref: './orders.yaml#/components/schemas/PackageQuota' }
+        features:
+          type: array
+          items: { type: string }
+        recommended: { type: boolean }
+        status: { $ref: '#/components/schemas/PackageStatus' }
+        tenant_count: { type: integer, minimum: 0, description: 当前有效订阅数 }
+        sort: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    PackageUpsertRequest:
+      type: object
+      properties:
+        code: { type: string, pattern: '^[a-z][a-z0-9_]{2,39}$' }
+        name: { type: string, minLength: 2, maxLength: 60 }
+        description: { type: [string, "null"], maxLength: 255 }
+        duration_days: { type: integer, minimum: 1, maximum: 3650 }
+        price_cent: { type: integer, minimum: 0 }
+        original_price_cent: { type: [integer, "null"], minimum: 0 }
+        quota: { $ref: './orders.yaml#/components/schemas/PackageQuota' }
+        features:
+          type: array
+          maxItems: 10
+          items: { type: string, maxLength: 60 }
+        recommended: { type: boolean }
+        sort: { type: integer }
+        status: { $ref: '#/components/schemas/PackageStatus' }
+
+    QuotaResource:
+      type: string
+      enum: [job_post, resume_view, boost, member, storage_mb]
+
+    PlatformQuotaItem:
+      type: object
+      required: [resource, used]
+      properties:
+        resource: { $ref: '#/components/schemas/QuotaResource' }
+        limit: { type: [integer, "null"], minimum: 0, description: null 表示不限 }
+        used: { type: integer, minimum: 0 }
+        remaining: { type: [integer, "null"], minimum: 0 }
+        reset_at: { type: [string, "null"], format: date-time, description: 周期配额的复位时间 }
+
+    QuotaUpdateRequest:
+      type: object
+      required: [mode, items]
+      properties:
+        mode: { type: string, enum: [override, add] }
+        items:
+          type: array
+          minItems: 1
+          maxItems: 5
+          items:
+            type: object
+            required: [resource, limit]
+            properties:
+              resource: { $ref: '#/components/schemas/QuotaResource' }
+              limit: { type: integer, minimum: 0 }
+        reason: { type: string, maxLength: 255 }
+
+    PlatformSubscription:
+      type: object
+      required: [id, tenant_id, package_id, package_name, status, start_at, end_at]
+      properties:
+        id: { type: integer, format: int64 }
+        tenant_id: { type: integer, format: int64 }
+        tenant_name: { type: string }
+        package_id: { type: integer, format: int64 }
+        package_name: { type: string }
+        status: { type: string, enum: [active, expired, cancelled] }
+        source: { type: string, enum: [purchase, grant, system] }
+        start_at: { type: string, format: date-time }
+        end_at: { type: string, format: date-time }
+        duration_days: { type: integer, minimum: 1 }
+        amount_cent: { type: [integer, "null"], minimum: 0 }
+        remark: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
+
+    SubscriptionGrantRequest:
+      type: object
+      required: [package_id]
+      properties:
+        package_id: { type: integer, format: int64 }
+        duration_days: { type: integer, minimum: 1, maximum: 3650, description: 不传取套餐时长 }
+        start_at: { type: [string, "null"], format: date-time, description: 不传自动续接 }
+        remark: { type: string, maxLength: 255 }
+    WechatAccountConfig:
+      type: object
+      properties:
+        app_id: { type: [string, "null"] }
+        app_secret_masked: { type: [string, "null"], description: 形如 abcd****wxyz }
+        verified_at: { type: [string, "null"], format: date-time }
+        unionid_ready: { type: boolean, default: false }
+        last_error: { type: [string, "null"] }
+
+    WechatConfig:
+      type: object
+      required: [tenant_id, updated_at]
+      properties:
+        tenant_id: { type: integer, format: int64 }
+        official_account: { oneOf: [{ $ref: '#/components/schemas/WechatAccountConfig' }, { type: "null" }] }
+        mini_program: { oneOf: [{ $ref: '#/components/schemas/WechatAccountConfig' }, { type: "null" }] }
+        updated_at: { type: string, format: date-time }
+
+    WechatConfigUpdateRequest:
+      type: object
+      properties:
+        official_account:
+          type: object
+          properties:
+            app_id: { type: string, maxLength: 64 }
+            app_secret: { type: string, maxLength: 128, description: 只写，不回显 }
+        mini_program:
+          type: object
+          properties:
+            app_id: { type: string, maxLength: 64 }
+            app_secret: { type: string, maxLength: 128, description: 只写，不回显 }
+
+    WechatVerifyItem:
+      type: object
+      properties:
+        ok: { type: boolean }
+        unionid_ready: { type: boolean }
+        error: { type: [string, "null"] }
+
+    WechatVerifyResult:
+      type: object
+      required: [official_account, mini_program]
+      properties:
+        official_account: { $ref: '#/components/schemas/WechatVerifyItem' }
+        mini_program: { $ref: '#/components/schemas/WechatVerifyItem' }
+
+    ImpersonationStatus:
+      type: string
+      enum: [issued, used, revoked, expired]
+
+    Impersonation:
+      type: object
+      required: [id, tenant_id, tenant_name, target, status, reason, expires_at, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        tenant_id: { type: integer, format: int64 }
+        tenant_name: { type: string }
+        operator: { $ref: './components.yaml#/components/schemas/UserSummary' }
+        target: { type: string, enum: [admin, company] }
+        status: { $ref: '#/components/schemas/ImpersonationStatus' }
+        reason: { type: string }
+        expires_at: { type: string, format: date-time }
+        used_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+
+    ImpersonationCreateResult:
+      allOf:
+        - $ref: '#/components/schemas/Impersonation'
+        - type: object
+          required: [ticket, login_url]
+          properties:
+            ticket: { type: string, description: 一次性票据，仅本次返回 }
+            login_url: { type: string, format: uri, description: 打开即自动登录 }
+
+    PlatformAuditLog:
+      type: object
+      required: [id, action, target_type, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        operator: { $ref: './components.yaml#/components/schemas/UserSummary' }
+        action: { type: string, description: 如 tenant.disable、package.update }
+        target_type: { type: string }
+        target_id: { type: [string, "null"] }
+        detail:
+          type: object
+          additionalProperties: true
+          description: 变更前后差异，敏感字段已脱敏
+        ip: { type: [string, "null"] }
+        user_agent: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
+    TenantPageEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list, page, page_size]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/Tenant' }
+                total: { type: integer, minimum: 0 }
+                page: { type: integer, minimum: 1 }
+                page_size: { type: integer, minimum: 1, maximum: 100 }
+
+    TenantEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/Tenant' }
+
+    TenantCreateEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/TenantCreateResult' }
+
+    TenantActionEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [id, status]
+              properties:
+                id: { type: integer, format: int64 }
+                status: { $ref: '#/components/schemas/TenantStatus' }
+
+    DomainListEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/Domain' }
+
+    DomainEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/Domain' }
+
+    PackagePageEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list, page, page_size]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/PackageTemplate' }
+                total: { type: integer, minimum: 0 }
+                page: { type: integer, minimum: 1 }
+                page_size: { type: integer, minimum: 1, maximum: 100 }
+
+    PackageEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/PackageTemplate' }
+
+    QuotaListEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/PlatformQuotaItem' }
+
+    SubscriptionPageEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list, page, page_size]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/PlatformSubscription' }
+                total: { type: integer, minimum: 0 }
+                page: { type: integer, minimum: 1 }
+                page_size: { type: integer, minimum: 1, maximum: 100 }
+
+    SubscriptionEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/PlatformSubscription' }
+
+    SubscriptionActionEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [id, status]
+              properties:
+                id: { type: integer, format: int64 }
+                status: { type: string, enum: [active, expired, cancelled] }
+                ended_at: { type: [string, "null"], format: date-time }
+
+    WechatConfigEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/WechatConfig' }
+
+    WechatVerifyEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/WechatVerifyResult' }
+
+    ImpersonationEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/ImpersonationCreateResult' }
+
+    ImpersonationPageEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list, page, page_size]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/Impersonation' }
+                total: { type: integer, minimum: 0 }
+                page: { type: integer, minimum: 1 }
+                page_size: { type: integer, minimum: 1, maximum: 100 }
+
+    AuditLogPageEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list, page, page_size]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/PlatformAuditLog' }
+                total: { type: integer, minimum: 0 }
+                page: { type: integer, minimum: 1 }
+                page_size: { type: integer, minimum: 1, maximum: 100 }
+  responses:
+    TenantPageOK:
+      description: 租户分页列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/TenantPageEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 12
+                  code: hzxxkj
+                  name: "杭州某某科技有限公司"
+                  status: active
+                  contact_name: "张三"
+                  contact_phone: "13800138000"
+                  remark: "重点客户"
+                  package_id: 3
+                  package_name: "标准版 30 天"
+                  subscription_status: active
+                  subscription_end_at: "2026-11-30T23:59:59+08:00"
+                  primary_domain: "jobs.example.com"
+                  domain_count: 2
+                  admin_count: 3
+                  company_count: 18
+                  user_count: 2400
+                  disabled_reason: null
+                  created_at: "2026-05-10T10:00:00+08:00"
+                  updated_at: "2026-11-01T00:00:00+08:00"
+              total: 36
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    TenantOK:
+      description: 租户详情
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/TenantEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 12
+              code: hzxxkj
+              name: "杭州某某科技有限公司"
+              status: active
+              contact_name: "张三"
+              contact_phone: "13800138000"
+              remark: "重点客户"
+              package_id: 3
+              package_name: "标准版 30 天"
+              subscription_status: active
+              subscription_end_at: "2026-11-30T23:59:59+08:00"
+              primary_domain: "jobs.example.com"
+              domain_count: 2
+              admin_count: 3
+              company_count: 18
+              user_count: 2400
+              disabled_reason: null
+              created_at: "2026-05-10T10:00:00+08:00"
+              updated_at: "2026-11-01T00:00:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    TenantCreated:
+      description: 租户已创建
+      headers:
+        Location:
+          schema: { type: string }
+          description: 如 /platform/v1/tenants/12
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/TenantCreateEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 12
+              code: hzxxkj
+              name: "杭州某某科技有限公司"
+              status: active
+              contact_name: "张三"
+              contact_phone: "13800138000"
+              package_id: 3
+              package_name: "标准版 30 天"
+              subscription_status: active
+              subscription_end_at: "2026-12-20T23:59:59+08:00"
+              primary_domain: "hzxxkj.example.com"
+              domain_count: 1
+              admin_count: 1
+              company_count: 0
+              user_count: 0
+              created_at: "2026-11-20T14:00:00+08:00"
+              updated_at: "2026-11-20T14:00:00+08:00"
+              default_host: "hzxxkj.example.com"
+              initial_admin:
+                username: "13800138000"
+                phone: "13800138000"
+                initial_password: "Tmp#8kQ2vL"
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    TenantActionOK:
+      description: 租户状态已变更
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/TenantActionEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data: { id: 12, status: disabled }
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    DomainListOK:
+      description: 租户域名列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/DomainListEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 31
+                  tenant_id: 12
+                  host: "jobs.example.com"
+                  type: custom
+                  status: verified
+                  is_primary: true
+                  dns_record: { type: TXT, name: "_recruit-verify.jobs", value: "recruit-verify=8f2c..." }
+                  last_error: null
+                  verified_at: "2026-05-10T12:30:00+08:00"
+                  last_checked_at: "2026-05-10T12:30:00+08:00"
+                  created_at: "2026-05-10T11:00:00+08:00"
+                - id: 32
+                  tenant_id: 12
+                  host: "hzxxkj.example.com"
+                  type: subdomain
+                  status: verified
+                  is_primary: false
+                  dns_record: null
+                  last_error: null
+                  verified_at: "2026-05-10T10:05:00+08:00"
+                  last_checked_at: "2026-05-10T10:05:00+08:00"
+                  created_at: "2026-05-10T10:00:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    DomainCreated:
+      description: 域名已绑定，等待校验
+      headers:
+        Location:
+          schema: { type: string }
+          description: 如 /platform/v1/domains/33
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/DomainEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 33
+              tenant_id: 12
+              host: "careers.example.com"
+              type: custom
+              status: pending
+              is_primary: false
+              dns_record: { type: TXT, name: "_recruit-verify.careers", value: "recruit-verify=1a2b..." }
+              last_error: null
+              verified_at: null
+              last_checked_at: null
+              created_at: "2026-11-20T14:10:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    DomainOK:
+      description: 域名详情
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/DomainEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 33
+              tenant_id: 12
+              host: "careers.example.com"
+              type: custom
+              status: verified
+              is_primary: false
+              dns_record: { type: TXT, name: "_recruit-verify.careers", value: "recruit-verify=1a2b..." }
+              last_error: null
+              verified_at: "2026-11-20T14:20:00+08:00"
+              last_checked_at: "2026-11-20T14:20:00+08:00"
+              created_at: "2026-11-20T14:10:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+    PackagePageOK:
+      description: 套餐模板分页列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/PackagePageEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 3
+                  code: standard_30
+                  name: "标准版 30 天"
+                  description: "适合稳定招聘的中小企业"
+                  duration_days: 30
+                  price_cent: 9900
+                  original_price_cent: 12900
+                  quota: { job_post_limit: 20, resume_view_limit: 200, boost_count: 3, member_limit: 5 }
+                  features: ["20 个在招职位", "200 次简历查看", "3 次职位置顶"]
+                  recommended: true
+                  status: enabled
+                  tenant_count: 26
+                  sort: 10
+                  created_at: "2026-04-01T10:00:00+08:00"
+                  updated_at: "2026-10-01T10:00:00+08:00"
+              total: 4
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    PackageOK:
+      description: 套餐模板详情
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/PackageEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 3
+              code: standard_30
+              name: "标准版 30 天"
+              description: "适合稳定招聘的中小企业"
+              duration_days: 30
+              price_cent: 9900
+              original_price_cent: 12900
+              quota: { job_post_limit: 20, resume_view_limit: 200, boost_count: 3, member_limit: 5 }
+              features: ["20 个在招职位", "200 次简历查看", "3 次职位置顶"]
+              recommended: true
+              status: enabled
+              tenant_count: 26
+              sort: 10
+              created_at: "2026-04-01T10:00:00+08:00"
+              updated_at: "2026-10-01T10:00:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    PackageCreated:
+      description: 套餐模板已创建
+      headers:
+        Location:
+          schema: { type: string }
+          description: 如 /platform/v1/packages/5
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/PackageEnvelope' }
+
+    QuotaListOK:
+      description: 租户配额
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/QuotaListEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - { resource: job_post, limit: 30, used: 12, remaining: 18, reset_at: null }
+                - { resource: resume_view, limit: 300, used: 45, remaining: 255, reset_at: "2026-12-01T00:00:00+08:00" }
+                - { resource: boost, limit: 3, used: 1, remaining: 2, reset_at: null }
+                - { resource: member, limit: 5, used: 2, remaining: 3, reset_at: null }
+                - { resource: storage_mb, limit: 10240, used: 2048, remaining: 8192, reset_at: null }
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    SubscriptionPageOK:
+      description: 租户订阅记录
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SubscriptionPageEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 77
+                  tenant_id: 12
+                  tenant_name: "杭州某某科技有限公司"
+                  package_id: 3
+                  package_name: "标准版 30 天"
+                  status: active
+                  source: purchase
+                  start_at: "2026-11-01T00:00:00+08:00"
+                  end_at: "2026-11-30T23:59:59+08:00"
+                  duration_days: 30
+                  amount_cent: 9900
+                  remark: null
+                  created_at: "2026-10-31T18:00:00+08:00"
+              total: 1
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    SubscriptionCreated:
+      description: 订阅已开通
+      headers:
+        Location:
+          schema: { type: string }
+          description: 如 /platform/v1/tenants/12/subscriptions
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SubscriptionEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 78
+              tenant_id: 12
+              tenant_name: "杭州某某科技有限公司"
+              package_id: 3
+              package_name: "标准版 30 天"
+              status: active
+              source: grant
+              start_at: "2026-11-30T23:59:59+08:00"
+              end_at: "2026-12-30T23:59:59+08:00"
+              duration_days: 30
+              amount_cent: null
+              remark: "线下转账已到账"
+              created_at: "2026-11-20T15:00:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    SubscriptionActionOK:
+      description: 订阅状态已变更
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SubscriptionActionEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data: { id: 78, status: cancelled, ended_at: "2026-11-20T15:30:00+08:00" }
+            trace_id: "01J8X6R5T9WQ3M2N"
+    WechatConfigOK:
+      description: 微信配置
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/WechatConfigEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              tenant_id: 12
+              official_account:
+                app_id: "wx1234567890abcdef"
+                app_secret_masked: "abcd****wxyz"
+                verified_at: "2026-06-01T10:00:00+08:00"
+                unionid_ready: true
+                last_error: null
+              mini_program:
+                app_id: "wxabcdef1234567890"
+                app_secret_masked: "wxyz****abcd"
+                verified_at: null
+                unionid_ready: false
+                last_error: "access_token 获取失败：invalid appid"
+              updated_at: "2026-11-20T15:10:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    WechatVerifyOK:
+      description: 校验结果
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/WechatVerifyEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              official_account: { ok: true, unionid_ready: true, error: null }
+              mini_program: { ok: false, unionid_ready: false, error: "access_token 获取失败：invalid appid" }
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    ImpersonationCreated:
+      description: 代登录票据已签发
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ImpersonationEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 601
+              tenant_id: 12
+              tenant_name: "杭州某某科技有限公司"
+              operator: { id: 7, nickname: "平台客服", mobile_masked: "138****0007" }
+              target: admin
+              status: issued
+              reason: "客服排查职位发布失败"
+              expires_at: "2026-11-20T15:20:00+08:00"
+              used_at: null
+              created_at: "2026-11-20T15:15:00+08:00"
+              ticket: "imp_8f2c9a1b7d3e4f60"
+              login_url: "https://jobs.example.com/admin/v1/auth/impersonate?ticket=imp_8f2c9a1b7d3e4f60"
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    ImpersonationPageOK:
+      description: 代登录记录
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ImpersonationPageEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 601
+                  tenant_id: 12
+                  tenant_name: "杭州某某科技有限公司"
+                  operator: { id: 7, nickname: "平台客服", mobile_masked: "138****0007" }
+                  target: admin
+                  status: used
+                  reason: "客服排查职位发布失败"
+                  expires_at: "2026-11-20T15:20:00+08:00"
+                  used_at: "2026-11-20T15:16:00+08:00"
+                  created_at: "2026-11-20T15:15:00+08:00"
+              total: 1
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    AuditLogPageOK:
+      description: 平台审计日志
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AuditLogPageEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 90031
+                  operator: { id: 7, nickname: "平台客服", mobile_masked: "138****0007" }
+                  action: tenant.disable
+                  target_type: tenant
+                  target_id: "12"
+                  detail: { before: { status: active }, after: { status: disabled } }
+                  ip: "203.0.113.10"
+                  user_agent: "Mozilla/5.0"
+                  created_at: "2026-11-20T15:00:00+08:00"
+              total: 1
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"

@@ -1,0 +1,411 @@
+openapi: 3.1.0
+info:
+  title: 协议接口
+  version: 1.0.0
+  description: |
+    用户协议、隐私政策、企业入驻协议等统一按「协议编码 + 版本」管理。
+    C 端只关心「当前生效版本」，后台关心「历史版本与生效时间」。
+
+    - `code` 是稳定的业务键（如 `user_agreement`），不随版本变化；
+    - 内容为 Markdown，前台自行渲染；`content` 只在详情接口返回；
+    - 已发布版本不可修改，要改内容必须新建版本，保证留痕；
+    - 公众解析规则：取 `status=published` 且 `effective_at <= now` 的最大 `version`；
+    - 支持预约生效：提前发布未来版本，旧版本在新版本生效前继续有效；
+    - `requires_consent=true` 的协议在注册/下单前需用户显式勾选，前端按 `version` 记录同意结果。
+
+    常用编码：
+
+    | code | 说明 |
+    | --- | --- |
+    | `user_agreement` | 用户服务协议 |
+    | `privacy_policy` | 隐私政策 |
+    | `company_agreement` | 企业入驻协议 |
+    | `refund_policy` | 退款规则 |
+    | `job_posting_rules` | 职位发布规范 |
+    | `platform_rules` | 平台总规则 |
+servers:
+  - url: https://{tenantHost}
+    variables:
+      tenantHost:
+        default: demo.example.com
+        description: 租户域名
+security:
+  - bearerAuth: []
+tags:
+  - name: C 端协议
+  - name: 租户后台协议
+
+paths:
+  /api/v1/agreements:
+    get:
+      tags: [C 端协议]
+      operationId: apiListAgreements
+      summary: 当前生效协议清单
+      description: 返回每个 `code` 当前生效的版本元信息，不含正文，用于「关于我们/协议中心」列表。
+      security:
+        - bearerAuth: []
+        - {}
+      parameters:
+        - name: requires_consent
+          in: query
+          description: 只看需要显式同意的协议
+          schema: { type: boolean }
+      responses:
+        '200': { $ref: '#/components/responses/AgreementListOK' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /api/v1/agreements/{code}:
+    get:
+      tags: [C 端协议]
+      operationId: apiGetAgreement
+      summary: 获取协议正文
+      description: 不传 `version` 时返回当前生效版本；传 `version` 可查看历史版本（用于订单存证回看）。
+      security:
+        - bearerAuth: []
+        - {}
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/AgreementCode' }
+        - name: version
+          in: query
+          description: 指定版本号；不传取当前生效版本
+          schema: { type: integer, minimum: 1 }
+      responses:
+        '200': { $ref: '#/components/responses/AgreementOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+
+  /admin/v1/agreements:
+    get:
+      tags: [租户后台协议]
+      operationId: adminListAgreements
+      summary: 协议版本列表
+      description: 按 `code`、状态筛选，`version` 倒序；含草稿与历史版本。
+      parameters:
+        - name: code
+          in: query
+          schema: { $ref: '#/components/schemas/AgreementCode' }
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/AgreementStatus' }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/AgreementPageOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+      x-permission: agreement.read
+    post:
+      tags: [租户后台协议]
+      operationId: adminCreateAgreement
+      summary: 新建协议版本
+      description: |
+        默认创建为草稿，`version` 不传时取同 `code` 最大版本 + 1。
+        同一 `code` 下 `version` 唯一，重复返回 409。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgreementCreateRequest' }
+            example:
+              code: privacy_policy
+              title: "隐私政策"
+              summary: "2026 年 12 月版，补充个性化推荐说明"
+              content: "## 一、我们收集哪些信息\n\n..." 
+              requires_consent: true
+              change_note: "新增个性化推荐与撤回路径说明"
+      responses:
+        '201': { $ref: '#/components/responses/AgreementCreated' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: agreement.create
+
+  /admin/v1/agreements/{id}:
+    get:
+      tags: [租户后台协议]
+      operationId: adminGetAgreement
+      summary: 协议版本详情
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/AgreementOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+      x-permission: agreement.read
+    patch:
+      tags: [租户后台协议]
+      operationId: adminUpdateAgreement
+      summary: 修改草稿
+      description: 只有 `draft` 可改；已发布版本内容不可变，请新建版本。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgreementUpdateRequest' }
+            example:
+              title: "隐私政策"
+              content: "## 一、我们收集哪些信息\n\n..."
+      responses:
+        '200': { $ref: '#/components/responses/AgreementOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: agreement.update
+    delete:
+      tags: [租户后台协议]
+      operationId: adminDeleteAgreement
+      summary: 删除草稿
+      description: 仅允许删除 `draft`；已发布版本必须保留。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '204': { description: 已删除 }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+      x-permission: agreement.delete
+
+  /admin/v1/agreements/{id}/publish:
+    post:
+      tags: [租户后台协议]
+      operationId: adminPublishAgreement
+      summary: 发布协议版本
+      description: |
+        `effective_at` 不传时为当前时间；传未来时间则预约生效，旧版本在此之前继续有效。
+        发布后该版本不可再修改，需要变更请新建版本。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                effective_at:
+                  type: [string, "null"]
+                  format: date-time
+                  description: 生效时间，默认当前时间
+            example:
+              effective_at: "2026-12-01T00:00:00+08:00"
+      responses:
+        '200': { $ref: '#/components/responses/AgreementActionOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+      x-permission: agreement.publish
+
+components:
+  schemas:
+    AgreementCode:
+      type: string
+      description: 协议业务编码，小写字母开头，可含数字与下划线
+      pattern: '^[a-z][a-z0-9_]{2,39}$'
+      example: privacy_policy
+
+    AgreementStatus:
+      type: string
+      enum: [draft, published, archived]
+
+    AgreementBrief:
+      type: object
+      required: [id, code, title, version, effective_at, requires_consent]
+      properties:
+        id: { type: integer, format: int64 }
+        code: { $ref: '#/components/schemas/AgreementCode' }
+        title: { type: string, maxLength: 100 }
+        version: { type: integer, minimum: 1 }
+        effective_at: { type: string, format: date-time }
+        requires_consent: { type: boolean }
+
+    Agreement:
+      allOf:
+        - $ref: '#/components/schemas/AgreementBrief'
+        - type: object
+          required: [status, content, created_at, updated_at]
+          properties:
+            summary: { type: [string, "null"], maxLength: 255 }
+            content: { type: string, description: Markdown 正文 }
+            status: { $ref: '#/components/schemas/AgreementStatus' }
+            change_note: { type: [string, "null"], maxLength: 255 }
+            published_at: { type: [string, "null"], format: date-time }
+            published_by:
+              oneOf:
+                - { $ref: './components.yaml#/components/schemas/UserSummary' }
+                - { type: "null" }
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
+
+    AgreementCreateRequest:
+      type: object
+      required: [code, title, content]
+      properties:
+        code: { $ref: '#/components/schemas/AgreementCode' }
+        title: { type: string, minLength: 2, maxLength: 100 }
+        version: { type: integer, minimum: 1 }
+        summary: { type: string, maxLength: 255 }
+        content: { type: string, minLength: 1, maxLength: 200000 }
+        requires_consent: { type: boolean, default: false }
+        change_note: { type: string, maxLength: 255 }
+
+    AgreementUpdateRequest:
+      type: object
+      properties:
+        title: { type: string, minLength: 2, maxLength: 100 }
+        summary: { type: [string, "null"], maxLength: 255 }
+        content: { type: string, minLength: 1, maxLength: 200000 }
+        requires_consent: { type: boolean }
+        change_note: { type: [string, "null"], maxLength: 255 }
+
+    AgreementListEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/AgreementBrief' }
+
+    AgreementPageEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list, page, page_size]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/Agreement' }
+                total: { type: integer, minimum: 0 }
+                page: { type: integer, minimum: 1 }
+                page_size: { type: integer, minimum: 1, maximum: 100 }
+
+    AgreementEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/Agreement' }
+
+    AgreementActionEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [id, status, effective_at]
+              properties:
+                id: { type: integer, format: int64 }
+                status: { $ref: '#/components/schemas/AgreementStatus' }
+                effective_at: { type: string, format: date-time }
+
+  responses:
+    AgreementListOK:
+      description: 当前生效协议清单
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AgreementListEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 30
+                  code: user_agreement
+                  title: "用户服务协议"
+                  version: 4
+                  effective_at: "2026-09-01T00:00:00+08:00"
+                  requires_consent: true
+                - id: 35
+                  code: privacy_policy
+                  title: "隐私政策"
+                  version: 3
+                  effective_at: "2026-10-15T00:00:00+08:00"
+                  requires_consent: true
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    AgreementPageOK:
+      description: 协议版本分页列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AgreementPageEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 36
+                  code: privacy_policy
+                  title: "隐私政策"
+                  version: 4
+                  summary: "2026 年 12 月版，补充个性化推荐说明"
+                  content: "## 一、我们收集哪些信息\n\n..."
+                  status: draft
+                  requires_consent: true
+                  change_note: "新增个性化推荐与撤回路径说明"
+                  effective_at: "2026-12-01T00:00:00+08:00"
+                  published_at: null
+                  published_by: null
+                  created_at: "2026-11-19T10:00:00+08:00"
+                  updated_at: "2026-11-19T10:00:00+08:00"
+              total: 4
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    AgreementOK:
+      description: 协议详情
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AgreementEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 35
+              code: privacy_policy
+              title: "隐私政策"
+              version: 3
+              summary: "现行版本"
+              content: "## 一、我们收集哪些信息\n\n..."
+              status: published
+              requires_consent: true
+              change_note: "适配个人信息保护法要求"
+              effective_at: "2026-10-15T00:00:00+08:00"
+              published_at: "2026-10-10T15:00:00+08:00"
+              published_by: { id: 2, nickname: "运营管理员", mobile_masked: "138****0002" }
+              created_at: "2026-10-09T11:00:00+08:00"
+              updated_at: "2026-10-10T15:00:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    AgreementCreated:
+      description: 协议版本已创建
+      headers:
+        Location:
+          schema: { type: string }
+          description: 如 /admin/v1/agreements/36
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AgreementEnvelope' }
+
+    AgreementActionOK:
+      description: 发布成功
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AgreementActionEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data: { id: 36, status: published, effective_at: "2026-12-01T00:00:00+08:00" }
+            trace_id: "01J8X6R5T9WQ3M2N"

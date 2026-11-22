@@ -1,0 +1,968 @@
+openapi: 3.1.0
+info:
+  title: 交易接口
+  version: 1.0.0
+  description: |
+    交易域覆盖套餐订阅、置顶增值、支付与发票。核心原则：
+
+    - 金额一律是整数分（`*_cent`），任何环节不出现浮点数；
+    - 下单与取支付参数都要求 `Idempotency-Key`，重复请求返回同一订单/同一预支付参数；
+    - 订单状态只由支付回调或主动查单推进，前端轮询 `GET /orders/{id}` 即可；
+    - 套餐模板由平台维护，租户侧只读；租户后台只能看本租户订单；
+    - 发票按订单申请，支持合并开票，已开票订单不可重复申请；
+    - 支付回调不走统一信封，响应体必须符合渠道协议，这是与 204 并列的例外。
+
+    订单状态机：
+
+    ```
+    pending_payment ──pay──> paid ──refund──> refunding ──> refunded
+           │
+           ├── 用户取消 ──> cancelled
+           └── 超时未付 ──> expired
+    ```
+
+    - `expires_at` 默认下单后 30 分钟，过期由定时任务置为 `expired`；
+    - 只有 `pending_payment` 可以取消或再次取支付参数；
+    - 退款是异步动作，`refunding` 期间订单不可再次退款。
+servers:
+  - url: https://{tenantHost}
+    variables:
+      tenantHost:
+        default: demo.example.com
+        description: 租户域名
+security:
+  - bearerAuth: []
+tags:
+  - name: 企业端套餐与订单
+  - name: 企业端发票
+  - name: 租户后台交易
+  - name: 支付回调
+
+paths:
+  /company/v1/packages:
+    get:
+      tags: [企业端套餐与订单]
+      operationId: companyListPackages
+      summary: 可购套餐
+      description: 只返回平台已上架且适用于本租户的套餐，按价格升序；不含平台内部成本字段。
+      parameters:
+        - name: include_quota
+          in: query
+          description: 是否返回配额明细，默认 true
+          schema: { type: boolean, default: true }
+      responses:
+        '200': { $ref: '#/components/responses/PackageListOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+
+  /company/v1/subscriptions/current:
+    get:
+      tags: [企业端套餐与订单]
+      operationId: companyGetSubscription
+      summary: 当前订阅
+      description: 返回生效中的订阅与配额余量；从未购买过返回 `data=null`，前端按免费版处理。
+      responses:
+        '200': { $ref: '#/components/responses/SubscriptionOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+
+  /company/v1/orders:
+    get:
+      tags: [企业端套餐与订单]
+      operationId: companyListOrders
+      summary: 订单列表
+      description: 按创建时间倒序；`status` 可多选，逗号分隔。
+      parameters:
+        - name: type
+          in: query
+          schema: { $ref: '#/components/schemas/OrderType' }
+        - name: status
+          in: query
+          description: 多个状态用英文逗号分隔，如 pending_payment,paid
+          schema: { type: string, maxLength: 100 }
+        - name: created_from
+          in: query
+          schema: { type: string, format: date-time }
+        - name: created_to
+          in: query
+          schema: { type: string, format: date-time }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/OrderPageOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+    post:
+      tags: [企业端套餐与订单]
+      operationId: companyCreateOrder
+      summary: 创建订单
+      description: |
+        `type=package` 时传 `package_id`；`type=boost` 时传 `job_post_id` 与 `boost_days`。
+        重复提交相同的 `Idempotency-Key` 返回首次创建的订单，不会重复扣款。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrderCreateRequest' }
+            examples:
+              package:
+                value:
+                  type: package
+                  package_id: 3
+              boost:
+                value:
+                  type: boost
+                  job_post_id: 9001
+                  boost_days: 7
+      responses:
+        '201': { $ref: '#/components/responses/OrderCreated' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+  /company/v1/orders/{id}:
+    get:
+      tags: [企业端套餐与订单]
+      operationId: companyGetOrder
+      summary: 订单详情
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/OrderOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+
+  /company/v1/orders/{id}/pay:
+    post:
+      tags: [企业端套餐与订单]
+      operationId: companyPayOrder
+      summary: 获取支付参数
+      description: |
+        按 `channel` 生成预支付参数。参数放在 `payload` 中，字段随渠道不同：
+        微信 JSAPI 为 `appId/timeStamp/nonceStr/package/signType/paySign`，
+        Native 为 `code_url`，H5 为 `h5_url`，支付宝为 `form` 或 `pay_url`。
+        客户端拿到后直接调起渠道 SDK，不需要再拼装签名。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+        - $ref: './components.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [channel]
+              properties:
+                channel: { $ref: '#/components/schemas/PayChannel' }
+                return_url:
+                  type: string
+                  format: uri
+                  description: H5/网页支付完成后的回跳地址
+      responses:
+        '200': { $ref: '#/components/responses/PayParamsOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /company/v1/orders/{id}/cancel:
+    post:
+      tags: [企业端套餐与订单]
+      operationId: companyCancelOrder
+      summary: 取消订单
+      description: 仅 `pending_payment` 可取消；已支付订单请走退款流程。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/OrderActionOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+
+  /company/v1/orders/{id}/sync-payment:
+    post:
+      tags: [企业端套餐与订单]
+      operationId: companySyncOrderPayment
+      summary: 主动查单
+      description: |
+        支付回调丢失时由前端触发，服务端向渠道查询一次并同步状态。
+        同一订单 5 秒内重复调用返回 429，避免打爆渠道接口。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/OrderOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /company/v1/invoices:
+    get:
+      tags: [企业端发票]
+      operationId: companyListInvoices
+      summary: 发票列表
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/InvoiceStatus' }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/InvoicePageOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+    post:
+      tags: [企业端发票]
+      operationId: companyCreateInvoice
+      summary: 申请开票
+      description: |
+        合并同一抬头下已支付且未开票的订单，最多 20 笔。
+        申请后进入 `pending`，由平台/租户财务开具；重复对同一订单申请返回 409。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InvoiceCreateRequest' }
+            example:
+              order_ids: [101, 102]
+              type: company
+              title: "杭州某某科技有限公司"
+              tax_no: "91330100MA2XXXXXXX"
+              email: "finance@example.com"
+              remark: "请开增值税普通发票"
+      responses:
+        '201': { $ref: '#/components/responses/InvoiceCreated' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+
+  /company/v1/invoices/{id}:
+    get:
+      tags: [企业端发票]
+      operationId: companyGetInvoice
+      summary: 发票详情
+      description: 已开具时返回 `file_url`，有效期 30 分钟，过期请重新获取。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/InvoiceOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+  /admin/v1/orders:
+    get:
+      tags: [租户后台交易]
+      operationId: adminListOrders
+      summary: 订单管理列表
+      description: 租户内全量订单，支持按企业、类型、状态、订单号筛选。
+      parameters:
+        - name: company_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: type
+          in: query
+          schema: { $ref: '#/components/schemas/OrderType' }
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/OrderStatus' }
+        - name: keyword
+          in: query
+          description: 订单号或企业名称
+          schema: { type: string, maxLength: 64 }
+        - name: created_from
+          in: query
+          schema: { type: string, format: date-time }
+        - name: created_to
+          in: query
+          schema: { type: string, format: date-time }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/AdminOrderPageOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+      x-permission: order.list
+
+  /admin/v1/orders/{id}:
+    get:
+      tags: [租户后台交易]
+      operationId: adminGetOrder
+      summary: 订单详情
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/AdminOrderOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+      x-permission: order.view
+
+  /admin/v1/orders/{id}/refund:
+    post:
+      tags: [租户后台交易]
+      operationId: adminRefundOrder
+      summary: 发起退款
+      description: |
+        仅 `paid` 可退款，金额不超过实付金额；退款为异步动作，成功后订单进入 `refunding`。
+        部分退款需在备注中说明原因，便于对账。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+        - $ref: './components.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount_cent, reason]
+              properties:
+                amount_cent: { type: integer, minimum: 1 }
+                reason: { type: string, minLength: 2, maxLength: 255 }
+            example:
+              amount_cent: 9900
+              reason: "重复购买，协商退款"
+      responses:
+        '200': { $ref: '#/components/responses/OrderActionOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: order.refund
+
+  /admin/v1/invoices:
+    get:
+      tags: [租户后台交易]
+      operationId: adminListInvoices
+      summary: 发票管理列表
+      parameters:
+        - name: company_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/InvoiceStatus' }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/AdminInvoicePageOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+      x-permission: invoice.list
+
+  /admin/v1/invoices/{id}/issue:
+    post:
+      tags: [租户后台交易]
+      operationId: adminIssueInvoice
+      summary: 开具发票
+      description: 上传发票文件后置为 `issued`，系统自动向申请邮箱发送下载链接。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [invoice_no, file_url]
+              properties:
+                invoice_no: { type: string, minLength: 4, maxLength: 40 }
+                file_url: { type: string, format: uri }
+                issued_at: { type: [string, "null"], format: date-time }
+            example:
+              invoice_no: "26330100000123456789"
+              file_url: "https://cdn.example.com/invoice/2026/11/101.pdf"
+      responses:
+        '200': { $ref: '#/components/responses/InvoiceOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: invoice.issue
+
+  /admin/v1/invoices/{id}/reject:
+    post:
+      tags: [租户后台交易]
+      operationId: adminRejectInvoice
+      summary: 驳回开票申请
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 2, maxLength: 255 }
+            example:
+              reason: "抬头与税号不匹配，请核对后重新提交"
+      responses:
+        '200': { $ref: '#/components/responses/InvoiceOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+      x-permission: invoice.reject
+
+  /payments/callback/{channel}:
+    post:
+      tags: [支付回调]
+      operationId: paymentCallback
+      summary: 支付渠道异步回调
+      description: |
+        仅由支付渠道调用，不面向客户端。验签使用渠道密钥，不校验用户 Token。
+
+        响应体必须符合渠道协议（如微信要求 `{"code":"SUCCESS","message":"成功"}`），
+        因此不使用统一信封；处理失败返回 HTTP 500 让渠道重试。
+      security: []
+      parameters:
+        - name: channel
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [wechat, alipay]
+        - name: X-Pay-Signature
+          in: header
+          required: true
+          description: 渠道签名，具体算法由渠道配置决定
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 渠道原始回调报文，透传验签
+              additionalProperties: true
+      responses:
+        '200':
+          description: 渠道要求的成功应答
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+              example: { code: SUCCESS, message: "成功" }
+        '500':
+          description: 处理失败，渠道将重试
+components:
+  schemas:
+    OrderType:
+      type: string
+      enum: [package, boost]
+
+    OrderStatus:
+      type: string
+      enum: [pending_payment, paid, cancelled, expired, refunding, refunded]
+
+    PayChannel:
+      type: string
+      enum: [wechat_jsapi, wechat_native, wechat_h5, alipay_page, alipay_wap]
+
+    InvoiceType:
+      type: string
+      enum: [personal, company]
+
+    InvoiceStatus:
+      type: string
+      enum: [pending, issuing, issued, rejected, cancelled]
+
+    PackageQuota:
+      type: object
+      description: 套餐包含的配额，`null` 表示不限
+      properties:
+        job_post_limit: { type: [integer, "null"], minimum: 0 }
+        resume_view_limit: { type: [integer, "null"], minimum: 0 }
+        boost_count: { type: [integer, "null"], minimum: 0 }
+        member_limit: { type: [integer, "null"], minimum: 0 }
+
+    Package:
+      type: object
+      required: [id, code, name, duration_days, price_cent]
+      properties:
+        id: { type: integer, format: int64 }
+        code: { type: string, maxLength: 40 }
+        name: { type: string, maxLength: 60 }
+        description: { type: [string, "null"], maxLength: 255 }
+        duration_days: { type: integer, minimum: 1 }
+        price_cent: { type: integer, minimum: 0 }
+        original_price_cent: { type: [integer, "null"], minimum: 0 }
+        quota: { $ref: '#/components/schemas/PackageQuota' }
+        features:
+          type: array
+          items: { type: string }
+          description: 卖点文案，按顺序展示
+        recommended: { type: boolean }
+
+    QuotaUsage:
+      type: object
+      description: 单项配额用量；`limit=null` 表示不限
+      required: [used]
+      properties:
+        limit: { type: [integer, "null"], minimum: 0 }
+        used: { type: integer, minimum: 0 }
+        remaining: { type: [integer, "null"], minimum: 0 }
+
+    Subscription:
+      type: object
+      required: [id, package_id, package_name, status, start_at, end_at, quota]
+      properties:
+        id: { type: integer, format: int64 }
+        package_id: { type: integer, format: int64 }
+        package_name: { type: string }
+        status: { type: string, enum: [active, expired, cancelled] }
+        start_at: { type: string, format: date-time }
+        end_at: { type: string, format: date-time }
+        auto_renew: { type: boolean }
+        days_left: { type: integer, minimum: 0 }
+        quota:
+          type: object
+          properties:
+            job_post: { $ref: '#/components/schemas/QuotaUsage' }
+            resume_view: { $ref: '#/components/schemas/QuotaUsage' }
+            boost: { $ref: '#/components/schemas/QuotaUsage' }
+            member: { $ref: '#/components/schemas/QuotaUsage' }
+
+    OrderBoostInfo:
+      type: object
+      required: [job_post_id, days]
+      properties:
+        job_post_id: { type: integer, format: int64 }
+        job_title: { type: [string, "null"] }
+        days: { type: integer, minimum: 1 }
+
+    OrderPackageInfo:
+      type: object
+      required: [package_id, name, duration_days]
+      properties:
+        package_id: { type: integer, format: int64 }
+        name: { type: string }
+        duration_days: { type: integer, minimum: 1 }
+
+    Order:
+      type: object
+      required: [id, order_no, type, status, title, amount_cent, payable_cent, created_at, updated_at]
+      properties:
+        id: { type: integer, format: int64 }
+        order_no: { type: string, description: 对外订单号，唯一且不含租户信息 }
+        type: { $ref: '#/components/schemas/OrderType' }
+        status: { $ref: '#/components/schemas/OrderStatus' }
+        title: { type: string }
+        amount_cent: { type: integer, minimum: 0, description: 原价 }
+        discount_cent: { type: integer, minimum: 0 }
+        payable_cent: { type: integer, minimum: 0, description: 应付金额 }
+        paid_cent: { type: [integer, "null"], minimum: 0 }
+        channel: { oneOf: [{ $ref: '#/components/schemas/PayChannel' }, { type: "null" }] }
+        package: { oneOf: [{ $ref: '#/components/schemas/OrderPackageInfo' }, { type: "null" }] }
+        boost: { oneOf: [{ $ref: '#/components/schemas/OrderBoostInfo' }, { type: "null" }] }
+        company_id: { type: integer, format: int64 }
+        company_name: { type: [string, "null"] }
+        expires_at: { type: [string, "null"], format: date-time, description: 支付截止时间 }
+        paid_at: { type: [string, "null"], format: date-time }
+        refund_amount_cent: { type: [integer, "null"], minimum: 0 }
+        refunded_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    OrderCreateRequest:
+      type: object
+      required: [type]
+      properties:
+        type: { $ref: '#/components/schemas/OrderType' }
+        package_id: { type: integer, format: int64, description: type=package 时必填 }
+        job_post_id: { type: integer, format: int64, description: type=boost 时必填 }
+        boost_days:
+          type: integer
+          enum: [7, 15, 30]
+          description: type=boost 时必填，价格按天数阶梯计算
+
+    PayParams:
+      type: object
+      required: [channel, payload, expires_at]
+      properties:
+        channel: { $ref: '#/components/schemas/PayChannel' }
+        payload:
+          type: object
+          additionalProperties: { type: string }
+          description: 渠道 SDK 所需参数，字段随 channel 不同
+        expires_at: { type: string, format: date-time }
+
+    Invoice:
+      type: object
+      required: [id, order_ids, amount_cent, type, title, status, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        company_id: { type: integer, format: int64 }
+        company_name: { type: [string, "null"] }
+        order_ids:
+          type: array
+          items: { type: integer, format: int64 }
+        amount_cent: { type: integer, minimum: 0 }
+        type: { $ref: '#/components/schemas/InvoiceType' }
+        title: { type: string }
+        tax_no: { type: [string, "null"] }
+        email: { type: string, format: email }
+        status: { $ref: '#/components/schemas/InvoiceStatus' }
+        invoice_no: { type: [string, "null"] }
+        file_url: { type: [string, "null"], format: uri }
+        reject_reason: { type: [string, "null"] }
+        remark: { type: [string, "null"] }
+        issued_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+
+    InvoiceCreateRequest:
+      type: object
+      required: [order_ids, type, title, email]
+      properties:
+        order_ids:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: { type: integer, format: int64 }
+        type: { $ref: '#/components/schemas/InvoiceType' }
+        title: { type: string, minLength: 2, maxLength: 100 }
+        tax_no:
+          type: string
+          maxLength: 30
+          description: type=company 时必填
+        email: { type: string, format: email }
+        remark: { type: string, maxLength: 255 }
+    OrderPageEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list, page, page_size]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/Order' }
+                total: { type: integer, minimum: 0 }
+                page: { type: integer, minimum: 1 }
+                page_size: { type: integer, minimum: 1, maximum: 100 }
+
+    OrderEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/Order' }
+
+    OrderActionEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [id, status]
+              properties:
+                id: { type: integer, format: int64 }
+                status: { $ref: '#/components/schemas/OrderStatus' }
+                refund_amount_cent: { type: [integer, "null"], minimum: 0 }
+
+    PackageListEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/Package' }
+
+    SubscriptionEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              oneOf:
+                - $ref: '#/components/schemas/Subscription'
+                - type: "null"
+
+    PayParamsEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/PayParams' }
+
+    InvoicePageEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list, page, page_size]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/Invoice' }
+                total: { type: integer, minimum: 0 }
+                page: { type: integer, minimum: 1 }
+                page_size: { type: integer, minimum: 1, maximum: 100 }
+
+    InvoiceEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/Invoice' }
+  responses:
+    PackageListOK:
+      description: 可购套餐
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/PackageListEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 3
+                  code: standard_30
+                  name: "标准版 30 天"
+                  description: "适合稳定招聘的中小企业"
+                  duration_days: 30
+                  price_cent: 9900
+                  original_price_cent: 12900
+                  quota:
+                    job_post_limit: 20
+                    resume_view_limit: 200
+                    boost_count: 3
+                    member_limit: 5
+                  features: ["20 个在招职位", "200 次简历查看", "3 次职位置顶"]
+                  recommended: true
+                - id: 4
+                  code: pro_90
+                  name: "专业版 90 天"
+                  duration_days: 90
+                  price_cent: 25900
+                  original_price_cent: 35700
+                  quota:
+                    job_post_limit: 60
+                    resume_view_limit: 800
+                    boost_count: 12
+                    member_limit: 15
+                  features: ["60 个在招职位", "800 次简历查看", "12 次职位置顶"]
+                  recommended: false
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    SubscriptionOK:
+      description: 当前订阅；未订阅时 data 为 null
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SubscriptionEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 77
+              package_id: 3
+              package_name: "标准版 30 天"
+              status: active
+              start_at: "2026-11-01T00:00:00+08:00"
+              end_at: "2026-11-30T23:59:59+08:00"
+              auto_renew: false
+              days_left: 10
+              quota:
+                job_post: { limit: 20, used: 12, remaining: 8 }
+                resume_view: { limit: 200, used: 45, remaining: 155 }
+                boost: { limit: 3, used: 1, remaining: 2 }
+                member: { limit: 5, used: 2, remaining: 3 }
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    OrderPageOK:
+      description: 订单分页列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/OrderPageEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 101
+                  order_no: "PO20261120000101"
+                  type: package
+                  status: paid
+                  title: "标准版 30 天"
+                  amount_cent: 9900
+                  discount_cent: 0
+                  payable_cent: 9900
+                  paid_cent: 9900
+                  channel: wechat_native
+                  package: { package_id: 3, name: "标准版 30 天", duration_days: 30 }
+                  boost: null
+                  company_id: 12
+                  company_name: "杭州某某科技有限公司"
+                  expires_at: "2026-11-20T14:30:00+08:00"
+                  paid_at: "2026-11-20T14:03:00+08:00"
+                  refund_amount_cent: null
+                  refunded_at: null
+                  created_at: "2026-11-20T14:00:00+08:00"
+                  updated_at: "2026-11-20T14:03:00+08:00"
+              total: 1
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    OrderOK:
+      description: 订单详情
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/OrderEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 102
+              order_no: "BO20261120000102"
+              type: boost
+              status: pending_payment
+              title: "职位置顶 7 天"
+              amount_cent: 3000
+              discount_cent: 0
+              payable_cent: 3000
+              paid_cent: null
+              channel: null
+              package: null
+              boost: { job_post_id: 9001, job_title: "高级 Go 后端工程师", days: 7 }
+              company_id: 12
+              company_name: "杭州某某科技有限公司"
+              expires_at: "2026-11-20T15:00:00+08:00"
+              paid_at: null
+              refund_amount_cent: null
+              refunded_at: null
+              created_at: "2026-11-20T14:30:00+08:00"
+              updated_at: "2026-11-20T14:30:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    OrderCreated:
+      description: 订单已创建
+      headers:
+        Location:
+          schema: { type: string }
+          description: 如 /company/v1/orders/102
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/OrderEnvelope' }
+
+    OrderActionOK:
+      description: 订单状态已变更
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/OrderActionEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data: { id: 102, status: cancelled, refund_amount_cent: null }
+            trace_id: "01J8X6R5T9WQ3M2N"
+    PayParamsOK:
+      description: 支付参数
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/PayParamsEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              channel: wechat_jsapi
+              payload:
+                appId: "wx1234567890abcdef"
+                timeStamp: "1763618400"
+                nonceStr: "5K8264ILTKCH16CQ2502SI8ZNMTM67VS"
+                package: "prepay_id=wx2011201430001234567890"
+                signType: "RSA"
+                paySign: "oR9d8PuhnIc+YZ8cBHFCwfgpaK9gd7vaRvkYD7rthRAZ/X+QBhcCYL21N7cHCTUxbQ+EAt6Uy+lwSNcnSQ=="
+              expires_at: "2026-11-20T15:00:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    InvoicePageOK:
+      description: 发票分页列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/InvoicePageEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 51
+                  company_id: 12
+                  company_name: "杭州某某科技有限公司"
+                  order_ids: [101, 102]
+                  amount_cent: 12900
+                  type: company
+                  title: "杭州某某科技有限公司"
+                  tax_no: "91330100MA2XXXXXXX"
+                  email: "finance@example.com"
+                  status: issued
+                  invoice_no: "26330100000123456789"
+                  file_url: "https://cdn.example.com/invoice/2026/11/51.pdf"
+                  reject_reason: null
+                  remark: null
+                  issued_at: "2026-11-21T10:00:00+08:00"
+                  created_at: "2026-11-20T16:00:00+08:00"
+              total: 1
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    InvoiceOK:
+      description: 发票详情
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/InvoiceEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 52
+              company_id: 12
+              company_name: "杭州某某科技有限公司"
+              order_ids: [103]
+              amount_cent: 3000
+              type: personal
+              title: "张三"
+              tax_no: null
+              email: "zhangsan@example.com"
+              status: pending
+              invoice_no: null
+              file_url: null
+              reject_reason: null
+              remark: "电子普通发票"
+              issued_at: null
+              created_at: "2026-11-20T17:00:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    InvoiceCreated:
+      description: 开票申请已提交
+      headers:
+        Location:
+          schema: { type: string }
+          description: 如 /company/v1/invoices/52
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/InvoiceEnvelope' }
+
+    AdminOrderPageOK:
+      description: 后台订单分页列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/OrderPageEnvelope' }
+
+    AdminOrderOK:
+      description: 后台订单详情
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/OrderEnvelope' }
+
+    AdminInvoicePageOK:
+      description: 后台发票分页列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/InvoicePageEnvelope' }

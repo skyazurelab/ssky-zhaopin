@@ -1,0 +1,4 @@
+id,title,domain,contract_file,endpoints,depends_on,writeset,mode,est_person_days,gate,status,acceptance
+M7-T1,交易与发票,orders,orders.yaml,18,-,server/api/v1/orders/**|server/internal/modules/order/**|server/internal/repository/order/**|docs/db/ddl/005_m7.sql,串行,9,G7-a,done,下单幂等返回既有订单；回调验签且重复回调不发二次权益；发票合并多笔订单且重复申请409；退款超额422
+M7-T2,平台治理,platform,platform.yaml,29,M7-T1,server/api/v1/platform/**|server/internal/modules/platform/**|server/internal/repository/platform/**|server/internal/secretbox/**|docs/db/ddl/006_m7.sql,串行,8,G7-b,done,开通单事务含初始管理员与默认域名；主域名不可删；配额0=不限；订阅自动续接；密钥只写不读；票据5分钟过期；审计不含敏感字段
+M7-T3,验收,docs,orders.yaml|platform.yaml,47,M7-T1|M7-T2,docs/exec/ACCEPTANCE-M7.md|tools/exec/check_routes.py,串行,1,G7-c,done,check_routes默认域含platform且缺失0；五脚本0问题；30包250例全绿

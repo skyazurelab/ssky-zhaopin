@@ -1,0 +1,169 @@
+openapi: 3.1.0
+info:
+  title: 首页聚合
+  version: 1.0.0
+  description: |
+    C 端首页原本要串行调用 banner、分类、推荐职位、公告、文章 5 个接口，
+    小程序首屏因此有 5 次 RTT。这里合并为一个聚合接口，服务端并行取数并按租户缓存。
+
+    各区块独立降级：某个区块查询失败时返回空数组并在 `degraded` 中标注，不影响首屏渲染。
+    职位数据复用 `job-posts.yaml` 的 `JobPostSummary`，不重复定义。
+servers:
+  - url: https://{tenantHost}
+    variables:
+      tenantHost:
+        default: demo.example.com
+        description: 租户域名
+security:
+  - bearerAuth: []
+tags:
+  - name: C 端首页
+
+paths:
+  /api/v1/home:
+    get:
+      tags: [C 端首页]
+      operationId: apiGetHome
+      summary: 首页聚合数据
+      description: |
+        未登录可访问。登录后额外返回 `unread_notification_count` 与个性化推荐职位；
+        未登录时推荐按租户热门排序。
+      security:
+        - bearerAuth: []
+        - {}
+      parameters:
+        - name: city_code
+          in: query
+          description: 城市过滤，影响推荐职位与公告；不传用租户默认城市
+          schema: { type: string, pattern: '^[0-9]{6}$' }
+        - name: job_limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 20, default: 10 }
+        - name: article_limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 10, default: 5 }
+      responses:
+        '200': { $ref: '#/components/responses/HomeOK' }
+        '400': { $ref: './components.yaml#/components/responses/BadRequest' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+components:
+  schemas:
+    BannerBrief:
+      type: object
+      required: [id, image_url]
+      properties:
+        id: { type: integer, format: int64 }
+        title: { type: [string, "null"] }
+        image_url: { type: string, format: uri }
+        link_type:
+          type: string
+          enum: [none, job, company, article, activity, external]
+        link_value: { type: [string, "null"], description: 目标 id 或外链 URL }
+        sort: { type: integer, minimum: 0 }
+
+    QuickEntry:
+      type: object
+      required: [code, label]
+      properties:
+        code: { type: string, example: "part_time" }
+        label: { type: string, example: "兼职" }
+        icon_url: { type: [string, "null"], format: uri }
+        path: { type: string, example: "/jobs?employment_type=part_time" }
+
+    ArticleBrief:
+      type: object
+      required: [id, title, published_at]
+      properties:
+        id: { type: integer, format: int64 }
+        title: { type: string }
+        summary: { type: [string, "null"] }
+        cover_url: { type: [string, "null"], format: uri }
+        published_at: { type: string, format: date-time }
+
+    NoticeBrief:
+      type: object
+      required: [id, title, published_at]
+      properties:
+        id: { type: integer, format: int64 }
+        title: { type: string }
+        published_at: { type: string, format: date-time }
+        is_pinned: { type: boolean, default: false }
+
+    HomeFeed:
+      type: object
+      required: [banners, quick_entries, categories, recommend_jobs, latest_articles, notices]
+      properties:
+        banners:
+          type: array
+          items: { $ref: '#/components/schemas/BannerBrief' }
+        quick_entries:
+          type: array
+          items: { $ref: '#/components/schemas/QuickEntry' }
+        categories:
+          type: array
+          description: 一级职位分类，前端做宫格入口
+          items: { $ref: './components.yaml#/components/schemas/CategoryBrief' }
+        recommend_jobs:
+          type: array
+          items: { $ref: './job-posts.yaml#/components/schemas/JobPostSummary' }
+        latest_articles:
+          type: array
+          items: { $ref: '#/components/schemas/ArticleBrief' }
+        notices:
+          type: array
+          items: { $ref: '#/components/schemas/NoticeBrief' }
+        unread_notification_count:
+          type: [integer, "null"]
+          description: 未登录时为 null
+        degraded:
+          type: array
+          description: 降级的区块名，便于前端埋点与后端告警
+          items: { type: string, example: "recommend_jobs" }
+        server_time: { type: string, format: date-time }
+
+    HomeEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/HomeFeed' }
+
+  responses:
+    HomeOK:
+      description: 首页聚合数据
+      headers:
+        Cache-Control:
+          schema: { type: string }
+          description: 租户级 CDN 缓存，如 public, max-age=60
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/HomeEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              banners:
+                - { id: 3, title: "金秋招聘季", image_url: "https://cdn.example.com/b3.jpg", link_type: activity, link_value: "9", sort: 0 }
+              quick_entries:
+                - { code: "part_time", label: "兼职", icon_url: "https://cdn.example.com/i1.png", path: "/jobs?employment_type=part_time" }
+              categories:
+                - { id: 33, name: "后端开发", parent_id: null }
+              recommend_jobs:
+                - id: 9001
+                  title: "Go 后端工程师"
+                  company: { id: 1001, name: "星辰科技有限公司" }
+                  city: { code: "310100", name: "上海" }
+                  employment_type: full_time
+                  salary: { min_cent: 2000000, max_cent: 3500000, months: 14, negotiable: false }
+                  status: published
+                  is_top: true
+                  refreshed_at: "2026-11-20T09:00:00+08:00"
+              latest_articles:
+                - { id: 21, title: "面试官最在意的三件事", published_at: "2026-11-18T10:00:00+08:00" }
+              notices:
+                - { id: 7, title: "平台服务协议更新", published_at: "2026-11-15T09:00:00+08:00", is_pinned: true }
+              unread_notification_count: 2
+              degraded: []
+              server_time: "2026-11-20T15:00:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"

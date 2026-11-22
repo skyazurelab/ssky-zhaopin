@@ -1,0 +1,657 @@
+openapi: 3.1.0
+info:
+  title: 内容审核接口
+  version: 1.0.0
+  description: |
+    内容审核分两部分：人工审核队列与敏感词库。
+
+    - 职位、企业、资讯、简历、消息在发布前进入审核队列，按 `priority` 与提交时间排序；
+    - 审核动作只有通过/驳回，驳回必须给原因；动作写审计并通知提交方；
+    - 审核记录保留 180 天，可按对象反查；
+    - 敏感词用于提交时的实时检测，`block` 直接拒绝，`review` 进入人工队列；
+    - 敏感词库支持批量导入，导入按 `keyword` 去重，返回新增/更新/跳过数量；
+    - 测试接口只做匹配预览，不写库、不影响线上。
+
+    审核状态：
+
+    ```
+    pending ──approve──> approved
+       │
+       └──reject──> rejected
+    ```
+servers:
+  - url: https://{tenantHost}
+    variables:
+      tenantHost:
+        default: demo.example.com
+        description: 租户域名
+security:
+  - bearerAuth: []
+tags:
+  - name: 审核队列
+  - name: 敏感词库
+
+paths:
+  /admin/v1/moderation/queue:
+    get:
+      tags: [审核队列]
+      operationId: adminListModerationQueue
+      summary: 待审队列
+      description: 默认只返回 `pending`，按 `priority` 降序、提交时间升序；`target_type` 可多选。
+      parameters:
+        - name: target_type
+          in: query
+          description: 多个类型用英文逗号分隔
+          schema: { type: string, maxLength: 100 }
+        - name: keyword
+          in: query
+          schema: { type: string, maxLength: 50 }
+        - name: priority
+          in: query
+          schema: { type: string, enum: [low, normal, high] }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/ModerationQueueOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+      x-permission: moderation.read
+
+  /admin/v1/moderation/records:
+    get:
+      tags: [审核队列]
+      operationId: adminListModerationRecords
+      summary: 审核记录
+      description: 含已通过/已驳回；`target_type` + `target_id` 可反查单个对象的审核历史。
+      parameters:
+        - name: target_type
+          in: query
+          schema: { $ref: '#/components/schemas/ModerationTargetType' }
+        - name: target_id
+          in: query
+          schema: { type: string, maxLength: 40 }
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/ModerationStatus' }
+        - name: reviewer_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: created_from
+          in: query
+          schema: { type: string, format: date-time }
+        - name: created_to
+          in: query
+          schema: { type: string, format: date-time }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/ModerationRecordPageOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+      x-permission: moderation.read
+
+  /admin/v1/moderation/{target_type}/{target_id}/approve:
+    post:
+      tags: [审核队列]
+      operationId: adminApproveModeration
+      summary: 审核通过
+      description: 通过后按对象类型触发后续动作（职位上架、企业生效、资讯发布）。
+      parameters:
+        - name: target_type
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/ModerationTargetType' }
+        - name: target_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string, maxLength: 500 }
+            example:
+              note: "内容合规，予以通过"
+      responses:
+        '200': { $ref: '#/components/responses/ModerationRecordOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+      x-permission: moderation.review
+
+  /admin/v1/moderation/{target_type}/{target_id}/reject:
+    post:
+      tags: [审核队列]
+      operationId: adminRejectModeration
+      summary: 审核驳回
+      description: |
+        驳回原因会展示给提交方；`penalty` 用于同步执行处置，
+        如职位下线、企业停用、账号封禁，默认 `none` 只驳回内容。
+      parameters:
+        - name: target_type
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/ModerationTargetType' }
+        - name: target_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ModerationRejectRequest' }
+            example:
+              reason: "职位描述含虚假薪资，请修改后重新提交"
+              penalty: none
+              note: "已电话告知企业"
+      responses:
+        '200': { $ref: '#/components/responses/ModerationRecordOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: moderation.review
+  /admin/v1/sensitive-words:
+    get:
+      tags: [敏感词库]
+      operationId: adminListSensitiveWords
+      summary: 敏感词列表
+      parameters:
+        - name: keyword
+          in: query
+          schema: { type: string, maxLength: 50 }
+        - name: category
+          in: query
+          schema: { $ref: '#/components/schemas/SensitiveCategory' }
+        - name: level
+          in: query
+          schema: { $ref: '#/components/schemas/SensitiveLevel' }
+        - name: enabled
+          in: query
+          schema: { type: boolean }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/SensitiveWordPageOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+      x-permission: sensitive_word.read
+    post:
+      tags: [敏感词库]
+      operationId: adminCreateSensitiveWord
+      summary: 新增敏感词
+      description: 同一 `keyword` 已存在时返回 409；需要批量维护请用导入接口。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SensitiveWordCreateRequest' }
+            example:
+              keyword: "刷单返利"
+              category: fraud
+              level: block
+              enabled: true
+      responses:
+        '201': { $ref: '#/components/responses/SensitiveWordCreated' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: sensitive_word.update
+
+  /admin/v1/sensitive-words/import:
+    post:
+      tags: [敏感词库]
+      operationId: adminImportSensitiveWords
+      summary: 批量导入敏感词
+      description: |
+        每行一个词，或使用 `items` 显式指定分类与级别。
+        `mode=merge` 时已存在的词更新分类/级别，`skip` 时直接跳过。
+        单次最多 1000 条，返回新增、更新、跳过明细。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SensitiveWordImportRequest' }
+            example:
+              mode: merge
+              text: "刷单返利\n兼职日结高薪\n内部推荐费"
+              category: fraud
+              level: block
+      responses:
+        '200': { $ref: '#/components/responses/SensitiveWordImportOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: sensitive_word.update
+
+  /admin/v1/sensitive-words/test:
+    post:
+      tags: [敏感词库]
+      operationId: adminTestSensitiveWords
+      summary: 文本匹配预览
+      description: 返回命中的词与位置；`block` 命中即拒绝，`review` 命中进入人工队列。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text: { type: string, minLength: 1, maxLength: 5000 }
+            example:
+              text: "招聘兼职，日结高薪，刷单返利"
+      responses:
+        '200': { $ref: '#/components/responses/SensitiveWordTestOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+
+  /admin/v1/sensitive-words/{id}:
+    patch:
+      tags: [敏感词库]
+      operationId: adminUpdateSensitiveWord
+      summary: 修改敏感词
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SensitiveWordUpdateRequest' }
+            example:
+              level: review
+              enabled: true
+      responses:
+        '200': { $ref: '#/components/responses/SensitiveWordOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: sensitive_word.update
+    delete:
+      tags: [敏感词库]
+      operationId: adminDeleteSensitiveWord
+      summary: 删除敏感词
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '204': { description: 已删除 }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+      x-permission: sensitive_word.update
+components:
+  schemas:
+    ModerationTargetType:
+      type: string
+      enum: [job_post, company, article, resume, message, comment]
+
+    ModerationStatus:
+      type: string
+      enum: [pending, approved, rejected]
+
+    ModerationSubmitter:
+      type: object
+      required: [id, name, type]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        type: { type: string, enum: [user, company] }
+
+    ModerationRecord:
+      type: object
+      required: [id, target_type, target_id, status, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        target_type: { $ref: '#/components/schemas/ModerationTargetType' }
+        target_id: { type: string }
+        target_title: { type: [string, "null"] }
+        priority: { type: string, enum: [low, normal, high] }
+        status: { $ref: '#/components/schemas/ModerationStatus' }
+        submitter: { $ref: '#/components/schemas/ModerationSubmitter' }
+        snapshot:
+          type: object
+          additionalProperties: true
+          description: 提交时的内容快照，避免对象被修改后无法追溯
+        reason: { type: [string, "null"], description: 驳回原因 }
+        note: { type: [string, "null"], description: 内部备注 }
+        reviewer: { oneOf: [{ $ref: './components.yaml#/components/schemas/UserSummary' }, { type: "null" }] }
+        reviewed_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+
+    ModerationRejectRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 2, maxLength: 500 }
+        penalty:
+          type: string
+          enum: [none, warning, offline_job, disable_company, ban_user]
+          default: none
+        note: { type: string, maxLength: 1000 }
+
+    SensitiveCategory:
+      type: string
+      enum: [politics, porn, violence, fraud, ad, other]
+
+    SensitiveLevel:
+      type: string
+      enum: [block, review]
+
+    SensitiveWord:
+      type: object
+      required: [id, keyword, category, level, enabled]
+      properties:
+        id: { type: integer, format: int64 }
+        keyword: { type: string }
+        category: { $ref: '#/components/schemas/SensitiveCategory' }
+        level: { $ref: '#/components/schemas/SensitiveLevel' }
+        enabled: { type: boolean }
+        hit_count: { type: integer, minimum: 0 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    SensitiveWordCreateRequest:
+      type: object
+      required: [keyword, category, level]
+      properties:
+        keyword: { type: string, minLength: 1, maxLength: 50 }
+        category: { $ref: '#/components/schemas/SensitiveCategory' }
+        level: { $ref: '#/components/schemas/SensitiveLevel' }
+        enabled: { type: boolean, default: true }
+
+    SensitiveWordUpdateRequest:
+      type: object
+      properties:
+        keyword: { type: string, minLength: 1, maxLength: 50 }
+        category: { $ref: '#/components/schemas/SensitiveCategory' }
+        level: { $ref: '#/components/schemas/SensitiveLevel' }
+        enabled: { type: boolean }
+
+    SensitiveWordImportRequest:
+      type: object
+      properties:
+        mode:
+          type: string
+          enum: [merge, skip]
+          default: merge
+        text:
+          type: string
+          maxLength: 50000
+          description: 每行一个词，忽略空行与 # 开头的注释
+        items:
+          type: array
+          maxItems: 1000
+          items:
+            type: object
+            required: [keyword]
+            properties:
+              keyword: { type: string, minLength: 1, maxLength: 50 }
+              category: { $ref: '#/components/schemas/SensitiveCategory' }
+              level: { $ref: '#/components/schemas/SensitiveLevel' }
+        category: { $ref: '#/components/schemas/SensitiveCategory' }
+        level: { $ref: '#/components/schemas/SensitiveLevel' }
+
+    SensitiveWordImportResult:
+      type: object
+      required: [created, updated, skipped]
+      properties:
+        created: { type: integer, minimum: 0 }
+        updated: { type: integer, minimum: 0 }
+        skipped: { type: integer, minimum: 0 }
+        invalid:
+          type: array
+          items: { type: string }
+          description: 无法导入的原始行
+
+    SensitiveMatch:
+      type: object
+      required: [keyword, category, level]
+      properties:
+        keyword: { type: string }
+        category: { $ref: '#/components/schemas/SensitiveCategory' }
+        level: { $ref: '#/components/schemas/SensitiveLevel' }
+        positions:
+          type: array
+          items: { type: integer, minimum: 0 }
+
+    SensitiveTestResult:
+      type: object
+      required: [action, matches]
+      properties:
+        action: { type: string, enum: [pass, review, block] }
+        matches:
+          type: array
+          items: { $ref: '#/components/schemas/SensitiveMatch' }
+    ModerationQueueEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list, page, page_size]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/ModerationRecord' }
+                total: { type: integer, minimum: 0 }
+                page: { type: integer, minimum: 1 }
+                page_size: { type: integer, minimum: 1, maximum: 100 }
+
+    ModerationRecordPageEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list, page, page_size]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/ModerationRecord' }
+                total: { type: integer, minimum: 0 }
+                page: { type: integer, minimum: 1 }
+                page_size: { type: integer, minimum: 1, maximum: 100 }
+
+    ModerationRecordEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/ModerationRecord' }
+
+    SensitiveWordPageEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list, page, page_size]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/SensitiveWord' }
+                total: { type: integer, minimum: 0 }
+                page: { type: integer, minimum: 1 }
+                page_size: { type: integer, minimum: 1, maximum: 100 }
+
+    SensitiveWordEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/SensitiveWord' }
+
+    SensitiveWordImportEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/SensitiveWordImportResult' }
+
+    SensitiveWordTestEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/SensitiveTestResult' }
+
+  responses:
+    ModerationQueueOK:
+      description: 待审队列
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ModerationQueueEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 7001
+                  target_type: job_post
+                  target_id: "9001"
+                  target_title: "高级 Go 后端工程师"
+                  priority: high
+                  status: pending
+                  submitter: { id: 12, name: "杭州某某科技有限公司", type: company }
+                  snapshot: { title: "高级 Go 后端工程师", salary_min_cent: 2000000, salary_max_cent: 3500000, city: "杭州" }
+                  reason: null
+                  note: null
+                  reviewer: null
+                  reviewed_at: null
+                  created_at: "2026-11-20T14:00:00+08:00"
+              total: 1
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    ModerationRecordPageOK:
+      description: 审核记录
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ModerationRecordPageEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 7001
+                  target_type: job_post
+                  target_id: "9001"
+                  target_title: "高级 Go 后端工程师"
+                  priority: high
+                  status: approved
+                  submitter: { id: 12, name: "杭州某某科技有限公司", type: company }
+                  snapshot: { title: "高级 Go 后端工程师", salary_min_cent: 2000000, salary_max_cent: 3500000, city: "杭州" }
+                  reason: null
+                  note: "内容合规，予以通过"
+                  reviewer: { id: 3, nickname: "审核员", mobile_masked: "138****0003" }
+                  reviewed_at: "2026-11-20T14:30:00+08:00"
+                  created_at: "2026-11-20T14:00:00+08:00"
+              total: 1
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    ModerationRecordOK:
+      description: 审核结果
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ModerationRecordEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 7001
+              target_type: job_post
+              target_id: "9001"
+              target_title: "高级 Go 后端工程师"
+              priority: high
+              status: rejected
+              submitter: { id: 12, name: "杭州某某科技有限公司", type: company }
+              snapshot: { title: "高级 Go 后端工程师", salary_min_cent: 2000000, salary_max_cent: 3500000, city: "杭州" }
+              reason: "职位描述含虚假薪资，请修改后重新提交"
+              note: "已电话告知企业"
+              reviewer: { id: 3, nickname: "审核员", mobile_masked: "138****0003" }
+              reviewed_at: "2026-11-20T14:30:00+08:00"
+              created_at: "2026-11-20T14:00:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    SensitiveWordPageOK:
+      description: 敏感词分页列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SensitiveWordPageEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 11
+                  keyword: "刷单返利"
+                  category: fraud
+                  level: block
+                  enabled: true
+                  hit_count: 37
+                  created_at: "2026-08-01T10:00:00+08:00"
+                  updated_at: "2026-08-01T10:00:00+08:00"
+              total: 1
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    SensitiveWordOK:
+      description: 敏感词详情
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SensitiveWordEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 11
+              keyword: "刷单返利"
+              category: fraud
+              level: block
+              enabled: true
+              hit_count: 37
+              created_at: "2026-08-01T10:00:00+08:00"
+              updated_at: "2026-08-01T10:00:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    SensitiveWordCreated:
+      description: 敏感词已创建
+      headers:
+        Location:
+          schema: { type: string }
+          description: 如 /admin/v1/sensitive-words/11
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SensitiveWordEnvelope' }
+
+    SensitiveWordImportOK:
+      description: 导入结果
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SensitiveWordImportEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data: { created: 2, updated: 0, skipped: 1, invalid: [] }
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    SensitiveWordTestOK:
+      description: 匹配结果
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SensitiveWordTestEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              action: block
+              matches:
+                - { keyword: "刷单返利", category: fraud, level: block, positions: [8] }
+                - { keyword: "日结高薪", category: ad, level: review, positions: [3] }
+            trace_id: "01J8X6R5T9WQ3M2N"

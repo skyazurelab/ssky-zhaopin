@@ -1,0 +1,982 @@
+openapi: 3.1.0
+info:
+  title: 企业接口
+  version: 1.0.0
+  description: |
+    企业既是招聘主体，也是企业端账号的归属对象。本文件覆盖：
+
+    - C 端：企业列表与企业主页（聚合在招职位）；
+    - 企业端：资料维护、认证提交、子账号管理、工作台；
+    - 租户后台：企业列表、详情、启停、认证审核、批量审核。
+
+    企业状态同样收敛为单一 `status`：
+    `pending_review`（待认证审核）→ `active`（正常）｜`rejected`（认证驳回）；
+    `active` ⇄ `disabled`（平台停用）；`closed`（注销，只读保留）。
+
+    认证是独立的可重提交流程：`GET/PUT /company/v1/company-auth`，每次 PUT 都会重置为待审核并保留历史版本。
+    企业全称变更会触发重新审核，避免先过审再改名绕过审核。
+servers:
+  - url: https://{tenantHost}
+    variables:
+      tenantHost:
+        default: demo.example.com
+        description: 租户域名
+security:
+  - bearerAuth: []
+tags:
+  - name: C 端企业
+  - name: 企业端资料
+  - name: 租户后台企业
+
+paths:
+  /api/v1/companies:
+    get:
+      tags: [C 端企业]
+      operationId: apiListCompanies
+      summary: 企业列表
+      description: 只返回 `status=active` 的企业；默认按在招职位数与认证状态排序。
+      security:
+        - bearerAuth: []
+        - {}
+      parameters:
+        - name: keyword
+          in: query
+          description: 匹配企业全称、简称
+          schema: { type: string, maxLength: 50 }
+        - name: industry_id
+          in: query
+          schema: { type: integer, format: int64, minimum: 1 }
+        - name: scale
+          in: query
+          schema: { $ref: '#/components/schemas/CompanyScale' }
+        - name: city_code
+          in: query
+          schema: { type: string, pattern: '^[0-9]{6}$' }
+        - name: verified
+          in: query
+          description: 传 true 只看已认证企业
+          schema: { type: boolean }
+        - name: has_jobs
+          in: query
+          description: 传 true 只看当前有在招职位的企业
+          schema: { type: boolean }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+        - $ref: './components.yaml#/components/parameters/Sort'
+      responses:
+        '200': { $ref: '#/components/responses/CompanyListOK' }
+        '400': { $ref: './components.yaml#/components/responses/BadRequest' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /api/v1/companies/{id}:
+    get:
+      tags: [C 端企业]
+      operationId: apiGetCompany
+      summary: 企业主页（聚合）
+      description: |
+        一次返回企业资料、图片、在招职位摘要与收藏状态，替代旧接口的 company + jobs 两次请求。
+        未登录可访问，`is_favorite` 为 null。已停用或注销的企业返回 404。
+      security:
+        - bearerAuth: []
+        - {}
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+        - name: job_limit
+          in: query
+          description: 返回的在招职位条数，默认 10，最大 50
+          schema: { type: integer, minimum: 1, maximum: 50, default: 10 }
+      responses:
+        '200': { $ref: '#/components/responses/CompanyDetailOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /company/v1/profile:
+    get:
+      tags: [企业端资料]
+      operationId: companyGetProfile
+      summary: 企业资料
+      description: 返回本企业资料、图片、认证状态摘要；仅主账号与成员可见，仅主账号可改。
+      responses:
+        '200': { $ref: '#/components/responses/CompanyProfileOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+    patch:
+      tags: [企业端资料]
+      operationId: companyUpdateProfile
+      summary: 更新企业资料
+      description: |
+        局部更新，未提供的字段保持不变。企业全称变更会重新进入 `pending_review` 并清空认证通过标记。
+        图片用 `image_file_ids` 全量提交，顺序即展示顺序；不传则保持不变，传空数组表示清空。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CompanyProfileUpdateRequest' }
+            example:
+              short_name: "Acme"
+              industry_id: 5
+              scale: "100_499"
+              financing_stage: series_b
+              city_code: "310100"
+              district_code: "310115"
+              address: "浦东新区张江路 88 号"
+              description: "专注于招聘数字化。"
+              benefit_tags: ["五险一金", "弹性工作"]
+              image_file_ids: [101, 102]
+      responses:
+        '200': { $ref: '#/components/responses/CompanyProfileOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+
+  /company/v1/company-auth:
+    get:
+      tags: [企业端资料]
+      operationId: companyGetAuth
+      summary: 认证信息
+      description: 未提交过认证时返回 `status=unsubmitted` 与空字段，不返回 404。
+      responses:
+        '200': { $ref: '#/components/responses/CompanyAuthOK' }
+    put:
+      tags: [企业端资料]
+      operationId: companySubmitAuth
+      summary: 提交或重新提交认证
+      description: |
+        幂等 upsert：有记录则覆盖并重置为 `pending_review`，无记录则创建。
+        `pending_review` 期间重复提交返回 409，避免审核中反复改材料。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CompanyAuthSubmitRequest' }
+            example:
+              license_no: "91310115MA1K2XXXXX"
+              license_image_file_id: 201
+              legal_person: "李四"
+              company_type: limited
+              registered_capital_cent: 100000000
+              established_on: "2018-06-01"
+              contact_name: "王五"
+              contact_mobile: "13800000000"
+      responses:
+        '200': { $ref: '#/components/responses/CompanyAuthOK' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /company/v1/members:
+    get:
+      tags: [企业端资料]
+      operationId: companyListMembers
+      summary: 子账号列表
+      description: 仅主账号可调用；按主账号优先、id 升序返回，手机号脱敏。
+      responses:
+        '200': { $ref: '#/components/responses/MemberListOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+    post:
+      tags: [企业端资料]
+      operationId: companyCreateMember
+      summary: 添加子账号
+      description: 仅主账号可调用；账号与手机号在全租户内唯一，初始密码由创建者设置。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CompanyMemberCreateRequest' }
+      responses:
+        '201': { $ref: '#/components/responses/MemberCreated' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+
+  /company/v1/members/{id}:
+    patch:
+      tags: [企业端资料]
+      operationId: companyUpdateMember
+      summary: 修改子账号
+      description: 可改姓名与启停状态；停用会使该账号现有 token 立即失效；重新启用会占用套餐席位，额度不足返回 422（`quota_exceeded`）。主账号不可通过此接口修改。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CompanyMemberUpdateRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/MemberOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+    delete:
+      tags: [企业端资料]
+      operationId: companyDisableMember
+      summary: 停用子账号
+      description: 软删除，保留 `publisher_company_user_id` 等历史引用；主账号不可停用。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '204': { description: 已停用 }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+
+  /company/v1/members/{id}/reset-password:
+    post:
+      tags: [企业端资料]
+      operationId: companyResetMemberPassword
+      summary: 重置子账号密码
+      description: 仅主账号可调用；重置后该账号全部 token 失效，需用新密码重新登录。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string, minLength: 8, maxLength: 32 }
+      responses:
+        '204': { description: 已重置 }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+
+  /company/v1/dashboard:
+    get:
+      tags: [企业端资料]
+      operationId: companyGetDashboard
+      summary: 企业工作台
+      description: 一次性返回待办计数、今日数据与套餐余量，替代旧首页的 5 个计数接口。
+      responses:
+        '200': { $ref: '#/components/responses/DashboardOK' }
+
+  /admin/v1/companies:
+    get:
+      tags: [租户后台企业]
+      operationId: adminListCompanies
+      summary: 企业列表（租户后台）
+      description: 覆盖本租户全部企业，含主账号与认证信息摘要；返回待审核计数。
+      parameters:
+        - name: keyword
+          in: query
+          description: 匹配企业名称、主账号、手机号、营业执照号
+          schema: { type: string, maxLength: 50 }
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/CompanyStatus' }
+        - name: industry_id
+          in: query
+          schema: { type: integer, format: int64, minimum: 1 }
+        - name: with_total
+          in: query
+          schema: { type: integer, enum: [0, 1], default: 1 }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+        - $ref: './components.yaml#/components/parameters/Sort'
+      responses:
+        '200': { $ref: '#/components/responses/AdminCompanyListOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+      x-permission: company.list
+
+  /admin/v1/companies/{id}:
+    get:
+      tags: [租户后台企业]
+      operationId: adminGetCompany
+      summary: 企业详情（租户后台）
+      description: 企业资料、主账号、认证记录、图片、职位与套餐概览，用于审核与客服处置。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/AdminCompanyOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+      x-permission: company.view
+    patch:
+      tags: [租户后台企业]
+      operationId: adminUpdateCompany
+      summary: 启停与备注
+      description: 只允许 `active` ⇄ `disabled`；审核结论走 approve / reject，不在此接口修改。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  enum: [active, disabled]
+                remark: { type: string, maxLength: 200 }
+              required: [status]
+      responses:
+        '200': { $ref: '#/components/responses/AdminCompanyOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+      x-permission: company.update
+
+  /admin/v1/companies/{id}/approve:
+    post:
+      tags: [租户后台企业]
+      operationId: adminApproveCompany
+      summary: 认证审核通过
+      description: "`pending_review` → `active`，写入审核记录并通知主账号。"
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CompanyReviewRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/CompanyActionOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+      x-permission: company.approve
+
+  /admin/v1/companies/{id}/reject:
+    post:
+      tags: [租户后台企业]
+      operationId: adminRejectCompany
+      summary: 认证审核驳回
+      description: "`pending_review` → `rejected`，`remark` 必填并透传给企业端。"
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [remark]
+              properties:
+                remark: { type: string, minLength: 2, maxLength: 200 }
+      responses:
+        '200': { $ref: '#/components/responses/CompanyActionOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: company.reject
+
+  /admin/v1/company-reviews:
+    post:
+      tags: [租户后台企业]
+      operationId: adminBatchReviewCompanies
+      summary: 批量认证审核
+      description: 逐条返回结果，单条失败不影响其他条目；与职位的 `job-post-reviews` 保持同一模式。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CompanyBatchReviewRequest' }
+            example:
+              action: approve
+              company_ids: [12, 13]
+              remark: "执照清晰"
+      responses:
+        '200': { $ref: '#/components/responses/BatchReviewOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: company.approve
+
+components:
+  schemas:
+    CompanyStatus:
+      type: string
+      description: "`pending_review` 待认证审核、`active` 正常、`rejected` 认证驳回、`disabled` 平台停用、`closed` 注销"
+      enum: [pending_review, active, rejected, disabled, closed]
+
+    CompanyScale:
+      type: string
+      enum: [under_20, "20_99", "100_499", "500_999", "1000_9999", over_10000]
+      description: 人员规模区间
+
+    FinancingStage:
+      type: string
+      enum: [none, angel, seed, series_a, series_b, series_c, ipo]
+
+    CompanyImage:
+      type: object
+      required: [file_id, url, sort]
+      properties:
+        file_id: { type: integer, format: int64 }
+        url: { type: string, format: uri }
+        sort: { type: integer, minimum: 0 }
+
+    CompanySummary:
+      type: object
+      required: [id, name, status, verified]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string, example: "Acme 科技有限公司" }
+        short_name: { type: string, example: "Acme" }
+        logo_url: { type: [string, "null"], format: uri }
+        industry: { $ref: './components.yaml#/components/schemas/IndustryBrief' }
+        scale: { $ref: '#/components/schemas/CompanyScale' }
+        financing_stage: { $ref: '#/components/schemas/FinancingStage' }
+        city: { $ref: './components.yaml#/components/schemas/CityBrief' }
+        verified: { type: boolean }
+        status: { $ref: '#/components/schemas/CompanyStatus' }
+        job_count: { type: integer, minimum: 0, description: 当前在招职位数 }
+        created_at: { type: string, format: date-time }
+
+    CompanyProfile:
+      allOf:
+        - $ref: '#/components/schemas/CompanySummary'
+        - type: object
+          properties:
+            address: { type: [string, "null"] }
+            geo:
+              type: object
+              properties:
+                longitude: { type: [number, "null"], format: double }
+                latitude: { type: [number, "null"], format: double }
+            description: { type: [string, "null"] }
+            benefit_tags:
+              type: array
+              items: { type: string }
+            images:
+              type: array
+              items: { $ref: '#/components/schemas/CompanyImage' }
+            auth_status:
+              type: string
+              enum: [unsubmitted, pending_review, approved, rejected]
+              description: 认证流程状态，与 `status` 分开：停用企业仍可能是已认证
+            updated_at: { type: string, format: date-time }
+
+    CompanyDetail:
+      type: object
+      description: C 端企业主页聚合结果
+      required: [company, jobs]
+      properties:
+        company: { $ref: '#/components/schemas/CompanyProfile' }
+        active_job_count: { type: integer, minimum: 0 }
+        jobs:
+          type: array
+          items: { $ref: './job-posts.yaml#/components/schemas/JobPostSummary' }
+        is_favorite:
+          type: [boolean, "null"]
+          description: 未登录时为 null
+
+    CompanyAuthInfo:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [unsubmitted, pending_review, approved, rejected]
+        license_no: { type: [string, "null"], example: "91310115MA1K2XXXXX" }
+        license_image_url: { type: [string, "null"], format: uri }
+        legal_person: { type: [string, "null"] }
+        company_type:
+          type: [string, "null"]
+          enum: [limited, joint_stock, partnership, sole_proprietorship, other, null]
+        registered_capital_cent: { type: [integer, "null"], format: int64 }
+        established_on: { type: [string, "null"], format: date }
+        contact_name: { type: [string, "null"] }
+        contact_mobile: { type: [string, "null"] }
+        remark: { type: [string, "null"], description: 审核意见 }
+        submitted_at: { type: [string, "null"], format: date-time }
+        reviewed_at: { type: [string, "null"], format: date-time }
+        reviewer_name: { type: [string, "null"] }
+
+    CompanyAuthSubmitRequest:
+      type: object
+      required: [license_no, license_image_file_id, legal_person, contact_name, contact_mobile]
+      properties:
+        license_no: { type: string, minLength: 15, maxLength: 20 }
+        license_image_file_id: { type: integer, format: int64 }
+        legal_person: { type: string, minLength: 2, maxLength: 50 }
+        company_type:
+          type: string
+          enum: [limited, joint_stock, partnership, sole_proprietorship, other]
+        registered_capital_cent: { type: integer, format: int64, minimum: 0 }
+        established_on: { type: string, format: date }
+        contact_name: { type: string, minLength: 2, maxLength: 50 }
+        contact_mobile: { type: string, pattern: '^1[3-9][0-9]{9}$' }
+
+    CompanyProfileUpdateRequest:
+      type: object
+      description: 局部更新，未提供的字段保持不变；`image_file_ids` 为全量覆盖
+      properties:
+        name: { type: string, minLength: 2, maxLength: 200, description: 变更会触发重新认证 }
+        short_name: { type: string, maxLength: 50 }
+        logo_file_id: { type: integer, format: int64 }
+        industry_id: { type: integer, format: int64, minimum: 1 }
+        scale: { $ref: '#/components/schemas/CompanyScale' }
+        financing_stage: { $ref: '#/components/schemas/FinancingStage' }
+        city_code: { type: string, pattern: '^[0-9]{6}$' }
+        district_code: { type: string, pattern: '^[0-9]{6}$' }
+        address: { type: string, maxLength: 200 }
+        longitude: { type: number, format: double }
+        latitude: { type: number, format: double }
+        description: { type: string, maxLength: 5000 }
+        benefit_tags:
+          type: array
+          maxItems: 10
+          items: { type: string, maxLength: 20 }
+        image_file_ids:
+          type: array
+          maxItems: 20
+          items: { type: integer, format: int64 }
+
+    CompanyMember:
+      type: object
+      required: [id, username, is_owner, status]
+      properties:
+        id: { type: integer, format: int64 }
+        username: { type: string }
+        realname: { type: string }
+        mobile_masked: { type: string, example: "138****0000" }
+        is_owner: { type: boolean }
+        status:
+          type: string
+          enum: [active, disabled]
+        last_login_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+
+    CompanyMemberCreateRequest:
+      type: object
+      required: [username, mobile, password]
+      properties:
+        username:
+          type: string
+          pattern: '^[A-Za-z0-9_]{4,20}$'
+          description: 4-20 位字母、数字或下划线，租户内唯一
+        mobile: { type: string, pattern: '^1[3-9][0-9]{9}$' }
+        password: { type: string, minLength: 8, maxLength: 32 }
+        realname: { type: string, maxLength: 100 }
+
+    CompanyMemberUpdateRequest:
+      type: object
+      properties:
+        realname: { type: string, maxLength: 100 }
+        status:
+          type: string
+          enum: [active, disabled]
+
+    AdminCompany:
+      allOf:
+        - $ref: '#/components/schemas/CompanySummary'
+        - type: object
+          properties:
+            owner:
+              type: object
+              properties:
+                id: { type: integer, format: int64 }
+                username: { type: string }
+                realname: { type: string }
+                mobile_masked: { type: string }
+            license_no: { type: [string, "null"] }
+            auth_status:
+              type: string
+              enum: [unsubmitted, pending_review, approved, rejected]
+            job_stats:
+              type: object
+              properties:
+                total: { type: integer, minimum: 0 }
+                published: { type: integer, minimum: 0 }
+                pending_review: { type: integer, minimum: 0 }
+            package:
+              type: [object, "null"]
+              description: 当前有效套餐，无则为 null
+              properties:
+                name: { type: string }
+                end_at: { type: string, format: date-time }
+                job_post_remain: { type: [integer, "null"] }
+                job_refresh_remain: { type: [integer, "null"] }
+                resume_view_remain: { type: [integer, "null"] }
+
+    AdminCompanyDetail:
+      type: object
+      required: [profile, auth]
+      properties:
+        profile: { $ref: '#/components/schemas/CompanyProfile' }
+        owner:
+          type: object
+          properties:
+            id: { type: integer, format: int64 }
+            username: { type: string }
+            realname: { type: string }
+            mobile_masked: { type: string }
+            last_login_at: { type: [string, "null"], format: date-time }
+        auth: { $ref: '#/components/schemas/CompanyAuthInfo' }
+        job_stats:
+          type: object
+          properties:
+            total: { type: integer, minimum: 0 }
+            published: { type: integer, minimum: 0 }
+            pending_review: { type: integer, minimum: 0 }
+            offline: { type: integer, minimum: 0 }
+        package:
+          type: [object, "null"]
+          properties:
+            name: { type: string }
+            end_at: { type: string, format: date-time }
+            job_post_remain: { type: [integer, "null"] }
+            job_refresh_remain: { type: [integer, "null"] }
+            resume_view_remain: { type: [integer, "null"] }
+        created_at: { type: string, format: date-time }
+
+    CompanyReviewRequest:
+      type: object
+      properties:
+        remark: { type: string, maxLength: 200 }
+
+    CompanyBatchReviewRequest:
+      type: object
+      required: [action, company_ids]
+      properties:
+        action:
+          type: string
+          enum: [approve, reject]
+        company_ids:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { type: integer, format: int64 }
+        remark: { type: string, maxLength: 200, description: reject 时必填 }
+
+    BatchReviewResult:
+      type: object
+      required: [succeeded, failed, results]
+      properties:
+        succeeded: { type: integer, minimum: 0 }
+        failed: { type: integer, minimum: 0 }
+        results:
+          type: array
+          items:
+            type: object
+            required: [id, ok]
+            properties:
+              id: { type: integer, format: int64 }
+              ok: { type: boolean }
+              code: { type: integer, description: 失败时的错误码，成功为 0 }
+              msg: { type: string }
+              status: { $ref: '#/components/schemas/CompanyStatus' }
+
+    CompanyDashboard:
+      type: object
+      required: [recruiting_job_count, today_apply_count, pending_apply_count, pending_interview_count]
+      properties:
+        recruiting_job_count: { type: integer, minimum: 0 }
+        today_apply_count: { type: integer, minimum: 0 }
+        pending_apply_count: { type: integer, minimum: 0 }
+        pending_interview_count: { type: integer, minimum: 0 }
+        unread_message_count: { type: integer, minimum: 0 }
+        package:
+          type: [object, "null"]
+          properties:
+            name: { type: string }
+            end_at: { type: string, format: date-time }
+            job_post_remain: { type: [integer, "null"] }
+            job_refresh_remain: { type: [integer, "null"] }
+            resume_view_remain: { type: [integer, "null"] }
+        todos:
+          type: array
+          description: 待办入口，前端按 code 跳转
+          items:
+            type: object
+            properties:
+              code: { type: string, example: "apply_pending" }
+              label: { type: string, example: "待处理投递" }
+              count: { type: integer, minimum: 0 }
+              path: { type: string, example: "/applications?status=pending" }
+
+    CompanyListResult:
+      type: object
+      required: [list, page, page_size]
+      properties:
+        list:
+          type: array
+          items: { $ref: '#/components/schemas/CompanySummary' }
+        total: { type: integer, minimum: 0 }
+        page: { type: integer, minimum: 1 }
+        page_size: { type: integer, minimum: 1, maximum: 100 }
+
+    AdminCompanyListResult:
+      type: object
+      required: [list, page, page_size]
+      properties:
+        list:
+          type: array
+          items: { $ref: '#/components/schemas/AdminCompany' }
+        total: { type: integer, minimum: 0 }
+        page: { type: integer, minimum: 1 }
+        page_size: { type: integer, minimum: 1, maximum: 100 }
+        stats:
+          type: object
+          properties:
+            total: { type: integer, minimum: 0 }
+            active: { type: integer, minimum: 0 }
+            pending_review: { type: integer, minimum: 0 }
+
+    CompanyListEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/CompanyListResult' }
+
+    AdminCompanyListEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/AdminCompanyListResult' }
+
+    CompanyDetailEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/CompanyDetail' }
+
+    CompanyProfileEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/CompanyProfile' }
+
+    CompanyAuthEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/CompanyAuthInfo' }
+
+    MemberEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/CompanyMember' }
+
+    MemberListEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/CompanyMember' }
+                total: { type: integer, minimum: 0 }
+
+    DashboardEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/CompanyDashboard' }
+
+    AdminCompanyEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/AdminCompanyDetail' }
+
+    CompanyActionEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [id, status]
+              properties:
+                id: { type: integer, format: int64 }
+                status: { $ref: '#/components/schemas/CompanyStatus' }
+                auth_status:
+                  type: string
+                  enum: [unsubmitted, pending_review, approved, rejected]
+
+    BatchReviewEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/BatchReviewResult' }
+
+  responses:
+    CompanyListOK:
+      description: 企业列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/CompanyListEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 12
+                  name: "Acme 科技有限公司"
+                  short_name: "Acme"
+                  industry: { id: 5, name: "互联网" }
+                  scale: "100_499"
+                  financing_stage: series_b
+                  city: { code: "310100", name: "上海" }
+                  verified: true
+                  status: active
+                  job_count: 8
+                  created_at: "2024-03-01T10:00:00+08:00"
+              total: 56
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"
+    CompanyDetailOK:
+      description: 企业主页
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/CompanyDetailEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              company:
+                id: 12
+                name: "Acme 科技有限公司"
+                short_name: "Acme"
+                industry: { id: 5, name: "互联网" }
+                scale: "100_499"
+                city: { code: "310100", name: "上海" }
+                verified: true
+                status: active
+                job_count: 8
+                description: "专注于招聘数字化。"
+                benefit_tags: ["五险一金", "弹性工作"]
+                images: [{ file_id: 101, url: "https://cdn.example.com/c1.jpg", sort: 0 }]
+                auth_status: approved
+              active_job_count: 8
+              jobs:
+                - id: 9001
+                  title: "Go 后端工程师"
+                  company: { id: 1001, name: "星辰科技有限公司" }
+                  city: { code: "310100", name: "上海" }
+                  employment_type: full_time
+                  salary: { min_cent: 2000000, max_cent: 3500000, months: 14, negotiable: false }
+                  status: published
+                  is_top: true
+                  refreshed_at: "2026-11-20T09:00:00+08:00"
+              is_favorite: false
+            trace_id: "01J8X6R5T9WQ3M2N"
+    CompanyProfileOK:
+      description: 企业资料
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/CompanyProfileEnvelope' }
+    CompanyAuthOK:
+      description: 认证信息
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/CompanyAuthEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              status: pending_review
+              license_no: "91310115MA1K2XXXXX"
+              legal_person: "李四"
+              company_type: limited
+              registered_capital_cent: 100000000
+              established_on: "2018-06-01"
+              contact_name: "王五"
+              contact_mobile: "138****0000"
+              remark: null
+              submitted_at: "2026-11-19T16:20:00+08:00"
+              reviewed_at: null
+              reviewer_name: null
+            trace_id: "01J8X6R5T9WQ3M2N"
+    MemberCreated:
+      description: 子账号已创建
+      headers:
+        Location:
+          schema: { type: string }
+          description: 如 /company/v1/members/77
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/MemberEnvelope' }
+    MemberOK:
+      description: 子账号
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/MemberEnvelope' }
+    MemberListOK:
+      description: 子账号列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/MemberListEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - { id: 31, username: "acme_owner", realname: "王五", mobile_masked: "138****0000", is_owner: true, status: active, last_login_at: "2026-11-20T09:10:00+08:00", created_at: "2024-03-01T10:00:00+08:00" }
+                - { id: 32, username: "hr_lily", realname: "赵六", mobile_masked: "139****1111", is_owner: false, status: active, last_login_at: null, created_at: "2026-05-11T14:00:00+08:00" }
+              total: 2
+            trace_id: "01J8X6R5T9WQ3M2N"
+    DashboardOK:
+      description: 企业工作台
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/DashboardEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              recruiting_job_count: 8
+              today_apply_count: 5
+              pending_apply_count: 12
+              pending_interview_count: 3
+              unread_message_count: 2
+              package:
+                name: "标准版"
+                end_at: "2027-01-31T23:59:59+08:00"
+                job_post_remain: 12
+                job_refresh_remain: 30
+                resume_view_remain: 80
+              todos:
+                - { code: "apply_pending", label: "待处理投递", count: 12, path: "/applications?status=pending" }
+                - { code: "interview_pending", label: "待面试", count: 3, path: "/interviews?status=pending" }
+            trace_id: "01J8X6R5T9WQ3M2N"
+    AdminCompanyListOK:
+      description: 企业列表（租户后台）
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AdminCompanyListEnvelope' }
+    AdminCompanyOK:
+      description: 企业详情（租户后台）
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AdminCompanyEnvelope' }
+    CompanyActionOK:
+      description: 动作执行成功
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/CompanyActionEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data: { id: 12, status: active, auth_status: approved }
+            trace_id: "01J8X6R5T9WQ3M2N"
+    BatchReviewOK:
+      description: 批量审核结果
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/BatchReviewEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              succeeded: 1
+              failed: 1
+              results:
+                - { id: 12, ok: true, code: 0, status: active }
+                - { id: 13, ok: false, code: 40901, msg: "当前状态不允许该操作" }
+            trace_id: "01J8X6R5T9WQ3M2N"

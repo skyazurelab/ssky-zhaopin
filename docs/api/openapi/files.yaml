@@ -1,0 +1,279 @@
+openapi: 3.1.0
+info:
+  title: 文件接口
+  version: 1.0.0
+  description: |
+    文件服务被四个端共用，因此单独一个前缀 `/files/v1`，不绑定某一端；
+    权限由 JWT 的 `scope` 决定，归属由租户上下文决定，落盘路径按 `tenant_id` 分前缀。
+
+    两种上传方式：
+
+    1. 小文件（≤5MB）：`POST /files/v1/uploads` 直接 multipart 上传；
+    2. 大文件（≤20MB）：`POST /files/v1/uploads/presign` 拿签名 URL，浏览器/小程序直传对象存储，
+       完成后调 `POST /files/v1/uploads/{id}/complete` 由服务端确认大小与类型。
+
+    `purpose` 决定允许的 MIME 白名单与大小上限，服务端按用途校验，不信任客户端声明。
+    上传成功后异步做病毒扫描，`scan_status=pending` 的文件可读但不能被引用到正式内容。
+
+    租户存储额度来自平台台账 `tenant_quota.storage_mb`：未配置或 `limit=0` 视为不限；
+    超出额度返回 422 且 `data.errors[0].code=quota_exceeded`，用量按租户已登记文件实时汇总，
+    有效期内未完成的预签名按申请大小预占，过期自动释放。
+servers:
+  - url: https://{tenantHost}
+    variables:
+      tenantHost:
+        default: demo.example.com
+        description: 租户域名
+security:
+  - bearerAuth: []
+tags:
+  - name: 文件
+
+paths:
+  /files/v1/uploads:
+    post:
+      tags: [文件]
+      operationId: uploadFile
+      summary: 直接上传（≤5MB）
+      description: |
+        `multipart/form-data`，字段 `file` 必填，`purpose` 必填。
+        超过 5MB 返回 413，建议改用 presign 流程；租户存储额度不足返回 422（`quota_exceeded`）。
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, purpose]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                purpose:
+                  $ref: '#/components/schemas/FilePurpose'
+      responses:
+        '201': { $ref: '#/components/responses/FileCreated' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+        '413': { description: 文件超过 5MB }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /files/v1/uploads/presign:
+    post:
+      tags: [文件]
+      operationId: presignFileUpload
+      summary: 申请直传签名
+      description: |
+        返回一次性 PUT 签名地址与必需请求头，有效期 15 分钟。
+        客户端用返回的 `method`、`headers` 直接上传，再调 complete 确认。
+        申请时按 `size` 预占租户存储额度，不足返回 422（`quota_exceeded`）；未在有效期内完成的上传自动释放。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PresignRequest' }
+            example:
+              filename: "张三-后端.pdf"
+              size: 8650752
+              mime: "application/pdf"
+              purpose: resume_attachment
+      responses:
+        '201': { $ref: '#/components/responses/PresignCreated' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /files/v1/uploads/{id}/complete:
+    post:
+      tags: [文件]
+      operationId: completeFileUpload
+      summary: 确认直传完成
+      description: |
+        服务端对对象存储发起 HEAD，校验大小与 MIME 后标记为可用；
+        校验不通过返回 422，并删除无效对象。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/FileOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+
+  /files/v1/uploads/{id}:
+    get:
+      tags: [文件]
+      operationId: getFile
+      summary: 文件元数据
+      description: 返回访问地址与扫描状态；跨租户访问一律 404。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/FileOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+    delete:
+      tags: [文件]
+      operationId: deleteFile
+      summary: 删除文件
+      description: 仅上传者或租户管理员可删；已被业务引用的文件返回 409，需先解除引用。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '204': { description: 已删除 }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+
+  /files/v1/local-uploads/{id}:
+    put:
+      tags: [文件]
+      operationId: putLocalUploadContent
+      summary: local 存储直传（内部）
+      description: |
+        仅当 `storage.driver=local` 时由 `presign` 返回的内部地址，生产切 OSS 后不存在。
+        请求体是原始字节，`Content-Type` 必须与 presign 时声明一致，不做 JSON 包装。
+      x-internal: true
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '204': { description: 已写入 }
+        '400': { $ref: './components.yaml#/components/responses/BadRequest' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '413': { description: 超过 presign 声明的大小 }
+
+  /files/v1/content/*any:
+    get:
+      tags: [文件]
+      operationId: getLocalFileContent
+      summary: local 存储文件读取（内部）
+      description: |
+        仅 `local` 驱动使用；`file.url` 直接返回该地址，对象 key 含多级路径，因此按通配路径匹配。
+        匿名可读，安全性依赖对象 key 不可猜；切 OSS 后由对象存储直出。
+      x-internal: true
+      security: []
+      responses:
+        '200':
+          description: 文件字节流
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+
+components:
+  schemas:
+    FilePurpose:
+      type: string
+      description: 用途决定 MIME 白名单与大小上限
+      enum: [avatar, company_logo, company_image, license, job_image, resume_attachment, article_cover, banner, invoice, other]
+
+    FileScanStatus:
+      type: string
+      enum: [pending, clean, infected, failed]
+
+    FileObject:
+      type: object
+      required: [id, url, name, size, mime, purpose, scan_status, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        url: { type: string, format: uri }
+        name: { type: string, example: "张三-后端.pdf" }
+        size: { type: integer, minimum: 0, example: 284512 }
+        mime: { type: string, example: "application/pdf" }
+        purpose: { $ref: '#/components/schemas/FilePurpose' }
+        scan_status: { $ref: '#/components/schemas/FileScanStatus' }
+        width: { type: [integer, "null"], description: 图片宽度 }
+        height: { type: [integer, "null"], description: 图片高度 }
+        created_at: { type: string, format: date-time }
+
+    PresignRequest:
+      type: object
+      required: [filename, size, mime, purpose]
+      properties:
+        filename: { type: string, maxLength: 200 }
+        size:
+          type: integer
+          minimum: 1
+          maximum: 20971520
+          description: 字节数，最大 20MB
+        mime: { type: string, maxLength: 100, example: "application/pdf" }
+        purpose: { $ref: '#/components/schemas/FilePurpose' }
+
+    PresignResult:
+      type: object
+      required: [file_id, upload_url, method, headers, expires_at]
+      properties:
+        file_id: { type: integer, format: int64 }
+        upload_url: { type: string, format: uri }
+        method: { type: string, const: PUT }
+        headers:
+          type: object
+          additionalProperties: { type: string }
+          description: 直传时必须原样携带的请求头
+        expires_at: { type: string, format: date-time }
+
+    FileEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/FileObject' }
+
+    PresignEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/PresignResult' }
+
+  responses:
+    FileCreated:
+      description: 上传成功
+      headers:
+        Location:
+          schema: { type: string }
+          description: 如 /files/v1/uploads/901
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/FileEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 901
+              url: "https://cdn.example.com/t2/r901.pdf"
+              name: "张三-后端.pdf"
+              size: 284512
+              mime: "application/pdf"
+              purpose: resume_attachment
+              scan_status: pending
+              width: null
+              height: null
+              created_at: "2026-11-20T15:10:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+    PresignCreated:
+      description: 签名已生成
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/PresignEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              file_id: 902
+              upload_url: "https://oss.example.com/t2/902.pdf?Signature=..."
+              method: PUT
+              headers: { "Content-Type": "application/pdf" }
+              expires_at: "2026-11-20T15:25:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+    FileOK:
+      description: 文件元数据
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/FileEnvelope' }

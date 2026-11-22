@@ -1,0 +1,681 @@
+openapi: 3.1.0
+info:
+  title: 简历接口
+  version: 1.0.0
+  description: |
+    简历是求职者的可复用资产：一份简历可投多个职位，投递时保存快照，后续改简历不影响已投递记录。
+
+    结构：主表 + 教育 / 工作 / 项目 / 附件四组子表。子表用数组整体提交，服务端按 `id` 对齐、
+    缺少 `id` 的插入、未出现在数组中的删除，避免前端逐条增删改。
+
+    人才库（`/company/v1/talents`）只检索 `is_public=1` 且 `status=active` 的简历：
+    列表脱敏，详情首次查看扣 1 次套餐额度（同一企业同一简历只扣一次）。
+
+    修改简历内容会触发敏感词校验，命中高危词返回 422，不落库。
+servers:
+  - url: https://{tenantHost}
+    variables:
+      tenantHost:
+        default: demo.example.com
+        description: 租户域名
+security:
+  - bearerAuth: []
+tags:
+  - name: C 端简历
+  - name: 企业端人才库
+  - name: 租户后台简历
+
+paths:
+  /api/v1/resumes:
+    get:
+      tags: [C 端简历]
+      operationId: apiListResumes
+      summary: 我的简历
+      description: 默认简历优先，其次按置顶有效期与更新时间倒序；只返回列表需要的字段。
+      parameters:
+        - name: keyword
+          in: query
+          description: 匹配简历标题、姓名
+          schema: { type: string, maxLength: 50 }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/ResumeListOK' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+    post:
+      tags: [C 端简历]
+      operationId: apiCreateResume
+      summary: 新建简历
+      description: 单账号最多 10 份；第一份自动设为默认。子表随主表一次提交。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ResumeUpsertRequest' }
+            example:
+              title: "后端工程师-张三"
+              name: "张三"
+              gender: male
+              birth_year: 1997
+              mobile: "13800000000"
+              current_city_code: "310100"
+              work_years: 6
+              education_level: bachelor
+              job_status: looking
+              self_intro: "6 年 Go 服务端经验，负责过日活百万的招聘平台。"
+              expect:
+                category_id: 33
+                city_code: "310100"
+                salary_min_cent: 2500000
+                salary_max_cent: 4000000
+              educations:
+                - { school: "同济大学", major: "软件工程", degree: bachelor, start_on: "2015-09-01", end_on: "2019-06-30" }
+              works:
+                - { company_name: "某科技", position: "高级后端工程师", start_on: "2021-07-01", end_on: null, is_current: true, description: "负责招聘核心服务。" }
+              projects:
+                - { name: "多租户招聘 SaaS", role: "后端负责人", description: "单库多租户改造。" }
+      responses:
+        '201': { $ref: '#/components/responses/ResumeCreated' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /api/v1/resumes/{id}:
+    get:
+      tags: [C 端简历]
+      operationId: apiGetResume
+      summary: 简历详情
+      description: 含教育、工作、项目、附件四组子表与置顶状态。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/ResumeOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+    put:
+      tags: [C 端简历]
+      operationId: apiReplaceResume
+      summary: 保存简历（全量替换）
+      description: |
+        这是文档型资源，用 PUT 全量替换：未传的字段置空，子表按 `id` 对齐后增删改。
+        已投递的简历不受影响，投递时已保存快照。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ResumeUpsertRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/ResumeOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+    delete:
+      tags: [C 端简历]
+      operationId: apiDeleteResume
+      summary: 删除简历
+      description: 软删除；有未结束的投递时返回 409，提示先撤回或等待流程结束。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '204': { description: 已删除 }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+
+  /api/v1/resumes/{id}/default:
+    post:
+      tags: [C 端简历]
+      operationId: apiSetDefaultResume
+      summary: 设为默认简历
+      description: 同一用户只有一份默认简历，切换是幂等的。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/ResumeOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+
+  /api/v1/resumes/{id}/visibility:
+    patch:
+      tags: [C 端简历]
+      operationId: apiUpdateResumeVisibility
+      summary: 设置是否公开
+      description: 关闭后立即从人才库消失，已在流程中的投递不受影响。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [is_public]
+              properties:
+                is_public: { type: boolean }
+      responses:
+        '200': { $ref: '#/components/responses/ResumeOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+
+  /api/v1/resumes/{id}/attachments:
+    post:
+      tags: [C 端简历]
+      operationId: apiAddResumeAttachment
+      summary: 添加附件
+      description: 先调 `POST /files/v1/uploads` 拿到 `file_id`，再在此挂到简历；每份简历最多 5 个附件。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [file_id, name]
+              properties:
+                file_id: { type: integer, format: int64 }
+                name: { type: string, maxLength: 100, example: "张三-后端.pdf" }
+      responses:
+        '201': { $ref: '#/components/responses/ResumeOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+
+  /api/v1/resumes/{id}/attachments/{attachmentId}:
+    delete:
+      tags: [C 端简历]
+      operationId: apiDeleteResumeAttachment
+      summary: 删除附件
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+        - name: attachmentId
+          in: path
+          required: true
+          schema: { type: integer, format: int64, minimum: 1 }
+      responses:
+        '204': { description: 已删除 }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+
+  /company/v1/talents:
+    get:
+      tags: [企业端人才库]
+      operationId: companySearchTalents
+      summary: 搜索人才库
+      description: |
+        只检索公开且未封禁的简历，返回脱敏摘要（姓名打码、无手机与邮箱）。
+        响应附带剩余查看额度，前端用尽时直接引导续费。
+      parameters:
+        - name: keyword
+          in: query
+          description: 匹配姓名、简历标题、自我评价
+          schema: { type: string, maxLength: 50 }
+        - name: city_code
+          in: query
+          description: 现居城市或期望城市
+          schema: { type: string, pattern: '^[0-9]{6}$' }
+        - name: education_level
+          in: query
+          description: 学历下限
+          schema: { $ref: './components.yaml#/components/schemas/EducationLevel' }
+        - name: work_years_min
+          in: query
+          schema: { type: number, minimum: 0, maximum: 50 }
+        - name: gender
+          in: query
+          schema: { $ref: '#/components/schemas/Gender' }
+        - name: job_status
+          in: query
+          schema: { $ref: '#/components/schemas/JobStatus' }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+        - $ref: './components.yaml#/components/parameters/Sort'
+      responses:
+        '200': { $ref: '#/components/responses/TalentListOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+
+  /company/v1/talents/{id}:
+    get:
+      tags: [企业端人才库]
+      operationId: companyGetTalent
+      summary: 查看候选人简历
+      description: |
+        首次查看扣 1 次简历查看额度并记录；同一企业重复查看不再扣。
+        额度不足返回 422（`quota_exceeded`）；无有效套餐时按历史兼容不限制、不扣费。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/TalentOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+
+  /admin/v1/resumes:
+    get:
+      tags: [租户后台简历]
+      operationId: adminListResumes
+      summary: 简历列表（租户后台）
+      description: 违规排查与举报处理用，只读；不展示附件下载链接。
+      parameters:
+        - name: keyword
+          in: query
+          description: 匹配姓名、手机号、简历标题
+          schema: { type: string, maxLength: 50 }
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/ResumeStatus' }
+        - name: is_public
+          in: query
+          schema: { type: boolean }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/ResumeListOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+      x-permission: resume.read
+
+  /admin/v1/resumes/{id}:
+    get:
+      tags: [租户后台简历]
+      operationId: adminGetResume
+      summary: 简历详情（租户后台）
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/ResumeOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+      x-permission: resume.read
+    patch:
+      tags: [租户后台简历]
+      operationId: adminUpdateResumeStatus
+      summary: 封禁或解封简历
+      description: 封禁后从人才库移除、C 端不可投递使用，并通知本人；`reason` 必填。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status, reason]
+              properties:
+                status:
+                  type: string
+                  enum: [active, blocked]
+                reason: { type: string, minLength: 2, maxLength: 200 }
+      responses:
+        '200': { $ref: '#/components/responses/ResumeOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: resume.update
+
+components:
+  schemas:
+    ResumeStatus:
+      type: string
+      enum: [active, blocked]
+
+    Gender:
+      type: string
+      enum: [male, female, undisclosed]
+
+    JobStatus:
+      type: string
+      description: 求职状态
+      enum: [looking, open, not_looking]
+
+    ResumeExpectation:
+      type: object
+      properties:
+        category_id: { type: [integer, "null"], format: int64 }
+        city_code: { type: [string, "null"], pattern: '^[0-9]{6}$' }
+        salary_min_cent: { type: [integer, "null"], format: int64, minimum: 0 }
+        salary_max_cent: { type: [integer, "null"], format: int64, minimum: 0 }
+        job_status: { $ref: '#/components/schemas/JobStatus' }
+
+    ResumeEducation:
+      type: object
+      required: [school, degree]
+      properties:
+        id: { type: integer, format: int64, description: 更新时带上以对齐，新建省略 }
+        school: { type: string, maxLength: 100 }
+        major: { type: [string, "null"], maxLength: 100 }
+        degree: { $ref: './components.yaml#/components/schemas/EducationLevel' }
+        start_on: { type: [string, "null"], format: date }
+        end_on: { type: [string, "null"], format: date }
+        is_full_time: { type: boolean, default: true }
+
+    ResumeWork:
+      type: object
+      required: [company_name, position]
+      properties:
+        id: { type: integer, format: int64 }
+        company_name: { type: string, maxLength: 100 }
+        position: { type: string, maxLength: 100 }
+        start_on: { type: [string, "null"], format: date }
+        end_on: { type: [string, "null"], format: date }
+        is_current: { type: boolean, default: false }
+        description: { type: [string, "null"], maxLength: 5000 }
+
+    ResumeProject:
+      type: object
+      required: [name]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string, maxLength: 100 }
+        role: { type: [string, "null"], maxLength: 100 }
+        start_on: { type: [string, "null"], format: date }
+        end_on: { type: [string, "null"], format: date }
+        description: { type: [string, "null"], maxLength: 5000 }
+        link_url: { type: [string, "null"], format: uri }
+
+    ResumeAttachment:
+      type: object
+      required: [id, file_id, name, url]
+      properties:
+        id: { type: integer, format: int64 }
+        file_id: { type: integer, format: int64 }
+        name: { type: string }
+        url: { type: string, format: uri }
+        size: { type: integer, minimum: 0 }
+        created_at: { type: string, format: date-time }
+
+    ResumeSummary:
+      type: object
+      required: [id, title, status, is_public, is_default]
+      properties:
+        id: { type: integer, format: int64 }
+        title: { type: string, example: "后端工程师-张三" }
+        status: { $ref: '#/components/schemas/ResumeStatus' }
+        is_public: { type: boolean }
+        is_default: { type: boolean }
+        name: { type: string, description: 本人简历返回真实姓名，人才库场景用 name_masked }
+        gender: { $ref: '#/components/schemas/Gender' }
+        age: { type: [integer, "null"] }
+        work_years: { type: [number, "null"] }
+        education_level: { $ref: './components.yaml#/components/schemas/EducationLevel' }
+        current_city: { $ref: './components.yaml#/components/schemas/CityBrief' }
+        expect: { $ref: '#/components/schemas/ResumeExpectation' }
+        is_top: { type: boolean, description: 简历置顶权益是否生效 }
+        top_expire_at: { type: [string, "null"], format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    Resume:
+      allOf:
+        - $ref: '#/components/schemas/ResumeSummary'
+        - type: object
+          properties:
+            mobile: { type: [string, "null"], description: 脱敏手机号，企业端仅在看过的简历中返回明文 }
+            email: { type: [string, "null"], format: email }
+            birth_year: { type: [integer, "null"] }
+            job_status: { $ref: '#/components/schemas/JobStatus' }
+            self_intro: { type: [string, "null"] }
+            educations:
+              type: array
+              items: { $ref: '#/components/schemas/ResumeEducation' }
+            works:
+              type: array
+              items: { $ref: '#/components/schemas/ResumeWork' }
+            projects:
+              type: array
+              items: { $ref: '#/components/schemas/ResumeProject' }
+            attachments:
+              type: array
+              items: { $ref: '#/components/schemas/ResumeAttachment' }
+            created_at: { type: string, format: date-time }
+
+    ResumeUpsertRequest:
+      type: object
+      required: [title, name, work_years, education_level]
+      properties:
+        title: { type: string, minLength: 2, maxLength: 60 }
+        name: { type: string, minLength: 2, maxLength: 50 }
+        gender: { $ref: '#/components/schemas/Gender' }
+        birth_year: { type: integer, minimum: 1940, maximum: 2010 }
+        mobile: { type: string, pattern: '^1[3-9][0-9]{9}$' }
+        email: { type: string, format: email, maxLength: 100 }
+        current_city_code: { type: string, pattern: '^[0-9]{6}$' }
+        work_years: { type: number, minimum: 0, maximum: 60 }
+        education_level: { $ref: './components.yaml#/components/schemas/EducationLevel' }
+        job_status: { $ref: '#/components/schemas/JobStatus' }
+        self_intro: { type: string, maxLength: 2000 }
+        is_public: { type: boolean, default: true }
+        expect: { $ref: '#/components/schemas/ResumeExpectation' }
+        educations:
+          type: array
+          maxItems: 20
+          items: { $ref: '#/components/schemas/ResumeEducation' }
+        works:
+          type: array
+          maxItems: 20
+          items: { $ref: '#/components/schemas/ResumeWork' }
+        projects:
+          type: array
+          maxItems: 20
+          items: { $ref: '#/components/schemas/ResumeProject' }
+
+    TalentSummary:
+      type: object
+      description: 人才库列表项，姓名与联系方式脱敏
+      required: [id, title, is_public]
+      properties:
+        id: { type: integer, format: int64 }
+        title: { type: string }
+        is_public: { type: boolean }
+        name_masked: { type: string, example: "张*" }
+        gender: { $ref: '#/components/schemas/Gender' }
+        age: { type: [integer, "null"] }
+        work_years: { type: [number, "null"] }
+        education_level: { $ref: './components.yaml#/components/schemas/EducationLevel' }
+        current_city: { $ref: './components.yaml#/components/schemas/CityBrief' }
+        expect: { $ref: '#/components/schemas/ResumeExpectation' }
+        job_status: { $ref: '#/components/schemas/JobStatus' }
+        is_top: { type: boolean }
+        updated_at: { type: string, format: date-time }
+
+    Talent:
+      allOf:
+        - $ref: '#/components/schemas/TalentSummary'
+        - type: object
+          properties:
+            name: { type: string, description: 扣额度后返回真实姓名 }
+            mobile: { type: [string, "null"] }
+            email: { type: [string, "null"], format: email }
+            self_intro: { type: [string, "null"] }
+            educations:
+              type: array
+              items: { $ref: '#/components/schemas/ResumeEducation' }
+            works:
+              type: array
+              items: { $ref: '#/components/schemas/ResumeWork' }
+            projects:
+              type: array
+              items: { $ref: '#/components/schemas/ResumeProject' }
+            attachments:
+              type: array
+              items: { $ref: '#/components/schemas/ResumeAttachment' }
+            quota:
+              type: object
+              description: 本次查看后的额度状态
+              properties:
+                charged: { type: boolean, description: 本次是否扣减 }
+                remain: { type: [integer, "null"] }
+
+    ResumeListResult:
+      type: object
+      required: [list, page, page_size]
+      properties:
+        list:
+          type: array
+          items: { $ref: '#/components/schemas/ResumeSummary' }
+        total: { type: integer, minimum: 0 }
+        page: { type: integer, minimum: 1 }
+        page_size: { type: integer, minimum: 1, maximum: 100 }
+
+    TalentListResult:
+      type: object
+      required: [list, page, page_size]
+      properties:
+        list:
+          type: array
+          items: { $ref: '#/components/schemas/TalentSummary' }
+        total: { type: integer, minimum: 0 }
+        page: { type: integer, minimum: 1 }
+        page_size: { type: integer, minimum: 1, maximum: 100 }
+        quota:
+          type: object
+          properties:
+            remain: { type: [integer, "null"] }
+            total: { type: [integer, "null"] }
+
+    ResumeListEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/ResumeListResult' }
+
+    ResumeEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/Resume' }
+
+    TalentListEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/TalentListResult' }
+
+    TalentEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/Talent' }
+
+  responses:
+    ResumeListOK:
+      description: 简历列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ResumeListEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 501
+                  title: "后端工程师-张三"
+                  status: active
+                  is_public: true
+                  is_default: true
+                  name: "张三"
+                  gender: male
+                  age: 29
+                  work_years: 6
+                  education_level: bachelor
+                  current_city: { code: "310100", name: "上海" }
+                  expect: { category_id: 33, city_code: "310100", salary_min_cent: 2500000, salary_max_cent: 4000000 }
+                  is_top: false
+                  top_expire_at: null
+                  updated_at: "2026-11-18T11:00:00+08:00"
+              total: 2
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"
+    ResumeOK:
+      description: 简历详情
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ResumeEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 501
+              title: "后端工程师-张三"
+              status: active
+              is_public: true
+              is_default: true
+              name: "张三"
+              gender: male
+              age: 29
+              work_years: 6
+              education_level: bachelor
+              self_intro: "6 年 Go 服务端经验。"
+              educations:
+                - { id: 11, school: "同济大学", major: "软件工程", degree: bachelor, start_on: "2015-09-01", end_on: "2019-06-30", is_full_time: true }
+              works:
+                - { id: 21, company_name: "某科技", position: "高级后端工程师", start_on: "2021-07-01", end_on: null, is_current: true, description: "负责招聘核心服务。" }
+              projects: []
+              attachments:
+                - { id: 31, file_id: 901, name: "张三-后端.pdf", url: "https://cdn.example.com/r901.pdf", size: 284512, created_at: "2026-11-18T11:00:00+08:00" }
+              updated_at: "2026-11-18T11:00:00+08:00"
+              created_at: "2026-05-01T09:00:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+    ResumeCreated:
+      description: 简历已创建
+      headers:
+        Location:
+          schema: { type: string }
+          description: 如 /api/v1/resumes/501
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ResumeEnvelope' }
+    TalentListOK:
+      description: 人才库列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/TalentListEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 501
+                  title: "后端工程师-张三"
+                  is_public: true
+                  name_masked: "张*"
+                  gender: male
+                  age: 29
+                  work_years: 6
+                  education_level: bachelor
+                  current_city: { code: "310100", name: "上海" }
+                  expect: { category_id: 33, salary_min_cent: 2500000, salary_max_cent: 4000000 }
+                  job_status: looking
+                  is_top: false
+                  updated_at: "2026-11-18T11:00:00+08:00"
+              total: 320
+              page: 1
+              page_size: 20
+              quota: { remain: 78, total: 100 }
+            trace_id: "01J8X6R5T9WQ3M2N"
+    TalentOK:
+      description: 候选人简历
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/TalentEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 501
+              title: "后端工程师-张三"
+              name: "张三"
+              name_masked: "张*"
+              gender: male
+              age: 29
+              work_years: 6
+              education_level: bachelor
+              mobile: "13800000000"
+              self_intro: "6 年 Go 服务端经验。"
+              educations:
+                - { id: 11, school: "同济大学", major: "软件工程", degree: bachelor, start_on: "2015-09-01", end_on: "2019-06-30", is_full_time: true }
+              works: []
+              projects: []
+              attachments: []
+              is_public: true
+              is_top: false
+              updated_at: "2026-11-18T11:00:00+08:00"
+              quota: { charged: true, remain: 77 }
+            trace_id: "01J8X6R5T9WQ3M2N"

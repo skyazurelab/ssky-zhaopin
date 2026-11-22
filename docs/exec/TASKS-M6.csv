@@ -1,0 +1,8 @@
+id,title,domain,contract_file,endpoints,depends_on,writeset,mode,est_person_days,gate,status,acceptance
+M6-T1,内容审核,moderation,moderation.yaml,10,-,server/api/v1/moderation/**|server/internal/modules/moderation/**|server/internal/repository/moderation/**,串行,4,G6-a,done,队列排序与状态机409；敏感词唯一约束；导入去重；测试接口不落库
+M6-T2,资讯,articles,articles.yaml,9,M6-T1,server/api/v1/articles/**|server/internal/modules/articles/**|server/internal/repository/articles/**,串行,2.5,G6-b,done,C端只见published；详情计浏览；发布/下线状态机；硬删前置校验
+M6-T3,招聘会,job-fairs,job-fairs.yaml,9,M6-T2,server/api/v1/jobfairs/**|server/internal/modules/jobfair/**|server/internal/repository/jobfair/**,串行,3,G6-c,done,只列未结束已发布；报名幂等；后台报名分页
+M6-T4,协议,agreements,agreements.yaml,8,M6-T3,server/api/v1/agreements/**|server/internal/modules/agreement/**|server/internal/repository/agreement/**,串行,2,G6-d,done,code租户唯一；C端只见published；draft才可删
+M6-T5,管理员与角色,admin-users,admin-users.yaml,11,M6-T4,server/api/v1/adminusers/**|server/internal/modules/adminuser/**|server/internal/repository/adminuser/**,串行,4,G6-e,done,账号唯一；bcrypt存取、密码最短8位；不可停用自己；权限码校验；菜单树排序
+M6-T6,运营活动,activities,activities.yaml,15,M6-T5,server/api/v1/activities/**|server/internal/modules/activity/**|server/internal/repository/activity/**,串行,4,G6-f,done,直播预约幂等；红包领取唯一；分销统计正确
+M6-T7,验收,docs,moderation.yaml|articles.yaml|job-fairs.yaml|agreements.yaml|admin-users.yaml|activities.yaml,62,M6-T1|M6-T2|M6-T3|M6-T4|M6-T5|M6-T6,docs/exec/ACCEPTANCE-M6.md|tools/exec/check_routes.py,串行,1.5,G6-g,done,check_routes默认域含新域且缺失0；五脚本0问题；全量测试全绿

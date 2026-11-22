@@ -1,0 +1,821 @@
+openapi: 3.1.0
+info:
+  title: 职位接口
+  version: 1.0.0
+  description: |
+    职位是招聘系统的核心资源，三端共用一套数据模型：
+
+    - 企业端：创建、编辑、提交审核、关闭、刷新、复制；
+    - 租户后台：列表、详情、编辑、删除、审核、下架、批量审核；
+    - C 端：只读已发布职位，详情一次返回企业摘要与用户态。
+
+    状态由服务端单一字段 `status` 派生，不再暴露旧的 `audit_status` + `publish_status` 双字段：
+
+    ```
+    draft ──submit──> pending_review ──approve──> published
+                                 └────reject───> rejected ──edit──> pending_review
+    published ──close（企业）──> closed
+              ──offline（后台）──> offline
+              ──到期──> expired
+    ```
+
+    编辑已发布的职位会重新进入 `pending_review`，旧版本内容保留在审核记录里。
+    金额为整数分（`salary_min_cent` / `salary_max_cent`），时间为 RFC3339。
+    租户由 Host 解析且与 JWT 的 `tid` 一致，跨租户资源一律返回 404。
+servers:
+  - url: https://{tenantHost}
+    variables:
+      tenantHost:
+        default: demo.example.com
+        description: 租户域名
+security:
+  - bearerAuth: []
+tags:
+  - name: C 端职位
+  - name: 企业端职位
+  - name: 租户后台职位
+
+paths:
+  /api/v1/job-posts:
+    get:
+      tags: [C 端职位]
+      operationId: apiListJobPosts
+      summary: 职位列表（搜索）
+      description: |
+        只返回 `status=published` 且未过期、企业状态正常的职位。
+        默认排序：置顶 → 刷新时间 → id 倒序；`sort` 可覆盖为 `-published_at`、`salary_max_cent` 等白名单字段。
+      security:
+        - bearerAuth: []
+        - {}
+      parameters:
+        - name: keyword
+          in: query
+          description: 匹配职位名称、企业简称
+          schema: { type: string, maxLength: 50 }
+        - name: city_code
+          in: query
+          description: 行政区划代码，如 310100
+          schema: { type: string, pattern: '^[0-9]{6}$' }
+        - name: district_code
+          in: query
+          schema: { type: string, pattern: '^[0-9]{6}$' }
+        - name: category_id
+          in: query
+          schema: { type: integer, format: int64, minimum: 1 }
+        - name: employment_type
+          in: query
+          schema: { $ref: '#/components/schemas/EmploymentType' }
+        - name: salary_min_cent
+          in: query
+          description: 起薪下限，整数分；与职位薪资区间求交集
+          schema: { type: integer, format: int64, minimum: 0, example: 1000000 }
+        - name: experience_level
+          in: query
+          schema: { $ref: './components.yaml#/components/schemas/ExperienceLevel' }
+        - name: education_level
+          in: query
+          schema: { $ref: './components.yaml#/components/schemas/EducationLevel' }
+        - name: is_top
+          in: query
+          description: 传 true 只看置顶职位
+          schema: { type: boolean }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+        - $ref: './components.yaml#/components/parameters/Sort'
+      responses:
+        '200': { $ref: '#/components/responses/JobPostListOK' }
+        '400': { $ref: './components.yaml#/components/responses/BadRequest' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /api/v1/job-posts/{id}:
+    get:
+      tags: [C 端职位]
+      operationId: apiGetJobPost
+      summary: 职位详情（聚合）
+      description: |
+        一次返回职位全文、企业摘要、当前用户的收藏与投递状态，避免前端串行请求。
+        未登录可访问，此时 `is_favorite` / `application_status` 为 null。
+        企业已停用、职位已下线或过期的返回 404。
+      security:
+        - bearerAuth: []
+        - {}
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/JobPostDetailOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /company/v1/job-posts:
+    get:
+      tags: [企业端职位]
+      operationId: companyListJobPosts
+      summary: 本企业职位列表
+      description: 只返回当前企业账号（`company_id`）下的职位，支持按状态与关键词筛选。
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/JobPostStatus' }
+        - name: keyword
+          in: query
+          schema: { type: string, maxLength: 50 }
+        - name: category_id
+          in: query
+          schema: { type: integer, format: int64, minimum: 1 }
+        - name: with_total
+          in: query
+          description: 传 0 跳过 count，用于下拉面板等场景
+          schema: { type: integer, enum: [0, 1], default: 1 }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+        - $ref: './components.yaml#/components/parameters/Sort'
+      responses:
+        '200': { $ref: '#/components/responses/JobPostListOK' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+    post:
+      tags: [企业端职位]
+      operationId: companyCreateJobPost
+      summary: 创建职位
+      description: |
+        默认创建为 `draft`；传 `submit=true` 则直接进入 `pending_review`。
+        发布职位消耗套餐配额，配额不足返回 422 且 `data.errors[0].code=quota_exceeded`。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/JobPostCreateRequest' }
+            example:
+              title: "Go 后端工程师"
+              category_id: 33
+              employment_type: full_time
+              experience_level: one_to_3
+              education_level: bachelor
+              salary: { min_cent: 2000000, max_cent: 3500000, months: 14, negotiable: false }
+              headcount: 3
+              city_code: "310100"
+              district_code: "310115"
+              address: "浦东新区张江路 88 号"
+              description: "负责招聘平台核心服务的设计与实现。"
+              requirement: "3 年以上 Go 经验，熟悉 MySQL、Redis。"
+              benefit_tags: ["五险一金", "弹性工作"]
+              submit: true
+      responses:
+        '201': { $ref: '#/components/responses/JobPostCreated' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /company/v1/job-posts/{id}:
+    get:
+      tags: [企业端职位]
+      operationId: companyGetJobPost
+      summary: 职位详情（企业视角）
+      description: 含脱敏前的完整字段、当前状态、最近一次审核结论与投递统计。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/JobPostOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+    patch:
+      tags: [企业端职位]
+      operationId: companyUpdateJobPost
+      summary: 编辑职位
+      description: |
+        未提供的字段保持不变。`draft` / `rejected` / `offline` 可自由修改；
+        `published` 修改后自动回到 `pending_review`；`pending_review` 状态返回 409。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/JobPostUpdateRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/JobPostOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+    delete:
+      tags: [企业端职位]
+      operationId: companyDeleteJobPost
+      summary: 删除职位
+      description: 仅允许删除 `draft` / `rejected` / `closed`；有投递记录的做软删除，C 端立即不可见。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '204': { description: 已删除 }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+
+  /company/v1/job-posts/{id}/submit:
+    post:
+      tags: [企业端职位]
+      operationId: companySubmitJobPost
+      summary: 提交审核
+      description: "`draft` / `rejected` / `offline` → `pending_review`。企业信息未通过认证时返回 422。"
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/JobPostActionOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+
+  /company/v1/job-posts/{id}/close:
+    post:
+      tags: [企业端职位]
+      operationId: companyCloseJobPost
+      summary: 关闭职位
+      description: 停止接收新投递，C 端不再展示；已投递流程不受影响。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, maxLength: 200, description: "关闭原因，写入操作记录" }
+      responses:
+        '200': { $ref: '#/components/responses/JobPostActionOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+
+  /company/v1/job-posts/{id}/refresh:
+    post:
+      tags: [企业端职位]
+      operationId: companyRefreshJobPost
+      summary: 刷新职位
+      description: 更新 `refreshed_at` 提升列表排序，消耗套餐刷新配额；24 小时内重复刷新返回 409。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+        - $ref: './components.yaml#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { $ref: '#/components/responses/JobPostActionOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+
+  /company/v1/job-posts/{id}/duplicate:
+    post:
+      tags: [企业端职位]
+      operationId: companyDuplicateJobPost
+      summary: 复制为新草稿
+      description: 复制字段但重置状态、时间与统计数据，标题追加「（副本）」；不消耗发布配额。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '201': { $ref: '#/components/responses/JobPostCreated' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+
+  /admin/v1/job-posts:
+    get:
+      tags: [租户后台职位]
+      operationId: adminListJobPosts
+      summary: 职位列表（租户后台）
+      description: 覆盖本租户全部企业，支持按企业、状态、分类筛选；返回值含审核待办计数。
+      parameters:
+        - name: keyword
+          in: query
+          description: 匹配职位名称、企业名称、企业简称
+          schema: { type: string, maxLength: 50 }
+        - name: company_id
+          in: query
+          schema: { type: integer, format: int64, minimum: 1 }
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/JobPostStatus' }
+        - name: category_id
+          in: query
+          schema: { type: integer, format: int64, minimum: 1 }
+        - name: employment_type
+          in: query
+          schema: { $ref: '#/components/schemas/EmploymentType' }
+        - name: with_total
+          in: query
+          schema: { type: integer, enum: [0, 1], default: 1 }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+        - $ref: './components.yaml#/components/parameters/Sort'
+      responses:
+        '200': { $ref: '#/components/responses/JobPostListOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: job_post.read
+
+  /admin/v1/job-posts/{id}:
+    get:
+      tags: [租户后台职位]
+      operationId: adminGetJobPost
+      summary: 职位详情（租户后台）
+      description: 含企业信息、发布人、审核记录，用于审核决策。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/JobPostOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+      x-permission: job_post.read
+    patch:
+      tags: [租户后台职位]
+      operationId: adminUpdateJobPost
+      summary: 编辑职位（后台）
+      description: 仅允许修改内容字段，状态变更走审核动作；修改留痕写入审核记录。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/JobPostUpdateRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/JobPostOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: job_post.update
+    delete:
+      tags: [租户后台职位]
+      operationId: adminDeleteJobPost
+      summary: 删除职位（违规处置）
+      description: |
+        软删除并记录操作人；C 端立即不可见，投递记录保留。
+        删除原因用查询参数传递，避免 DELETE 携带请求体在部分网关被丢弃。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+        - name: reason
+          in: query
+          required: true
+          description: 删除原因，写入审计日志
+          schema: { type: string, minLength: 2, maxLength: 200 }
+      responses:
+        '204': { description: 已删除 }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: job_post.delete
+
+  /admin/v1/job-posts/{id}/approve:
+    post:
+      tags: [租户后台职位]
+      operationId: adminApproveJobPost
+      summary: 审核通过
+      description: "`pending_review` → `published`，同时写入审核记录并通知发布人。"
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/JobPostReviewRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/JobPostActionOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+      x-permission: job_post.audit
+
+  /admin/v1/job-posts/{id}/reject:
+    post:
+      tags: [租户后台职位]
+      operationId: adminRejectJobPost
+      summary: 审核驳回
+      description: "`pending_review` → `rejected`，`remark` 必填并透传给企业端。"
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [remark]
+              properties:
+                remark: { type: string, minLength: 2, maxLength: 200, description: 驳回原因 }
+      responses:
+        '200': { $ref: '#/components/responses/JobPostActionOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: job_post.audit
+
+  /admin/v1/job-posts/{id}/offline:
+    post:
+      tags: [租户后台职位]
+      operationId: adminOfflineJobPost
+      summary: 强制下架
+      description: 已发布职位因违规或投诉下架；与 `close` 区分：这是平台侧处置，会记录原因并通知企业。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 2, maxLength: 200 }
+      responses:
+        '200': { $ref: '#/components/responses/JobPostActionOK' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+      x-permission: job_post.audit
+
+  /admin/v1/job-post-reviews:
+    post:
+      tags: [租户后台职位]
+      operationId: adminBatchReviewJobPosts
+      summary: 批量审核
+      description: |
+        审核是独立于职位的动作记录，因此用集合资源承载，支持单条与批量。
+        逐条返回结果，部分失败不影响其他条目（HTTP 仍为 200，看 `data.results`）。
+        与 `POST /job-posts/{id}/approve` 等价，后者用于单条操作，语义更直观。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/JobPostBatchReviewRequest' }
+            example:
+              action: approve
+              job_ids: [9001, 9002, 9003]
+              remark: "资料齐全"
+      responses:
+        '200': { $ref: '#/components/responses/BatchReviewOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: job_post.audit
+
+components:
+  schemas:
+    JobPostStatus:
+      type: string
+      description: |
+        `draft` 草稿、`pending_review` 待审核、`published` 已发布、`rejected` 已驳回、
+        `offline` 平台下架、`closed` 企业关闭、`expired` 已过期。只读，由服务端维护。
+      enum: [draft, pending_review, published, rejected, offline, closed, expired]
+
+    EmploymentType:
+      type: string
+      enum: [full_time, part_time, internship]
+
+    SalaryRange:
+      type: object
+      description: 金额均为整数分；`negotiable=true` 时上下限可为 0
+      required: [min_cent, max_cent, months, negotiable]
+      properties:
+        min_cent: { type: integer, format: int64, minimum: 0, example: 2000000 }
+        max_cent: { type: integer, format: int64, minimum: 0, example: 3500000 }
+        months: { type: integer, minimum: 12, maximum: 24, default: 12, description: 年薪月数 }
+        negotiable: { type: boolean, default: false }
+
+    JobPostSummary:
+      type: object
+      required: [id, title, company, city, employment_type, salary, status]
+      properties:
+        id: { type: integer, format: int64 }
+        title: { type: string, example: "Go 后端工程师" }
+        company: { $ref: './components.yaml#/components/schemas/CompanyBrief' }
+        category: { $ref: './components.yaml#/components/schemas/CategoryBrief' }
+        city: { $ref: './components.yaml#/components/schemas/CityBrief' }
+        employment_type: { $ref: '#/components/schemas/EmploymentType' }
+        salary: { $ref: '#/components/schemas/SalaryRange' }
+        experience_level: { $ref: './components.yaml#/components/schemas/ExperienceLevel' }
+        education_level: { $ref: './components.yaml#/components/schemas/EducationLevel' }
+        headcount: { type: integer, minimum: 1, example: 3 }
+        status: { $ref: '#/components/schemas/JobPostStatus' }
+        is_top: { type: boolean, description: 是否置顶（付费或加权） }
+        published_at: { type: [string, "null"], format: date-time }
+        refreshed_at: { type: string, format: date-time }
+        expires_at: { type: [string, "null"], format: date-time }
+        view_count: { type: integer, minimum: 0 }
+        application_count: { type: integer, minimum: 0 }
+
+    JobPost:
+      allOf:
+        - $ref: '#/components/schemas/JobPostSummary'
+        - type: object
+          required: [description, requirement, created_at, updated_at]
+          properties:
+            address: { type: string }
+            longitude: { type: [number, "null"], format: double }
+            latitude: { type: [number, "null"], format: double }
+            description: { type: string, description: 职位描述（Markdown 子集） }
+            requirement: { type: string, description: 任职要求 }
+            benefit_tags:
+              type: array
+              items: { type: string }
+              example: ["五险一金", "弹性工作"]
+            publisher:
+              type: object
+              description: 发布人，仅企业端与后台可见
+              properties:
+                id: { type: integer, format: int64 }
+                name: { type: string }
+                mobile_masked: { type: string }
+            audit:
+              $ref: '#/components/schemas/JobPostAuditRecord'
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
+
+    JobPostDetail:
+      type: object
+      description: C 端详情的聚合结果
+      required: [job, company]
+      properties:
+        job: { $ref: '#/components/schemas/JobPostSummary' }
+        description: { type: string }
+        requirement: { type: string }
+        benefit_tags:
+          type: array
+          items: { type: string }
+        company: { $ref: './components.yaml#/components/schemas/CompanyBrief' }
+        company_job_count:
+          type: integer
+          minimum: 0
+          description: 该企业当前在招职位数
+        is_favorite:
+          type: [boolean, "null"]
+          description: 未登录时为 null
+        application_status:
+          type: [string, "null"]
+          description: 当前用户对该职位的投递状态，取值与 `applications.yaml` 的 `ApplicationStatus` 一致；未登录或未投递为 null
+          enum: [submitted, viewed, communicating, interviewing, offered, rejected, withdrawn, null]
+        similar_job_ids:
+          type: array
+          items: { type: integer, format: int64 }
+          maxItems: 10
+
+    JobPostAuditRecord:
+      type: object
+      description: 最近一次审核结论
+      properties:
+        status:
+          type: string
+          enum: [pending_review, published, rejected, offline]
+        remark: { type: [string, "null"] }
+        reviewer_name: { type: [string, "null"] }
+        reviewed_at: { type: [string, "null"], format: date-time }
+
+    JobPostCreateRequest:
+      type: object
+      required: [title, category_id, employment_type, salary, city_code, description, requirement]
+      properties:
+        title: { type: string, minLength: 2, maxLength: 60 }
+        category_id: { type: integer, format: int64, minimum: 1 }
+        employment_type: { $ref: '#/components/schemas/EmploymentType' }
+        experience_level: { $ref: './components.yaml#/components/schemas/ExperienceLevel' }
+        education_level: { $ref: './components.yaml#/components/schemas/EducationLevel' }
+        salary: { $ref: '#/components/schemas/SalaryRange' }
+        headcount: { type: integer, minimum: 1, maximum: 999, default: 1 }
+        city_code: { type: string, pattern: '^[0-9]{6}$' }
+        district_code: { type: string, pattern: '^[0-9]{6}$' }
+        address: { type: string, maxLength: 200 }
+        longitude: { type: number, format: double }
+        latitude: { type: number, format: double }
+        description: { type: string, minLength: 10, maxLength: 20000 }
+        requirement: { type: string, minLength: 2, maxLength: 20000 }
+        benefit_tags:
+          type: array
+          maxItems: 10
+          items: { type: string, maxLength: 20 }
+        submit:
+          type: boolean
+          default: false
+          description: true 时创建后直接进入待审核
+
+    JobPostUpdateRequest:
+      type: object
+      description: 局部更新，未提供的字段保持不变
+      properties:
+        title: { type: string, minLength: 2, maxLength: 60 }
+        category_id: { type: integer, format: int64, minimum: 1 }
+        employment_type: { $ref: '#/components/schemas/EmploymentType' }
+        experience_level: { $ref: './components.yaml#/components/schemas/ExperienceLevel' }
+        education_level: { $ref: './components.yaml#/components/schemas/EducationLevel' }
+        salary: { $ref: '#/components/schemas/SalaryRange' }
+        headcount: { type: integer, minimum: 1, maximum: 999 }
+        city_code: { type: string, pattern: '^[0-9]{6}$' }
+        district_code: { type: string, pattern: '^[0-9]{6}$' }
+        address: { type: string, maxLength: 200 }
+        longitude: { type: number, format: double }
+        latitude: { type: number, format: double }
+        description: { type: string, maxLength: 20000 }
+        requirement: { type: string, maxLength: 20000 }
+        benefit_tags:
+          type: array
+          maxItems: 10
+          items: { type: string, maxLength: 20 }
+        expires_at: { type: string, format: date-time, description: 自定义到期时间，最长 90 天 }
+
+    JobPostReviewRequest:
+      type: object
+      properties:
+        remark: { type: string, maxLength: 200, description: 审核备注，通过时可选 }
+
+    JobPostBatchReviewRequest:
+      type: object
+      required: [action, job_ids]
+      properties:
+        action:
+          type: string
+          enum: [approve, reject]
+        job_ids:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { type: integer, format: int64 }
+        remark:
+          type: string
+          maxLength: 200
+          description: reject 时必填
+
+    JobPostBatchReviewResult:
+      type: object
+      required: [succeeded, failed, results]
+      properties:
+        succeeded: { type: integer, minimum: 0 }
+        failed: { type: integer, minimum: 0 }
+        results:
+          type: array
+          items:
+            type: object
+            required: [job_id, ok]
+            properties:
+              job_id: { type: integer, format: int64 }
+              ok: { type: boolean }
+              code: { type: integer, description: 失败时的错误码，成功为 0 }
+              msg: { type: string }
+              status: { $ref: '#/components/schemas/JobPostStatus' }
+
+    JobPostListResult:
+      type: object
+      required: [list, page, page_size]
+      properties:
+        list:
+          type: array
+          items: { $ref: '#/components/schemas/JobPostSummary' }
+        total:
+          type: integer
+          minimum: 0
+          description: with_total=0 时不返回
+        page: { type: integer, minimum: 1 }
+        page_size: { type: integer, minimum: 1, maximum: 100 }
+        stats:
+          type: object
+          description: 后台列表附带的待办计数
+          properties:
+            pending_review: { type: integer, minimum: 0 }
+            published: { type: integer, minimum: 0 }
+            rejected: { type: integer, minimum: 0 }
+
+    JobPostActionResult:
+      type: object
+      required: [id, status]
+      properties:
+        id: { type: integer, format: int64 }
+        status: { $ref: '#/components/schemas/JobPostStatus' }
+        refreshed_at: { type: [string, "null"], format: date-time }
+
+    JobPostEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/JobPost' }
+
+    JobPostListEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/JobPostListResult' }
+
+    JobPostDetailEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/JobPostDetail' }
+
+    JobPostActionEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/JobPostActionResult' }
+
+    BatchReviewEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/JobPostBatchReviewResult' }
+
+  responses:
+    JobPostListOK:
+      description: 职位列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/JobPostListEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 9001
+                  title: "Go 后端工程师"
+                  company: { id: 12, name: "Acme 科技", short_name: "Acme", verified: true, industry: { id: 5, name: "互联网" }, scale: "100-499 人" }
+                  category: { id: 33, name: "后端开发" }
+                  city: { code: "310100", name: "上海", district_code: "310115", district_name: "浦东新区" }
+                  employment_type: full_time
+                  salary: { min_cent: 2000000, max_cent: 3500000, months: 14, negotiable: false }
+                  experience_level: one_to_3
+                  education_level: bachelor
+                  headcount: 3
+                  status: published
+                  is_top: true
+                  published_at: "2026-11-18T10:00:00+08:00"
+                  refreshed_at: "2026-11-20T09:00:00+08:00"
+                  view_count: 1024
+                  application_count: 37
+              total: 128
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"
+    JobPostOK:
+      description: 职位详情
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/JobPostEnvelope' }
+    JobPostCreated:
+      description: 创建成功
+      headers:
+        Location:
+          schema: { type: string }
+          description: 新资源地址，如 /company/v1/job-posts/9001
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/JobPostEnvelope' }
+    JobPostDetailOK:
+      description: 职位详情（C 端聚合）
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/JobPostDetailEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              job:
+                id: 9001
+                title: "Go 后端工程师"
+                company: { id: 12, name: "Acme 科技", short_name: "Acme", verified: true }
+                city: { code: "310100", name: "上海" }
+                employment_type: full_time
+                salary: { min_cent: 2000000, max_cent: 3500000, months: 14, negotiable: false }
+                status: published
+                is_top: true
+                published_at: "2026-11-18T10:00:00+08:00"
+                refreshed_at: "2026-11-20T09:00:00+08:00"
+                view_count: 1025
+                application_count: 37
+              description: "负责招聘平台核心服务的设计与实现。"
+              requirement: "3 年以上 Go 经验，熟悉 MySQL、Redis。"
+              benefit_tags: ["五险一金", "弹性工作"]
+              company: { id: 12, name: "Acme 科技", short_name: "Acme", industry: { id: 5, name: "互联网" }, scale: "100-499 人", verified: true }
+              company_job_count: 8
+              is_favorite: true
+              application_status: null
+              similar_job_ids: [9002, 9005]
+            trace_id: "01J8X6R5T9WQ3M2N"
+    JobPostActionOK:
+      description: 动作执行成功
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/JobPostActionEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data: { id: 9001, status: published, refreshed_at: "2026-11-20T09:00:00+08:00" }
+            trace_id: "01J8X6R5T9WQ3M2N"
+    BatchReviewOK:
+      description: 批量审核结果
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/BatchReviewEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              succeeded: 2
+              failed: 1
+              results:
+                - { job_id: 9001, ok: true, code: 0, status: published }
+                - { job_id: 9002, ok: true, code: 0, status: published }
+                - { job_id: 9003, ok: false, code: 40901, msg: "当前状态不允许该操作" }
+            trace_id: "01J8X6R5T9WQ3M2N"

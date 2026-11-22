@@ -1,0 +1,196 @@
+package jobfair
+
+import (
+	"encoding/json"
+	"strconv"
+	"strings"
+
+	"github.com/gogf/gf/v2/net/ghttp"
+
+	apijf "recruit/server/api/v1/jobfair"
+	"recruit/server/internal/consts"
+	resp "recruit/server/internal/response"
+)
+
+type handler struct {
+	svc *Service
+}
+
+func newHandler() *handler {
+	return &handler{svc: NewService()}
+}
+
+// listPublished 处理 GET /api/v1/job-fairs。
+func (h *handler) listPublished(r *ghttp.Request) {
+	result, err := h.svc.ListPublished(r.Context(),
+		r.Get("type").String(),
+		r.Get("city").String(),
+		r.Get("upcoming").Bool(),
+		r.Get("page").Int(),
+		r.Get("page_size").Int(),
+	)
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+	resp.Success(r, result)
+}
+
+// getDetail 处理 GET /api/v1/job-fairs/{id}。
+func (h *handler) getDetail(r *ghttp.Request) {
+	id, err := parseID(r.Get("id").String())
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+	result, err := h.svc.GetDetail(r.Context(), id)
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+	resp.Success(r, result)
+}
+
+// signup 处理 POST /api/v1/job-fairs/{id}/signup。
+func (h *handler) signup(r *ghttp.Request) {
+	id, err := parseID(r.Get("id").String())
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+	var req apijf.SignupRequest
+	if err := decodeBody(r, &req); err != nil {
+		r.SetError(err)
+		return
+	}
+	result, created, err := h.svc.Signup(r.Context(), id, req)
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+	if created {
+		resp.Created(r, result, "")
+		return
+	}
+	resp.Success(r, result)
+}
+
+// cancelSignup 处理 DELETE /api/v1/job-fairs/{id}/signup。
+func (h *handler) cancelSignup(r *ghttp.Request) {
+	id, err := parseID(r.Get("id").String())
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+	if err := h.svc.CancelSignup(r.Context(), id); err != nil {
+		r.SetError(err)
+		return
+	}
+	resp.NoContent(r)
+}
+
+// adminList 处理 GET /admin/v1/job-fairs。
+func (h *handler) adminList(r *ghttp.Request) {
+	result, err := h.svc.AdminList(r.Context(), AdminFilter{
+		Status:   r.Get("status").String(),
+		Type:     r.Get("type").String(),
+		Keyword:  r.Get("keyword").String(),
+		Page:     r.Get("page").Int(),
+		PageSize: r.Get("page_size").Int(),
+	})
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+	resp.Success(r, result)
+}
+
+// adminCreate 处理 POST /admin/v1/job-fairs。
+func (h *handler) adminCreate(r *ghttp.Request) {
+	var req apijf.UpsertRequest
+	if err := decodeBody(r, &req); err != nil {
+		r.SetError(err)
+		return
+	}
+	result, err := h.svc.Create(r.Context(), req)
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+	resp.Created(r, result, "/admin/v1/job-fairs/"+strconv.FormatInt(result.ID, 10))
+}
+
+// adminGet 处理 GET /admin/v1/job-fairs/{id}。
+func (h *handler) adminGet(r *ghttp.Request) {
+	id, err := parseID(r.Get("id").String())
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+	result, err := h.svc.AdminGet(r.Context(), id)
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+	resp.Success(r, result)
+}
+
+// adminUpdate 处理 PATCH /admin/v1/job-fairs/{id}。
+func (h *handler) adminUpdate(r *ghttp.Request) {
+	id, err := parseID(r.Get("id").String())
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+	var req apijf.UpsertRequest
+	if err := decodeBody(r, &req); err != nil {
+		r.SetError(err)
+		return
+	}
+	result, err := h.svc.Update(r.Context(), id, req)
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+	resp.Success(r, result)
+}
+
+// adminSignups 处理 GET /admin/v1/job-fairs/{id}/signups。
+func (h *handler) adminSignups(r *ghttp.Request) {
+	id, err := parseID(r.Get("id").String())
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+	result, err := h.svc.ListSignups(r.Context(), id, SignupFilter{
+		Status:   r.Get("status").String(),
+		Source:   r.Get("source").String(),
+		Keyword:  r.Get("keyword").String(),
+		Page:     r.Get("page").Int(),
+		PageSize: r.Get("page_size").Int(),
+	})
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+	resp.Success(r, result)
+}
+
+func decodeBody(r *ghttp.Request, pointer any) error {
+	body := r.GetBody()
+	if len(strings.TrimSpace(string(body))) == 0 {
+		return resp.NewError(consts.CodeBadRequest, "请求体不能为空")
+	}
+	if err := json.Unmarshal(body, pointer); err != nil {
+		return resp.NewError(consts.CodeBadRequest, "请求体不是合法的 JSON")
+	}
+	return nil
+}
+
+func parseID(raw string) (int64, error) {
+	id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+	if err != nil || id <= 0 {
+		return 0, resp.NewError(consts.CodeNotFound, "资源不存在")
+	}
+	return id, nil
+}
