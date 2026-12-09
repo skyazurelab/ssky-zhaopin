@@ -3,11 +3,10 @@ package permission
 import (
 	"context"
 	"fmt"
-	"path/filepath"
+	"recruit/server/internal/testkit/dbtest"
 	"reflect"
 	"testing"
 
-	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 
 	tenantstore "recruit/server/internal/repository/tenant"
@@ -22,42 +21,34 @@ func setupDB(t *testing.T) gdb.DB {
 		t.Fatalf("clear permission cache: %v", err)
 	}
 
-	path := filepath.Join(t.TempDir(), "permission.db")
-	db, err := gdb.New(gdb.ConfigNode{Type: "sqlite", Link: fmt.Sprintf("sqlite::@file(%s)", path)})
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	ctx := context.Background()
-	t.Cleanup(func() { _ = db.Close(ctx) })
-
+	db := dbtest.Open(t)
 	tenantstore.SetDBProvider(func() gdb.DB { return db })
 	t.Cleanup(func() { tenantstore.SetDBProvider(nil) })
 
-	if _, err = db.Exec(ctx, `CREATE TABLE admin_user (
+	dbtest.ApplySchema(t, db, `CREATE TABLE admin_user (
 		id INTEGER PRIMARY KEY,
 		tenant_id INTEGER NOT NULL DEFAULT 0,
+		username TEXT NOT NULL DEFAULT '',
+		password_hash TEXT NOT NULL DEFAULT '',
 		role_id INTEGER NOT NULL DEFAULT 0,
 		status TEXT NOT NULL DEFAULT 'active'
-	)`); err != nil {
-		t.Fatalf("create admin_user: %v", err)
-	}
-	if _, err = db.Exec(ctx, `CREATE TABLE admin_role (
+	)`)
+	dbtest.ApplySchema(t, db, `CREATE TABLE admin_role (
 		id INTEGER PRIMARY KEY,
 		tenant_id INTEGER NOT NULL DEFAULT 0,
+		name TEXT NOT NULL DEFAULT '',
 		code TEXT NOT NULL DEFAULT '',
 		permission_json TEXT,
 		status TEXT NOT NULL DEFAULT 'enabled'
-	)`); err != nil {
-		t.Fatalf("create admin_role: %v", err)
-	}
+	)`)
 	return db
 }
 
 func seedAdmin(t *testing.T, db gdb.DB, id, tenantID, roleID int64) {
 	t.Helper()
 	if _, err := db.Exec(context.Background(),
-		`INSERT INTO admin_user (id, tenant_id, role_id) VALUES (?, ?, ?)`,
-		id, tenantID, roleID); err != nil {
+		`INSERT INTO admin_user (id, tenant_id, username, password_hash, role_id) VALUES (?, ?, ?, ?, ?)`,
+		id, tenantID, fmt.Sprintf("admin-%d", id), "", roleID); err != nil {
 		t.Fatalf("seed admin %d: %v", id, err)
 	}
 }
@@ -65,8 +56,8 @@ func seedAdmin(t *testing.T, db gdb.DB, id, tenantID, roleID int64) {
 func seedRole(t *testing.T, db gdb.DB, id, tenantID int64, permissionJSON, status string) {
 	t.Helper()
 	if _, err := db.Exec(context.Background(),
-		`INSERT INTO admin_role (id, tenant_id, permission_json, status) VALUES (?, ?, ?, ?)`,
-		id, tenantID, permissionJSON, status); err != nil {
+		`INSERT INTO admin_role (id, tenant_id, name, code, permission_json, status) VALUES (?, ?, ?, ?, ?, ?)`,
+		id, tenantID, fmt.Sprintf("角色 %d", id), fmt.Sprintf("role-%d", id), permissionJSON, status); err != nil {
 		t.Fatalf("seed role %d: %v", id, err)
 	}
 }

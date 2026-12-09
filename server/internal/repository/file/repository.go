@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/gogf/gf/v2/database/gdb"
@@ -37,6 +38,15 @@ type File struct {
 	UpdatedAt  string `orm:"updated_at"  json:"updated_at"`
 }
 
+// Filter 是后台文件库的查询条件。
+type Filter struct {
+	Purpose   string
+	Keyword   string
+	OwnerType string
+	Page      int
+	PageSize  int
+}
+
 func scopedModel(ctx context.Context) *gdb.Model {
 	return tenantrepo.Model(ctx, table).Unscoped()
 }
@@ -54,6 +64,45 @@ func Get(ctx context.Context, id int64) (*File, error) {
 		return nil, nil
 	}
 	return &row, nil
+}
+
+// List 返回本租户文件分页，按 ID 倒序。
+func List(ctx context.Context, f Filter) ([]File, int, error) {
+	filter := func() *gdb.Model {
+		m := scopedModel(ctx)
+		if f.Purpose != "" {
+			m = m.Where("purpose", f.Purpose)
+		}
+		if f.OwnerType != "" {
+			m = m.Where("owner_type", f.OwnerType)
+		}
+		if keyword := sanitizeKeyword(f.Keyword); keyword != "" {
+			m = m.Where("name LIKE ?", "%"+keyword+"%")
+		}
+		return m
+	}
+	total, err := filter().Count()
+	if err != nil {
+		return nil, 0, err
+	}
+	if total == 0 {
+		return []File{}, 0, nil
+	}
+	rows := make([]File, 0)
+	err = filter().OrderDesc("id").Page(f.Page, f.PageSize).Scan(&rows)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, 0, err
+	}
+	return rows, total, nil
+}
+
+// sanitizeKeyword 去掉 LIKE 通配符，避免用户输入变成全表匹配。
+func sanitizeKeyword(value string) string {
+	value = strings.TrimSpace(value)
+	value = strings.ReplaceAll(value, `\`, "")
+	value = strings.ReplaceAll(value, "%", "")
+	value = strings.ReplaceAll(value, "_", "")
+	return value
 }
 
 // FindByChecksum 查找本租户内同一 owner 的同 checksum 文件，用于秒传。

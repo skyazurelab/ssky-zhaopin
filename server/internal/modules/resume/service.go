@@ -14,6 +14,7 @@ import (
 
 	apiresumes "recruit/server/api/v1/resumes"
 	"recruit/server/internal/authn"
+	"recruit/server/internal/cachex"
 	"recruit/server/internal/consts"
 	"recruit/server/internal/metrics"
 	"recruit/server/internal/modules/moderation"
@@ -33,6 +34,9 @@ const (
 
 	maxResumesPerUser = 10
 	maxAttachments    = 5
+
+	talentListRateLimit   = 30
+	talentDetailRateLimit = 60
 
 	dbTimeLayout = "2006-01-02 15:04:05"
 )
@@ -504,6 +508,7 @@ type TalentQuery struct {
 	WorkYearsMin   float64
 	Gender         string
 	JobStatus      string
+	Sort           string
 	Page           int
 	PageSize       int
 }
@@ -519,7 +524,11 @@ type AdminQuery struct {
 
 // ListTalents 返回人才库列表。企业身份校验在 service 内完成。
 func (s *Service) ListTalents(ctx context.Context, q TalentQuery) (*apiresumes.TalentListResult, error) {
-	if _, _, err := companyActor(ctx); err != nil {
+	companyID, companyUserID, err := companyActor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkTalentRateLimit(ctx, companyID, companyUserID, "list", talentListRateLimit, time.Now()); err != nil {
 		return nil, err
 	}
 	page, pageSize := consts.NormalizePage(q.Page, q.PageSize)
@@ -530,6 +539,7 @@ func (s *Service) ListTalents(ctx context.Context, q TalentQuery) (*apiresumes.T
 		WorkYearsMin:   q.WorkYearsMin,
 		Gender:         q.Gender,
 		JobStatus:      q.JobStatus,
+		Sort:           q.Sort,
 		Page:           page,
 		PageSize:       pageSize,
 	})
@@ -569,6 +579,9 @@ func (s *Service) ListTalents(ctx context.Context, q TalentQuery) (*apiresumes.T
 func (s *Service) GetTalent(ctx context.Context, id int64) (*apiresumes.Talent, error) {
 	companyID, companyUserID, err := companyActor(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkTalentRateLimit(ctx, companyID, companyUserID, "detail", talentDetailRateLimit, time.Now()); err != nil {
 		return nil, err
 	}
 	row, err := repo.GetTalent(ctx, id)
@@ -612,6 +625,27 @@ func (s *Service) GetTalent(ctx context.Context, id int64) (*apiresumes.Talent, 
 		Attachments: resume.Attachments,
 		Quota:       apiresumes.TalentQuota{Charged: view.Created && view.Managed, Remain: view.Remaining},
 	}, nil
+}
+
+// checkTalentRateLimit 按「企业 + 操作人 + 动作 + 分钟」做固定窗口计数。
+// 上限内放行；超限返回 429，并带 Retry-After 与 data.retry_after。
+func checkTalentRateLimit(ctx context.Context, companyID, companyUserID int64, action string, limit int64, now time.Time) error {
+	bucket := now.Unix() / 60
+	key := fmt.Sprintf("talent:rate:%s:%d:%d:%d", action, companyID, companyUserID, bucket)
+	count, err := cachex.Increment(ctx, cachex.Shared(ctx), key, 1, 2*time.Minute)
+	if err != nil {
+		return errInternal("限流检查失败")
+	}
+	if count <= limit {
+		return nil
+	}
+	retryAfter := int(60 - now.Unix()%60)
+	if retryAfter <= 0 {
+		retryAfter = 1
+	}
+	return resp.NewErrorData(consts.CodeTooMany, "操作过于频繁，请稍后重试",
+		map[string]int{"retry_after": retryAfter}).
+		Header("Retry-After", strconv.Itoa(retryAfter))
 }
 
 // ---------------------------------------------------------------------------

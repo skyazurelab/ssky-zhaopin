@@ -7,11 +7,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path/filepath"
+	"recruit/server/internal/testkit/dbtest"
 	"testing"
 	"time"
 
-	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/net/ghttp"
@@ -66,12 +65,7 @@ func newEnv(t *testing.T) *testEnv {
 	t.Helper()
 	t.Setenv("RECRUIT_JWT_SECRET", testSecret)
 
-	path := filepath.Join(t.TempDir(), "system.db")
-	db, err := gdb.New(gdb.ConfigNode{Type: "sqlite", Link: fmt.Sprintf("sqlite::@file(%s)", path)})
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	db := dbtest.Open(t)
 	seedSchema(t, db)
 	seedFixtures(t, db)
 	testkit.SeedAdminPermission(t, db)
@@ -95,7 +89,7 @@ func newEnv(t *testing.T) *testEnv {
 		)
 		bootstrap.Build(group)
 	})
-	if err = s.Start(); err != nil {
+	if err := s.Start(); err != nil {
 		t.Fatalf("start server: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Shutdown() })
@@ -186,19 +180,19 @@ func seedSchema(t *testing.T, db gdb.DB) {
 			created_at TEXT NOT NULL DEFAULT (datetime('now')),
 			updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 		)`,
-		`CREATE TABLE application (
+		`CREATE TABLE job_apply (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			tenant_id INTEGER NOT NULL DEFAULT 0,
+			job_id INTEGER NOT NULL DEFAULT 0,
+			company_id INTEGER NOT NULL DEFAULT 0,
+			user_id INTEGER NOT NULL DEFAULT 0,
+			resume_id INTEGER NOT NULL DEFAULT 0,
 			status TEXT NOT NULL DEFAULT 'submitted',
 			created_at TEXT NOT NULL DEFAULT (datetime('now')),
 			updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 		)`,
 	}
-	for _, statement := range statements {
-		if _, err := db.Exec(context.Background(), statement); err != nil {
-			t.Fatalf("schema: %v", err)
-		}
-	}
+	dbtest.ApplySchema(t, db, statements...)
 }
 
 func seedFixtures(t *testing.T, db gdb.DB) {
@@ -225,26 +219,26 @@ func seedFixtures(t *testing.T, db gdb.DB) {
 	insert("async_task", g.Map{"id": "01J8X7A2K4M6P8R0S2T4V6W8", "tenant_id": 1, "type": "export_job_posts", "status": "succeeded", "progress": 100, "result_url": "https://cdn.example.com/export/20261120/job-posts.xlsx", "retryable": 0, "created_at": old, "started_at": old, "finished_at": "2026-11-20 10:00:18", "updated_at": old})
 	insert("async_task", g.Map{"id": "01J8X7A2K4M6P8R0S2T4V6W9", "tenant_id": 2, "type": "export_signups", "status": "running", "progress": 40, "created_at": old, "updated_at": old})
 
-	insert("job", g.Map{"id": 1, "tenant_id": 1, "status": "pending_review", "created_at": old, "updated_at": old})
-	insert("job", g.Map{"id": 2, "tenant_id": 1, "status": "published", "created_at": old, "updated_at": old})
-	insert("job", g.Map{"id": 3, "tenant_id": 1, "status": "published", "deleted_at": "2026-11-01 00:00:00", "created_at": old, "updated_at": old})
-	insert("job", g.Map{"id": 4, "tenant_id": 2, "status": "pending_review", "created_at": old, "updated_at": old})
+	insert("job", g.Map{"id": 1, "tenant_id": 1, "company_id": 1, "title": "职位 1", "status": "pending_review", "created_at": old, "updated_at": old})
+	insert("job", g.Map{"id": 2, "tenant_id": 1, "company_id": 1, "title": "职位 2", "status": "published", "created_at": old, "updated_at": old})
+	insert("job", g.Map{"id": 3, "tenant_id": 1, "company_id": 1, "title": "职位 3", "status": "published", "deleted_at": "2026-11-01 00:00:00", "created_at": old, "updated_at": old})
+	insert("job", g.Map{"id": 4, "tenant_id": 2, "company_id": 1, "title": "职位 4", "status": "pending_review", "created_at": old, "updated_at": old})
 
-	insert("company", g.Map{"id": 1, "tenant_id": 1, "status": "pending_review", "created_at": old, "updated_at": old})
-	insert("company", g.Map{"id": 2, "tenant_id": 1, "status": "active", "created_at": today, "updated_at": today})
-	insert("company", g.Map{"id": 3, "tenant_id": 2, "status": "active", "created_at": today, "updated_at": today})
+	insert("company", g.Map{"id": 1, "tenant_id": 1, "name": "企业 1", "status": "pending_review", "created_at": old, "updated_at": old})
+	insert("company", g.Map{"id": 2, "tenant_id": 1, "name": "企业 2", "status": "active", "created_at": today, "updated_at": today})
+	insert("company", g.Map{"id": 3, "tenant_id": 2, "name": "企业 3", "status": "active", "created_at": today, "updated_at": today})
 
-	insert("report", g.Map{"id": 1, "tenant_id": 1, "status": "pending", "created_at": old, "updated_at": old})
-	insert("report", g.Map{"id": 2, "tenant_id": 1, "status": "pending", "created_at": old, "updated_at": old})
-	insert("report", g.Map{"id": 3, "tenant_id": 1, "status": "upheld", "created_at": old, "updated_at": old})
-	insert("report", g.Map{"id": 4, "tenant_id": 2, "status": "pending", "created_at": old, "updated_at": old})
+	insert("report", g.Map{"id": 1, "tenant_id": 1, "reporter_user_id": 1001, "target_type": "job_post", "target_id": 1, "status": "pending", "created_at": old, "updated_at": old})
+	insert("report", g.Map{"id": 2, "tenant_id": 1, "reporter_user_id": 1002, "target_type": "company", "target_id": 1, "status": "pending", "created_at": old, "updated_at": old})
+	insert("report", g.Map{"id": 3, "tenant_id": 1, "reporter_user_id": 1003, "target_type": "job_post", "target_id": 2, "status": "upheld", "created_at": old, "updated_at": old})
+	insert("report", g.Map{"id": 4, "tenant_id": 2, "reporter_user_id": 2001, "target_type": "job_post", "target_id": 4, "status": "pending", "created_at": old, "updated_at": old})
 
 	insert("feedback", g.Map{"id": 1, "tenant_id": 1, "status": "pending", "created_at": old, "updated_at": old})
 	insert("feedback", g.Map{"id": 2, "tenant_id": 1, "status": "processing", "created_at": old, "updated_at": old})
 	insert("feedback", g.Map{"id": 3, "tenant_id": 1, "status": "resolved", "created_at": old, "updated_at": old})
 
-	insert("application", g.Map{"id": 1, "tenant_id": 1, "status": "submitted", "created_at": today, "updated_at": today})
-	insert("application", g.Map{"id": 2, "tenant_id": 2, "status": "submitted", "created_at": today, "updated_at": today})
+	insert("job_apply", g.Map{"id": 1, "tenant_id": 1, "job_id": 1, "company_id": 1, "user_id": 1001, "resume_id": 1, "status": "submitted", "created_at": today, "updated_at": today})
+	insert("job_apply", g.Map{"id": 2, "tenant_id": 2, "job_id": 4, "company_id": 3, "user_id": 2001, "resume_id": 2, "status": "submitted", "created_at": today, "updated_at": today})
 }
 func (e *testEnv) token(tenantID int64, subject, scope string) string {
 	e.t.Helper()
@@ -439,11 +433,14 @@ func TestDashboardCountsAndTrends(t *testing.T) {
 	if counts.ApplicationsToday != 1 || counts.ActiveJobPosts != 1 || counts.ActiveCompanies != 1 {
 		t.Fatalf("counts=%+v", counts)
 	}
-	if len(data.Applications7d) != 7 || len(data.NewCompanies7d) != 7 {
-		t.Fatalf("trend len=%d/%d", len(data.Applications7d), len(data.NewCompanies7d))
+	if data.Days != 7 {
+		t.Fatalf("days=%d, want 7", data.Days)
 	}
-	if data.Applications7d[6].Count != 1 || data.NewCompanies7d[6].Count != 1 {
-		t.Fatalf("today trend=%+v / %+v", data.Applications7d[6], data.NewCompanies7d[6])
+	if len(data.ApplicationsTrend) != 7 || len(data.NewCompaniesTrend) != 7 {
+		t.Fatalf("trend len=%d/%d", len(data.ApplicationsTrend), len(data.NewCompaniesTrend))
+	}
+	if data.ApplicationsTrend[6].Count != 1 || data.NewCompaniesTrend[6].Count != 1 {
+		t.Fatalf("today trend=%+v / %+v", data.ApplicationsTrend[6], data.NewCompaniesTrend[6])
 	}
 	found := map[string]bool{}
 	for _, todo := range data.Todos {
@@ -453,6 +450,26 @@ func TestDashboardCountsAndTrends(t *testing.T) {
 		if !found[want] {
 			t.Fatalf("missing todo %q in %+v", want, data.Todos)
 		}
+	}
+
+	_, body = env.do(http.MethodGet, "/admin/v1/dashboard?days=30", "tenant-a", admin, nil)
+	data = decodeData[apisys.AdminDashboard](t, body)
+	if data.Days != 30 || len(data.ApplicationsTrend) != 30 || len(data.NewCompaniesTrend) != 30 {
+		t.Fatalf("days=30 trend len=%d/%d", len(data.ApplicationsTrend), len(data.NewCompaniesTrend))
+	}
+	if data.ApplicationsTrend[29].Count != 1 {
+		t.Fatalf("days=30 last point=%+v", data.ApplicationsTrend[29])
+	}
+
+	_, body = env.do(http.MethodGet, "/admin/v1/dashboard?days=90", "tenant-a", admin, nil)
+	data = decodeData[apisys.AdminDashboard](t, body)
+	if data.Days != 90 || len(data.ApplicationsTrend) != 90 {
+		t.Fatalf("days=90 trend len=%d", len(data.ApplicationsTrend))
+	}
+
+	response, body = env.do(http.MethodGet, "/admin/v1/dashboard?days=14", "tenant-a", admin, nil)
+	if response.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("days=14 status=%d env=%+v, want 422", response.StatusCode, body)
 	}
 }
 

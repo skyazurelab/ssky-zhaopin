@@ -16,6 +16,7 @@ import (
 	"recruit/server/internal/consts"
 	tenantstore "recruit/server/internal/repository/tenant"
 	"recruit/server/internal/session"
+	"recruit/server/internal/testkit/dbtest"
 )
 
 const (
@@ -82,11 +83,7 @@ func setupImpersonation(t *testing.T) (string, gdb.DB) {
 		)`,
 	}
 	ctx := context.Background()
-	for _, statement := range statements {
-		if _, err := db.Exec(ctx, statement); err != nil {
-			t.Fatalf("exec ddl: %v\n%s", err, statement)
-		}
-	}
+	dbtest.ApplySchema(t, db, statements...)
 	tenantstore.SetDBProvider(func() gdb.DB { return db })
 	t.Cleanup(func() { tenantstore.SetDBProvider(nil) })
 	if err := authCache.Clear(ctx); err != nil {
@@ -153,10 +150,21 @@ func seedCompanyOwner(t *testing.T, db gdb.DB, tenantID int64) int64 {
 	return ownerID
 }
 
+func impersonationID(ticket string) string {
+	id := "log_" + ticket
+	if len(id) > 26 {
+		return id[:26]
+	}
+	for len(id) < 26 {
+		id += "0"
+	}
+	return id
+}
+
 func seedTicket(t *testing.T, db gdb.DB, ticket string, tenantID int64, target, status string, expires time.Time) {
 	t.Helper()
 	_, err := db.Model("platform_impersonation_log").Data(g.Map{
-		"id":                  "log_" + ticket,
+		"id":                  impersonationID(ticket),
 		"tenant_id":           tenantID,
 		"tenant_name":         "租户",
 		"platform_admin_id":   9001,
@@ -199,7 +207,7 @@ func TestAdminImpersonateConsumesTicket(t *testing.T) {
 	if result.Operator.ID != 9001 || result.Operator.Name != "平台运营" {
 		t.Fatalf("operator = %+v", result.Operator)
 	}
-	if result.ImpersonationID != "log_"+ticketAdmin || result.TicketID != ticketAdmin {
+	if result.ImpersonationID != impersonationID(ticketAdmin) || result.TicketID != ticketAdmin {
 		t.Fatalf("ticket echo = %+v", result)
 	}
 
@@ -210,7 +218,7 @@ func TestAdminImpersonateConsumesTicket(t *testing.T) {
 	if claims.TenantID != 1 || claims.Subject != strconv.FormatInt(adminID, 10) {
 		t.Fatalf("claims subject = %+v", claims)
 	}
-	if claims.ActBy != 9001 || claims.Imp != "log_"+ticketAdmin || !claims.Readonly {
+	if claims.ActBy != 9001 || claims.Imp != impersonationID(ticketAdmin) || !claims.Readonly {
 		t.Fatalf("claims impersonation = act_by:%d imp:%s readonly:%v", claims.ActBy, claims.Imp, claims.Readonly)
 	}
 
@@ -252,6 +260,67 @@ func TestAdminImpersonateConsumesTicket(t *testing.T) {
 	tenantAudit, err := db.Model("admin_operation_log").Where("permission_code", "platform.impersonate").Count()
 	if err != nil || tenantAudit != 1 {
 		t.Fatalf("tenant audit count = %d err=%v", tenantAudit, err)
+	}
+}
+
+func TestImpersonationRefreshKeepsReadonly(t *testing.T) {
+	base, db := setupImpersonation(t)
+	seedTenantAdmin(t, db, 1)
+	seedTicket(t, db, ticketAdmin, 1, "admin", "issued", time.Now().Add(5*time.Minute))
+
+	_, env := request(t, base, "a", http.MethodPost, "/admin/v1/auth/impersonate", "",
+		map[string]string{"ticket": ticketAdmin})
+	result := decodeData[authapi.ImpersonationResult](t, env)
+	if result.RefreshToken == "" {
+		t.Fatalf("impersonation should issue refresh token: %+v", result)
+	}
+
+	response, refreshEnv := request(t, base, "a", http.MethodPost, "/admin/v1/auth/refresh", "",
+		map[string]string{"refresh_token": result.RefreshToken})
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("refresh status = %d env=%+v", response.StatusCode, refreshEnv)
+	}
+	refreshed := decodeData[authapi.RefreshResult](t, refreshEnv)
+	if refreshed.AccessToken == "" || refreshed.RefreshToken == "" || !refreshed.Readonly {
+		t.Fatalf("unexpected refresh result: %+v", refreshed)
+	}
+	if refreshed.RefreshToken == result.RefreshToken {
+		t.Fatalf("refresh token should rotate")
+	}
+	if refreshed.ImpersonationID != result.ImpersonationID || refreshed.ExpiresAt == "" {
+		t.Fatalf("impersonation echo = %+v", refreshed)
+	}
+	claims, err := authn.Parse(refreshed.AccessToken, []byte(testSecret))
+	if err != nil {
+		t.Fatalf("parse refreshed token: %v", err)
+	}
+	if !claims.Readonly || claims.ActBy != 9001 || claims.Imp != result.ImpersonationID {
+		t.Fatalf("refreshed claims lost impersonation = %+v", claims)
+	}
+
+	replay, _ := request(t, base, "a", http.MethodPost, "/admin/v1/auth/refresh", "",
+		map[string]string{"refresh_token": result.RefreshToken})
+	if replay.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("replayed refresh should be 401, got %d", replay.StatusCode)
+	}
+
+	write, _ := request(t, base, "a", http.MethodPost, "/admin/v1/auth/logout", refreshed.AccessToken,
+		map[string]string{"refresh_token": ""})
+	if write.StatusCode != http.StatusForbidden {
+		t.Fatalf("readonly write should be 403, got %d", write.StatusCode)
+	}
+
+	if _, err := db.Model("platform_impersonation_log").Data(g.Map{
+		"status":     "revoked",
+		"updated_at": time.Now().UTC().Format(impersonationDBLayout),
+	}).
+		Where("id", result.ImpersonationID).Update(); err != nil {
+		t.Fatalf("revoke impersonation: %v", err)
+	}
+	revoked, _ := request(t, base, "a", http.MethodPost, "/admin/v1/auth/refresh", "",
+		map[string]string{"refresh_token": refreshed.RefreshToken})
+	if revoked.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("revoked impersonation refresh should be 401, got %d", revoked.StatusCode)
 	}
 }
 

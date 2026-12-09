@@ -259,6 +259,21 @@ type PlatformAuditLog struct {
 	CreatedAt  time.Time      `json:"created_at"`
 }
 
+type PlatformMenuItem struct {
+	ID         int64              `json:"id"`
+	Name       string             `json:"name"`
+	Path       string             `json:"path"`
+	Icon       *string            `json:"icon,omitempty"`
+	Sort       int                `json:"sort"`
+	Permission *string            `json:"permission,omitempty"`
+	Children   []PlatformMenuItem `json:"children"`
+}
+
+type PlatformMenuListEnvelope struct {
+	Envelope
+	Data *PlatformMenuListEnvelopeData `json:"data,omitempty"`
+}
+
 type TenantPageEnvelope struct {
 	Envelope
 	Data *TenantPageEnvelopeData `json:"data,omitempty"`
@@ -410,6 +425,10 @@ const (
 	ImpersonationTargetAdmin   ImpersonationTarget = "admin"
 	ImpersonationTargetCompany ImpersonationTarget = "company"
 )
+
+type PlatformMenuListEnvelopeData struct {
+	List []PlatformMenuItem `json:"list"`
+}
 
 type TenantPageEnvelopeData struct {
 	List     []Tenant `json:"list"`

@@ -123,7 +123,7 @@ type AdminListInvoicesArgs struct {
 
 type AdminIssueInvoiceBody struct {
 	InvoiceNo string     `json:"invoice_no"`
-	FileURL   string     `json:"file_url"`
+	FileURL   string     `json:"file_url,omitempty"`
 	IssuedAt  *time.Time `json:"issued_at,omitempty"`
 }
 
@@ -145,6 +145,43 @@ type PaymentCallbackArgs struct {
 	Channel       string
 	XPaySignature string
 	Body          map[string]any
+}
+
+type AdminListPackagesArgs struct {
+	IncludeQuota *bool
+}
+
+type AdminListPackagesResult struct {
+	List []dto.Package `json:"list"`
+}
+
+type AdminListSubscriptionsArgs struct {
+	CompanyID *int64
+	Status    string
+	Page      *int
+	PageSize  *int
+}
+
+type AdminListSubscriptionsResult struct {
+	List     []dto.AdminSubscription `json:"list"`
+	Total    int                     `json:"total,omitempty"`
+	Page     int                     `json:"page"`
+	PageSize int                     `json:"page_size"`
+}
+
+type AdminCancelSubscriptionArgs struct {
+	ID int64
+}
+
+type AdminCancelSubscriptionResult struct {
+	ID     int64  `json:"id"`
+	Status string `json:"status"`
+}
+
+type AdminCreatePackageOrderArgs struct {
+	CompanyID      int64
+	IdempotencyKey string
+	Body           *dto.AdminPackageOrderRequest
 }
 
 // CompanyListPackages GET /company/v1/packages — 可购套餐
@@ -414,4 +451,65 @@ func (c *Client) PaymentCallback(ctx context.Context, args PaymentCallbackArgs) 
 		return out, err
 	}
 	return out, nil
+}
+
+// AdminListPackages GET /admin/v1/packages — 套餐模板（只读）
+func (c *Client) AdminListPackages(ctx context.Context, args AdminListPackagesArgs) (*AdminListPackagesResult, error) {
+	path := "/admin/v1/packages"
+	query := Query{}
+	if args.IncludeQuota != nil {
+		query["include_quota"] = *args.IncludeQuota
+	}
+	var out AdminListPackagesResult
+	if err := c.Get(ctx, path, query, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// AdminListSubscriptions GET /admin/v1/subscriptions — 企业订阅列表
+func (c *Client) AdminListSubscriptions(ctx context.Context, args AdminListSubscriptionsArgs) (*AdminListSubscriptionsResult, error) {
+	path := "/admin/v1/subscriptions"
+	query := Query{}
+	if args.CompanyID != nil {
+		query["company_id"] = *args.CompanyID
+	}
+	if args.Status != "" {
+		query["status"] = args.Status
+	}
+	if args.Page != nil {
+		query["page"] = *args.Page
+	}
+	if args.PageSize != nil {
+		query["page_size"] = *args.PageSize
+	}
+	var out AdminListSubscriptionsResult
+	if err := c.Get(ctx, path, query, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// AdminCancelSubscription POST /admin/v1/subscriptions/{id}/cancel — 取消企业订阅
+func (c *Client) AdminCancelSubscription(ctx context.Context, args AdminCancelSubscriptionArgs) (*AdminCancelSubscriptionResult, error) {
+	path := "/admin/v1/subscriptions/" + pathValue(args.ID) + "/cancel"
+	var out AdminCancelSubscriptionResult
+	if err := c.Post(ctx, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// AdminCreatePackageOrder POST /admin/v1/companies/{company_id}/package-orders — 代企业下套餐订单
+func (c *Client) AdminCreatePackageOrder(ctx context.Context, args AdminCreatePackageOrderArgs) (*dto.AdminPackageOrderResult, error) {
+	path := "/admin/v1/companies/" + pathValue(args.CompanyID) + "/package-orders"
+	opts := []RequestOption{}
+	if args.IdempotencyKey != "" {
+		opts = append(opts, Idempotent(args.IdempotencyKey))
+	}
+	var out dto.AdminPackageOrderResult
+	if err := c.Post(ctx, path, args.Body, &out, opts...); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }

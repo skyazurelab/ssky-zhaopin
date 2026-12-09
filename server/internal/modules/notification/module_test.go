@@ -7,12 +7,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path/filepath"
+	"recruit/server/internal/testkit/dbtest"
 	"strings"
 	"testing"
 	"time"
 
-	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/net/ghttp"
@@ -75,12 +74,7 @@ func newEnv(t *testing.T) *testEnv {
 	t.Helper()
 	t.Setenv("RECRUIT_JWT_SECRET", testSecret)
 
-	path := filepath.Join(t.TempDir(), "notification.db")
-	db, err := gdb.New(gdb.ConfigNode{Type: "sqlite", Link: fmt.Sprintf("sqlite::@file(%s)", path)})
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	db := dbtest.Open(t)
 	seedSchema(t, db)
 
 	tenantrepo.SetDBProvider(func() gdb.DB { return db })
@@ -101,7 +95,7 @@ func newEnv(t *testing.T) *testEnv {
 		)
 		bootstrap.Build(group)
 	})
-	if err = s.Start(); err != nil {
+	if err := s.Start(); err != nil {
 		t.Fatalf("start server: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Shutdown() })
@@ -191,12 +185,7 @@ func seedSchema(t *testing.T, db gdb.DB) {
 			updated_at TEXT NOT NULL
 		)`,
 	}
-	ctx := context.Background()
-	for _, statement := range statements {
-		if _, err := db.Exec(ctx, statement); err != nil {
-			t.Fatalf("create table: %v\n%s", err, statement)
-		}
-	}
+	dbtest.ApplySchema(t, db, statements...)
 }
 
 // ---------------------------------------------------------------------------
@@ -348,7 +337,7 @@ func (e *testEnv) insertCompanyUser(tenantID, id, companyID int64, owner int) {
 	now := nowString()
 	e.insert("company_user", g.Map{
 		"id": id, "tenant_id": tenantID, "company_id": companyID,
-		"username": fmt.Sprintf("company-%d", id), "realname": fmt.Sprintf("企业账号 %d", id),
+		"username": fmt.Sprintf("company-%d", id), "password_hash": "", "mobile": fmt.Sprintf("139%08d", id), "realname": fmt.Sprintf("企业账号 %d", id),
 		"is_owner": owner, "status": "active", "created_at": now, "updated_at": now,
 	})
 }
@@ -987,5 +976,81 @@ func TestNotificationCrossTenant404(t *testing.T) {
 	}
 	if result := decode[notificationapi.NotificationListResult](t, body); result.Total != 0 {
 		t.Fatalf("same tenant other user list = %+v", result)
+	}
+}
+
+func TestAdminAnnouncementLifecycle(t *testing.T) {
+	env := newEnv(t)
+	admin := env.token(1, "1", consts.ScopeAdmin)
+	company := env.token(1, "5001", consts.ScopeCompany)
+
+	res, _ := env.doJSON(http.MethodGet, "/admin/v1/announcements", "tenant-a", company, nil)
+	if res.StatusCode != http.StatusForbidden {
+		t.Fatalf("company scope list should be 403, got %d", res.StatusCode)
+	}
+
+	// 新建草稿：默认 draft，无发布时间。
+	res, body := env.doJSON(http.MethodPost, "/admin/v1/announcements", "tenant-a", admin, map[string]any{
+		"title": "系统维护通知", "content": "12 月 10 日凌晨维护", "target_type": 1, "is_pinned": true,
+	})
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("create announcement status=%d msg=%s", res.StatusCode, body.Msg)
+	}
+	created := decode[notificationapi.Announcement](t, body)
+	if created.Status != "draft" || !created.IsPinned || created.PublishedAt != nil || created.Content == nil {
+		t.Fatalf("unexpected created announcement %+v", created)
+	}
+
+	res, body = env.doJSON(http.MethodGet, "/admin/v1/announcements?keyword=维护&status=draft", "tenant-a", admin, nil)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("list announcements status=%d msg=%s", res.StatusCode, body.Msg)
+	}
+	page := decode[notificationapi.AnnouncementPage](t, body)
+	if page.Total != 1 || len(page.List) != 1 || page.List[0].ID != created.ID {
+		t.Fatalf("unexpected announcement page %+v", page)
+	}
+
+	// 编辑标题与目标端。
+	res, body = env.doJSON(http.MethodPut, fmt.Sprintf("/admin/v1/announcements/%d", created.ID), "tenant-a", admin, map[string]any{
+		"title": "系统维护通知（延期）", "content": "维护推迟到下周二", "target_type": 2, "is_pinned": false,
+	})
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("update announcement status=%d msg=%s", res.StatusCode, body.Msg)
+	}
+	updated := decode[notificationapi.Announcement](t, body)
+	if updated.Title != "系统维护通知（延期）" || updated.TargetType != 2 || updated.IsPinned {
+		t.Fatalf("unexpected updated announcement %+v", updated)
+	}
+
+	// 发布：记录发布时间；重复发布幂等，发布时间不变。
+	res, body = env.doJSON(http.MethodPost, fmt.Sprintf("/admin/v1/announcements/%d/publish", created.ID), "tenant-a", admin, map[string]any{"action": "publish"})
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("publish announcement status=%d msg=%s", res.StatusCode, body.Msg)
+	}
+	published := decode[notificationapi.Announcement](t, body)
+	if published.Status != "published" || published.PublishedAt == nil {
+		t.Fatalf("unexpected published announcement %+v", published)
+	}
+	res, body = env.doJSON(http.MethodPost, fmt.Sprintf("/admin/v1/announcements/%d/publish", created.ID), "tenant-a", admin, map[string]any{"action": "publish"})
+	republished := decode[notificationapi.Announcement](t, body)
+	if res.StatusCode != http.StatusOK || republished.PublishedAt == nil || *republished.PublishedAt != *published.PublishedAt {
+		t.Fatalf("republish changed published_at: %v -> %v", published.PublishedAt, republished.PublishedAt)
+	}
+
+	// 下线：回到草稿，保留首次发布时间。
+	res, body = env.doJSON(http.MethodPost, fmt.Sprintf("/admin/v1/announcements/%d/publish", created.ID), "tenant-a", admin, map[string]any{"action": "offline"})
+	offline := decode[notificationapi.Announcement](t, body)
+	if res.StatusCode != http.StatusOK || offline.Status != "draft" || offline.PublishedAt == nil {
+		t.Fatalf("unexpected offline announcement %+v", offline)
+	}
+	res, body = env.doJSON(http.MethodPost, fmt.Sprintf("/admin/v1/announcements/%d/publish", created.ID), "tenant-a", admin, map[string]any{"action": "archive"})
+	if res.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("invalid action should be 422, got %d msg=%s", res.StatusCode, body.Msg)
+	}
+	res, _ = env.doJSON(http.MethodPut, "/admin/v1/announcements/999999", "tenant-a", admin, map[string]any{
+		"title": "不存在的公告", "target_type": 1, "is_pinned": false,
+	})
+	if res.StatusCode != http.StatusNotFound {
+		t.Fatalf("missing announcement update should be 404, got %d", res.StatusCode)
 	}
 }

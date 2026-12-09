@@ -7,7 +7,7 @@
 | `domain/` | 状态机与权限码 |
 | `db/` | 表结构、可执行 DDL、旧库映射 |
 | `inventory/` | 旧平台路由与能力清单 |
-| `exec/` | 执行计划与验收报告：M1 `EXEC-PLAN.md` / `ACCEPTANCE.md`；M2~M13 各自的 `EXEC-PLAN-M*.md` / `TASKS-M*.csv` / `ACCEPTANCE-M*.md` |
+| `exec/` | 执行计划与验收报告：M1 `EXEC-PLAN.md` / `ACCEPTANCE.md`；M2~M17 各自的 `EXEC-PLAN-M*.md` / `TASKS-M*.csv` / `ACCEPTANCE-M*.md`；三端联合验证 `VERIFY-JOINT-*.md`；后台前端规划 `PLAN-ADMIN-WEB.md` |
 | `customer-confirmations.md` | 开工前需客户确认的 9 项 |
 
 ## 常用回归

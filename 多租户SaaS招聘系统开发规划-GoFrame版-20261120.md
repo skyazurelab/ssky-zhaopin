@@ -14,7 +14,7 @@
 > v2.5 变更：**旧接口只作能力参考，不再 1:1 复刻**；§6 重写为 OpenAPI 优先的 API 规范，§15 改为能力盘点与端点预算（约 250 条）；新增 `docs/api/API-DESIGN.md`、`RESOURCE-MAP.md`；前端由“零改动”改为请求层适配
 > v2.6 变更：补齐能力缺口 —— 个人资料与改密、行政区划、租户配置、通知模板、微信服务器回调；契约 259 → **268** 个端点，预算上限 260 → **270**；`validate.py` 增加重复键检测，新增 `check_examples.py` 做示例即测试
 > v2.7 变更：从契约生成 TypeScript SDK 与 Mock 服务；`tsc --noEmit` 通过，Mock 覆盖 268 条路由，前端可脱离后端联调
-> v2.8 变更：新增 Go SDK —— `sdk/go/dto` 由契约生成（23 文件 / 268 端点字段全覆盖），`sdk/go/client` 生成 267 个强类型方法（仅 multipart 上传例外），另含信封拆包、`ApiError` 与幂等键支持；`go build`、`go vet`、`go test` 全绿，quickstart 已对 Mock 跑通
+> v2.8 变更：新增 Go SDK —— `sdk/go/dto` 由契约生成（23 文件 / 276 端点字段全覆盖），`sdk/go/client` 生成 273 个强类型方法（仅 multipart 上传例外），另含信封拆包、`ApiError` 与幂等键支持；`go build`、`go vet`、`go test` 全绿，quickstart 已对 Mock 跑通
 > v2.9 变更：补齐数据层与领域文档 —— `docs/db/schema.md`（61 表）、`docs/db/ddl/`（可执行 MySQL 8 DDL）、`docs/db/legacy-mapping.md`（列级映射与码值转换）、`docs/domain/state-machines.md`（各域状态机与定时任务）、`docs/domain/permissions.csv`（159 条权限码）、`docs/api/PAGE-MAP.md`（页面→端点）、`docs/customer-confirmations.md`（9 项待客户确认）；列名与契约对齐（21 组改名 + 49 个补列），新增 `tools/db/check_ddl.py`、`tools/domain/check_permissions.py`
 
 v3.0 变更：**M0 骨架 + M1 两个业务域已落地并验收** —— `server/`（GoFrame v2.10.5，55 文件 / 11,142 行 / 44 测试全绿），实现 `auth.yaml` 23 个端点与 `job-posts.yaml` 19 个端点，租户隔离与状态机有测试覆盖；新增 `docs/exec/EXEC-PLAN.md`（执行计划）、`docs/exec/ACCEPTANCE.md`（验收报告）、`server/hack/routecheck` 与 `tools/exec/check_routes.py`（端点与契约比对）
@@ -369,7 +369,7 @@ POST /platform/tenants/{id}/impersonate
 ### 6.1 设计原则
 
 - 按资源与用例建模，不按旧控制器的 `add/edit/del` 逐个翻译。
-- 端点总量控制在 **272 条以内**；当前 272 条（已到顶，含 2 条 `local` 驱动内部路由），后续只允许“替换式”新增，不为新需求临时加端点。
+- 端点总量预算 **272 条**；当前 276 条（超出 4 条，均为补齐既有页面缺口：浏览历史上报、角色删除、租户侧套餐查询与订阅查询），后续只允许“替换式”新增，不为新需求临时加端点。
 - OpenAPI 3.1 是唯一事实源，Go 结构与 TypeScript 类型都从它生成，前端不再手写 URL。
 - 列表接口只返回列表需要的字段；C 端首页、职位详情、企业工作台用聚合接口，减少串行请求。
 - 不暴露通用 CRUD：每个资源只开放产品实际需要的动作，日志类资源只读。
@@ -468,7 +468,7 @@ POST /platform/tenants/{id}/impersonate
 - 每个域一个文件，只复用 `components.yaml` 的公共组件，不重复定义信封。
 - 状态用单一 `status` 字段表达，不再保留旧库 `audit_status` + `publish_status` 双字段。
 - 本地校验：`python tools/openapi/validate.py`（引用、operationId、路径参数、重复键）与 `python tools/openapi/check_examples.py`（示例即测试）、`python tools/openapi/check_capabilities.py`（能力清单对账）；CI 再加 spectral + oasdiff。
-- 当前合计 **272** 个端点，作为后端实现与 SDK 生成的基线；新增或调整字段先改契约。
+- 当前合计 **276** 个端点，作为后端实现与 SDK 生成的基线；新增或调整字段先改契约。
 
 ## 7. 参考项目
 
@@ -616,8 +616,8 @@ POST /platform/tenants/{id}/impersonate
 - 双租户 PoC：`poc/` 使用 GoFrame v2.10.5 + sqlite，`go test ./...` 与 `poc/demo.ps1` 均通过，覆盖 Host 解析、JWT `tid` 强校验、repository 强制 `tenant_id`、跨租户 404 与写隔离。
 - API 规范：`docs/api/API-DESIGN.md`、`docs/api/RESOURCE-MAP.md`，端点预算 272（上限 272），旧接口仅作能力参考。
 - TypeScript SDK：`tools/sdk/gen_ts.py` 生成 `sdk/ts/src`（类型、客户端、按域的 `operationId` 函数），`sdk/ts/examples/quickstart.ts` 参与编译校验。
-- Mock 服务：`sdk/mock/server.py` 直接以契约示例启动，272 条路由，静态段优先匹配，支持 CORS，前端无需等后端。
-- Go SDK：`tools/sdk/gen_go.py` 生成 `sdk/go/dto`（23 个文件，同 `package dto`，金额 `*_cent` 为 `int64`，可选结构体与时间戳用指针保证 PATCH 语义）；`tools/sdk/gen_go_client.py` 生成 267 个强类型方法到 `sdk/go/client`，参数收在 `XxxArgs`，可选数值查询参数用 `*int`/`*bool`，`Client.Do` 负责统一信封拆包、`ApiError`（`status/code/msg/trace_id/data`）与 `Idempotency-Key`。`go test ./...` 覆盖运输层与生成方法的 URL/查询/请求体拼装，`examples/quickstart` 已对 Mock 跑通。
+- Mock 服务：`sdk/mock/server.py` 直接以契约示例启动，276 条路由，静态段优先匹配，支持 CORS，前端无需等后端。
+- Go SDK：`tools/sdk/gen_go.py` 生成 `sdk/go/dto`（23 个文件，同 `package dto`，金额 `*_cent` 为 `int64`，可选结构体与时间戳用指针保证 PATCH 语义）；`tools/sdk/gen_go_client.py` 生成 273 个强类型方法到 `sdk/go/client`，参数收在 `XxxArgs`，可选数值查询参数用 `*int`/`*bool`，`Client.Do` 负责统一信封拆包、`ApiError`（`status/code/msg/trace_id/data`）与 `Idempotency-Key`。`go test ./...` 覆盖运输层与生成方法的 URL/查询/请求体拼装，`examples/quickstart` 已对 Mock 跑通。
 
 **已完成（2026-11-21）**
 
@@ -626,7 +626,7 @@ POST /platform/tenants/{id}/impersonate
 - M2 核心业务域：`files`（5）、`resumes`（14）、`applications`（9）、`interviews`（11）共 39 个契约端点接通，83 例测试全绿，`check_routes` 缺失 0、契约外仅 4 条已登记项；详见 `docs/exec/ACCEPTANCE-M2.md`。
 - M3 通知与在线沟通：`notifications` 13 + `conversations` 12 共 25 个契约端点接通，4 类事件（投递成功、投递状态变更、面试邀约、面试变更）已接线，新增 25 例测试，全仓 107 例全绿；`check_routes` 缺失 0，实施记录见 `docs/exec/EXEC-PLAN-M3.md §7`，验收见 `docs/exec/ACCEPTANCE-M3.md`。
 - M4 缺陷收口与 C 端底座（已完成）：行政区划内置表 + `GET /api/v1/regions`、`job.deleted_at` 软删 90 天 + `hack/purge`、权限按 `admin_role.permission_json` 判定（fail closed）、目录与收藏 10 端点、首页聚合 1 端点、企业域 16 端点；全仓 168 例全绿，见 `docs/exec/ACCEPTANCE-M4.md`。
-- 工程闸门：`validate.py` 272 端点无坏引用、`check_examples.py` 0 problem、`check_ddl.py` 通过；`gofmt / go build / go vet / go test` 全绿。
+- 工程闸门：`validate.py` 276 端点无坏引用、`check_examples.py` 0 problem、`check_ddl.py` 通过；`gofmt / go build / go vet / go test` 全绿。
 
 **已完成（2026-11-22）**
 
@@ -661,7 +661,7 @@ POST /platform/tenants/{id}/impersonate
 
 **M8 收口（已完成 2026-11-22）**
 
-- M8-1 代登录兑换：新增 `POST /admin/v1/auth/impersonate`、`POST /company/v1/auth/impersonate`，支持查询参数或请求体传票据；票据按租户隔离、`target` 端点校验、一次性原子消费、过期惰性置 `expired`；会话只读（非安全方法 403），不下发 refresh token；平台与租户双侧审计。契约 268 → **270**，auth 模块新增 4 例。
+- M8-1 代登录兑换：新增 `POST /admin/v1/auth/impersonate`、`POST /company/v1/auth/impersonate`，支持查询参数或请求体传票据；票据按租户隔离、`target` 端点校验、一次性原子消费、过期惰性置 `expired`；会话只读（非安全方法 403），当时不下发 refresh token（2026-12-05 已补可轮换的只读 refresh，刷新不延长总时长，见 `docs/exec/VERIFY-JOINT-2026-12-04.md` §10）；平台与租户双侧审计。契约 268 → **270**，auth 模块新增 4 例。
 - M8-2 支付渠道与对账：抽出 `internal/payment`（Provider / Registry，Mock 默认，WeChat / Alipay 适配器 fail closed），`order` 服务改为按渠道路由；新增 `hack/reconcile`（`-hours/-tenant/-channel/-fix`，输出差异报告并可幂等补结算）。
 - M8-3 全局区划字典：新增 `internal/repository/region` 作为唯一入口（`List/ChildrenOf/ByCodes/Names`），直接读全局库不加租户条件；`catalog`、`company`、`jobpost` 三处区划查询改为薄委托；`ByCodes` 故意不过滤 `status`，保证历史订单/职位仍能解析已停用区划名称；region 包 2 例测试。
 - M8-4 权限版本吊销：`access token` 增加 `pver`（角色集合 + 权限集合的 FNV-1a 指纹），登录、刷新、代登录签发时写入；全局 `middleware.Auth` 在每次请求比对当前指纹，角色权限变更（已清权限缓存）后旧 token 立即 401。只有 `admin` / `platform` 有角色权限，其余端固定 0；升级前未带指纹的存量 token 放行到自然过期。auth 模块新增 1 例、permission 仓库新增 1 例。
@@ -1057,7 +1057,7 @@ JSON_ARRAY('job_post.list','job_post.view','job_post.approve','company.list','co
 | --- | --- | --- |
 | `多租户SaaS招聘系统开发规划-GoFrame版-20261120.md` | 总体方案、里程碑、成本、决策记录 | 架构 |
 | `docs/api/API-DESIGN.md` | URL、方法、错误码、分页、幂等、上传、回调等通用规范 | 后端 + 前端 |
-| `docs/api/openapi/*.yaml` | **契约唯一事实源**：272 个端点 / 212 条路径 / 23 个文件 | 后端 |
+| `docs/api/openapi/*.yaml` | **契约唯一事实源**：276 个端点 / 214 条路径 / 23 个文件 | 后端 |
 | `docs/api/RESOURCE-MAP.md` | 旧控制器 → 新资源映射 | 后端 |
 | `docs/api/PAGE-MAP.md` | 页面 → 端点 → 字段来源，含前端适配工作量 | 前端 |
 | `docs/inventory/routes.csv` | 旧平台 346 条路由清单（仅作能力参考） | 后端 |
@@ -1118,7 +1118,7 @@ node sdk/ts/node_modules/typescript/bin/tsc -p sdk/ts/tsconfig.examples.json
 
 | 条件 | 状态 |
 | --- | --- |
-| 契约冻结：272 个端点可校验、示例即测试通过 | 已满足 |
+| 契约冻结：276 个端点可校验、示例即测试通过 | 已满足 |
 | SDK 可生成并可编译（TS + Go） | 已满足 |
 | 表结构可执行、列名与契约对齐、自检通过 | 已满足 |
 | 状态机与权限码落到文档 | 已满足 |

@@ -181,7 +181,7 @@ func applyListFilter(m *gdb.Model, ctx context.Context, f ListFilter) *gdb.Model
 	}
 	if f.Public {
 		m = m.Where("status", model.JobStatusPublished).
-			Where("(expires_at IS NULL OR expires_at = '' OR expires_at > ?)", NowString()).
+			Where("(expires_at IS NULL OR expires_at > ?)", NowString()).
 			Where("company_id IN (SELECT id FROM company WHERE tenant_id = ? AND status = ?)", tenantctx.ID(ctx), "active")
 	}
 	return m
@@ -345,7 +345,7 @@ func CountCompanyJobs(ctx context.Context, companyID int64) (int, error) {
 	return notDeleted(ctx, scopedModel(ctx, "job")).
 		Where("company_id", companyID).
 		Where("status", model.JobStatusPublished).
-		Where("(expires_at IS NULL OR expires_at = '' OR expires_at > ?)", NowString()).
+		Where("(expires_at IS NULL OR expires_at > ?)", NowString()).
 		Count()
 }
 

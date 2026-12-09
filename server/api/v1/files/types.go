@@ -17,6 +17,14 @@ type FileObject struct {
 	CreatedAt  string `json:"created_at"`
 }
 
+// FilePage 是后台文件库分页。
+type FilePage struct {
+	List     []FileObject `json:"list"`
+	Total    int          `json:"total"`
+	Page     int          `json:"page"`
+	PageSize int          `json:"page_size"`
+}
+
 // PresignRequest 是申请直传签名的请求。
 type PresignRequest struct {
 	Filename string `json:"filename"`

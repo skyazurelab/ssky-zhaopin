@@ -167,6 +167,12 @@ func (c *Client) ApiListBrowseHistory(ctx context.Context, args ApiListBrowseHis
 	return &out, nil
 }
 
+// ApiRecordBrowseHistory POST /api/v1/browse-history — 记录浏览
+func (c *Client) ApiRecordBrowseHistory(ctx context.Context, body *dto.BrowseHistoryRecordRequest) error {
+	path := "/api/v1/browse-history"
+	return c.Post(ctx, path, body, nil)
+}
+
 // ApiClearBrowseHistory DELETE /api/v1/browse-history — 清空浏览历史
 func (c *Client) ApiClearBrowseHistory(ctx context.Context) (*dto.BrowseHistoryClearResult, error) {
 	path := "/api/v1/browse-history"

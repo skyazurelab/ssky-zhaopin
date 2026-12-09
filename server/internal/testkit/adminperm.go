@@ -9,6 +9,8 @@ import (
 
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
+
+	"recruit/server/internal/testkit/dbtest"
 )
 
 // adminUserDDL 是 admin_user 的 sqlite 子集，只保留权限解析与登录断言需要的列。
@@ -66,11 +68,7 @@ func SeedAdminPermission(t *testing.T, db gdb.DB) {
 	t.Helper()
 	ctx := context.Background()
 
-	for _, ddl := range []string{adminUserDDL, adminRoleDDL, adminUserRoleDDL} {
-		if _, err := db.Exec(ctx, ddl); err != nil {
-			t.Fatalf("create admin permission table: %v", err)
-		}
-	}
+	dbtest.ApplySchema(t, db, adminUserDDL, adminRoleDDL, adminUserRoleDDL)
 
 	for _, tenantID := range []int64{1, 2} {
 		if _, err := db.Model("admin_role").Ctx(ctx).Data(g.Map{
@@ -86,15 +84,15 @@ func SeedAdminPermission(t *testing.T, db gdb.DB) {
 		}
 
 		if _, err := db.Model("admin_user").Ctx(ctx).Data(g.Map{
-			"id":        tenantID,
-			"tenant_id": tenantID,
-			"role_id":   tenantID,
-			"username":  "admin",
-			"password":  "",
-			"name":      "管理员",
-			"nickname":  "管理员",
-			"phone":     "13800000001",
-			"status":    "active",
+			"id":            tenantID,
+			"tenant_id":     tenantID,
+			"role_id":       tenantID,
+			"password_hash": "",
+			"username":      "admin",
+			"name":          "管理员",
+			"nickname":      "管理员",
+			"phone":         "13800000001",
+			"status":        "active",
 		}).Insert(); err != nil {
 			t.Fatalf("seed admin_user for tenant %d: %v", tenantID, err)
 		}

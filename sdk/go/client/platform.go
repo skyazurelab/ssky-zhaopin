@@ -204,6 +204,10 @@ type PlatformListAuditLogsResult struct {
 	PageSize int                    `json:"page_size"`
 }
 
+type PlatformMenusResult struct {
+	List []dto.MenuItem `json:"list"`
+}
+
 type WebhookWechatVerifyArgs struct {
 	Signature string
 	Timestamp string
@@ -552,6 +556,16 @@ func (c *Client) PlatformListAuditLogs(ctx context.Context, args PlatformListAud
 	}
 	var out PlatformListAuditLogsResult
 	if err := c.Get(ctx, path, query, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// PlatformMenus GET /platform/v1/menus — 平台控制台菜单
+func (c *Client) PlatformMenus(ctx context.Context) (*PlatformMenusResult, error) {
+	path := "/platform/v1/menus"
+	var out PlatformMenusResult
+	if err := c.Get(ctx, path, nil, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

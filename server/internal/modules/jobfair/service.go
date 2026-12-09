@@ -378,28 +378,12 @@ func (s *Service) Update(ctx context.Context, id int64, req apijf.UpsertRequest)
 
 // ListSignups 返回报名名单。
 func (s *Service) ListSignups(ctx context.Context, fairID int64, f SignupFilter) (*apijf.SignupPage, error) {
-	fair, err := repo.GetFair(ctx, fairID)
-	if err != nil {
-		return nil, resp.NewError(consts.CodeInternal, "招聘会查询失败")
-	}
-	if fair == nil {
-		return nil, resp.NewError(consts.CodeNotFound, "招聘会不存在")
-	}
-	if f.Status != "" && !signupStatuses[f.Status] {
-		return nil, errValidation([]apijf.FieldError{{Field: "status", Code: "invalid_enum", Message: "status 取值不合法"}})
-	}
-	if f.Source != "" && f.Source != "user" && f.Source != "admin" {
-		return nil, errValidation([]apijf.FieldError{{Field: "source", Code: "invalid_enum", Message: "source 取值不合法"}})
+	if err := validateSignupQuery(ctx, fairID, f); err != nil {
+		return nil, err
 	}
 	page, pageSize := consts.NormalizePage(f.Page, f.PageSize)
-	rows, total, err := repo.ListSignups(ctx, repo.SignupFilter{
-		FairID:   fairID,
-		Status:   f.Status,
-		Source:   f.Source,
-		Keyword:  strings.TrimSpace(f.Keyword),
-		Page:     page,
-		PageSize: pageSize,
-	})
+	f.Page, f.PageSize = page, pageSize
+	rows, total, err := repo.ListSignups(ctx, repoSignupFilter(fairID, f))
 	if err != nil {
 		return nil, resp.NewError(consts.CodeInternal, "报名名单查询失败")
 	}
@@ -412,6 +396,46 @@ func (s *Service) ListSignups(ctx context.Context, fairID int64, f SignupFilter)
 		list = append(list, *item)
 	}
 	return &apijf.SignupPage{List: list, Total: total, Page: page, PageSize: pageSize}, nil
+}
+
+// ExportSignups 返回某场次全部报名记录，筛选与排序口径同 ListSignups。
+func (s *Service) ExportSignups(ctx context.Context, fairID int64, f SignupFilter) ([]model.EventSignup, error) {
+	if err := validateSignupQuery(ctx, fairID, f); err != nil {
+		return nil, err
+	}
+	rows, err := repo.ListSignupsForExport(ctx, repoSignupFilter(fairID, f))
+	if err != nil {
+		return nil, resp.NewError(consts.CodeInternal, "报名名单查询失败")
+	}
+	return rows, nil
+}
+
+func validateSignupQuery(ctx context.Context, fairID int64, f SignupFilter) error {
+	fair, err := repo.GetFair(ctx, fairID)
+	if err != nil {
+		return resp.NewError(consts.CodeInternal, "招聘会查询失败")
+	}
+	if fair == nil {
+		return resp.NewError(consts.CodeNotFound, "招聘会不存在")
+	}
+	if f.Status != "" && !signupStatuses[f.Status] {
+		return errValidation([]apijf.FieldError{{Field: "status", Code: "invalid_enum", Message: "status 取值不合法"}})
+	}
+	if f.Source != "" && f.Source != "user" && f.Source != "admin" {
+		return errValidation([]apijf.FieldError{{Field: "source", Code: "invalid_enum", Message: "source 取值不合法"}})
+	}
+	return nil
+}
+
+func repoSignupFilter(fairID int64, f SignupFilter) repo.SignupFilter {
+	return repo.SignupFilter{
+		FairID:   fairID,
+		Status:   f.Status,
+		Source:   f.Source,
+		Keyword:  strings.TrimSpace(f.Keyword),
+		Page:     f.Page,
+		PageSize: f.PageSize,
+	}
 }
 
 // ---------------------------------------------------------------------------

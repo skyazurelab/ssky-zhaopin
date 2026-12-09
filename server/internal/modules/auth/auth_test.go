@@ -8,12 +8,11 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
+	"recruit/server/internal/testkit/dbtest"
 	"strings"
 	"testing"
 	"time"
 
-	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/net/ghttp"
@@ -65,14 +64,7 @@ func (testResolver) ResolveID(_ context.Context, id int64) (tenantctx.Info, bool
 
 func newTestDB(t *testing.T) gdb.DB {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "auth_test.db")
-	db, err := gdb.New(gdb.ConfigNode{Type: "sqlite", Link: fmt.Sprintf("sqlite::@file(%s)", path)})
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	ctx := context.Background()
-	t.Cleanup(func() { _ = db.Close(ctx) })
-
+	db := dbtest.Open(t)
 	statements := []string{
 		`CREATE TABLE user (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -105,6 +97,9 @@ func newTestDB(t *testing.T) gdb.DB {
 			last_login_ip TEXT NOT NULL DEFAULT '',
 			phone TEXT NOT NULL DEFAULT '',
 			email TEXT NOT NULL DEFAULT '',
+			totp_secret TEXT NOT NULL DEFAULT '',
+			totp_enabled INTEGER NOT NULL DEFAULT 0,
+			totp_last_step INTEGER NOT NULL DEFAULT 0,
 			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 		)`,
@@ -194,11 +189,7 @@ func newTestDB(t *testing.T) gdb.DB {
 			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 		)`,
 	}
-	for _, statement := range statements {
-		if _, err = db.Exec(ctx, statement); err != nil {
-			t.Fatalf("exec ddl: %v\n%s", err, statement)
-		}
-	}
+	dbtest.ApplySchema(t, db, statements...)
 	return db
 }
 

@@ -138,10 +138,10 @@ MySQL 接通后按原顺序补跑一次，作为 G3 的正式冒烟证据。
 | 8 | `local` 存储下 `presign` 签发的是内部一次性 PUT 地址（`/files/v1/local-uploads/{id}`，契约外 1 条） | 上线换 OSS 后改走对象存储签名 |
 | 9 | `scan_status` 初始为 `pending`，无杀毒服务 | 上线前接扫描服务并回填 |
 | 10 | 删除简历不做快照，改以「存在非终态投递则 409」规避 | 后续在 `job_apply` 加快照字段 |
-| 11 | 人才库额度未接，`GET /company/v1/talents` 返回 `{charged:false, remain:null}` | 额度系统随订单域一起接 |
+| 11 | ~~人才库额度未接，`GET /company/v1/talents` 返回 `{charged:false, remain:null}`~~ | 已修复：首次查看按 `resume_view` 扣减并写 `company_resume_view`，重复查看不扣，额度不足返回 422 |
 | 12 | `current_city` 固定 `null`，无城市字典与定位解析 | 字典域补齐后回填 |
 | 13 | 后台改简历状态的 `reason` 只写结构化日志，`resume` 表无对应列 | M6 审计表落库 |
-| 14 | 人才库限流 `429`、多字段 `sort`、敏感词 `422` 未实现 | M3/M4 |
+| 14 | ~~人才库限流 `429`、多字段 `sort`、敏感词 `422` 未实现~~ | 已修复（2026-12-08）：`sort` 支持 `id/updated_at/work_years/education_level`；列表 30 次/分钟、详情 60 次/分钟，超限 429 + `Retry-After`；敏感词 422 已落地 |
 | 15 | 企业查看投递详情未接简历查看额度，不扣减、不返回 `422 quota_exceeded` | 随订单/额度域接入 |
 | 16 | 投递详情里的简历为实时联表，非投递时快照；简历被修改会影响历史展示 | M3 在 `job_apply` 加快照字段 |
 | 17 | 投递列表 `sort` 仅支持 `created_at` / `last_action_at`，其余字段忽略 | 需要时按索引扩列 |

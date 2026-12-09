@@ -166,6 +166,48 @@ paths:
                 format: binary
         '404': { $ref: './components.yaml#/components/responses/NotFound' }
 
+  /admin/v1/files:
+    get:
+      tags: [文件]
+      operationId: adminListFiles
+      summary: 后台文件库
+      description: |
+        租户管理员分页查看本租户登记的文件，按 ID 倒序；跨租户不可见。
+        `keyword` 模糊匹配文件名；`purpose` 按用途过滤；`owner_type` 按上传主体过滤。
+      parameters:
+        - name: purpose
+          in: query
+          schema: { $ref: '#/components/schemas/FilePurpose' }
+        - name: keyword
+          in: query
+          description: 文件名关键字，最多 50 字
+          schema: { type: string, maxLength: 50 }
+        - name: owner_type
+          in: query
+          schema: { type: string, enum: [admin, company, app, platform] }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/FilePageOK' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+      x-permission: file.list
+
+  /admin/v1/files/{id}:
+    delete:
+      tags: [文件]
+      operationId: adminDeleteFile
+      summary: 后台删除文件
+      description: 删除本租户任意文件并清理对象存储；已被简历附件引用时返回 409。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '204': { description: 已删除 }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+      x-permission: file.delete
+
 components:
   schemas:
     FilePurpose:
@@ -225,6 +267,24 @@ components:
           properties:
             data: { $ref: '#/components/schemas/FileObject' }
 
+    FilePage:
+      type: object
+      required: [list, total, page, page_size]
+      properties:
+        list:
+          type: array
+          items: { $ref: '#/components/schemas/FileObject' }
+        total: { type: integer, minimum: 0 }
+        page: { type: integer, minimum: 1 }
+        page_size: { type: integer, minimum: 1 }
+
+    FilePageEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/FilePage' }
+
     PresignEnvelope:
       allOf:
         - $ref: './components.yaml#/components/schemas/Envelope'
@@ -277,3 +337,8 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/FileEnvelope' }
+    FilePageOK:
+      description: 文件库分页
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/FilePageEnvelope' }

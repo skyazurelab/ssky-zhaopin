@@ -509,3 +509,13 @@ func parseID(raw string) (int64, error) {
 	}
 	return id, nil
 }
+
+// menus 处理 GET /platform/v1/menus，返回当前平台账号可见菜单。
+func (h *handler) menus(r *ghttp.Request) {
+	result, err := h.svc.Menus(r.Context())
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+	resp.Success(r, result)
+}

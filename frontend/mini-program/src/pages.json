@@ -1,0 +1,243 @@
+{
+  "easycom": {
+    "autoscan": true,
+    "custom": {
+      "^App(.*)": "@/components/App$1.vue"
+    }
+  },
+  "pages": [
+    {
+      "path": "pages/home/index",
+      "style": {
+        "navigationBarTitleText": "招聘",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/jobs/index",
+      "style": {
+        "navigationBarTitleText": "职位",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/messages/index",
+      "style": {
+        "navigationBarTitleText": "消息",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/resumes/index",
+      "style": {
+        "navigationBarTitleText": "简历",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/profile/index",
+      "style": {
+        "navigationBarTitleText": "我的"
+      }
+    }
+  ],
+  "subPackages": [
+    {
+      "root": "pages/sub",
+      "pages": [
+        {
+          "path": "auth/login",
+          "style": {
+            "navigationBarTitleText": "登录"
+          }
+        },
+        {
+          "path": "auth/register",
+          "style": {
+            "navigationBarTitleText": "注册"
+          }
+        },
+        {
+          "path": "auth/forgot",
+          "style": {
+            "navigationBarTitleText": "找回密码"
+          }
+        },
+        {
+          "path": "jobs/detail",
+          "style": {
+            "navigationBarTitleText": "职位详情"
+          }
+        },
+        {
+          "path": "jobs/city",
+          "style": {
+            "navigationBarTitleText": "选择城市"
+          }
+        },
+        {
+          "path": "companies/index",
+          "style": {
+            "navigationBarTitleText": "企业",
+            "enablePullDownRefresh": true
+          }
+        },
+        {
+          "path": "companies/detail",
+          "style": {
+            "navigationBarTitleText": "企业主页"
+          }
+        },
+        {
+          "path": "articles/index",
+          "style": {
+            "navigationBarTitleText": "资讯",
+            "enablePullDownRefresh": true
+          }
+        },
+        {
+          "path": "articles/detail",
+          "style": {
+            "navigationBarTitleText": "资讯详情"
+          }
+        },
+        {
+          "path": "applications/index",
+          "style": {
+            "navigationBarTitleText": "我的投递",
+            "enablePullDownRefresh": true
+          }
+        },
+        {
+          "path": "applications/detail",
+          "style": {
+            "navigationBarTitleText": "投递详情"
+          }
+        },
+        {
+          "path": "interviews/index",
+          "style": {
+            "navigationBarTitleText": "我的面试",
+            "enablePullDownRefresh": true
+          }
+        },
+        {
+          "path": "resumes/edit",
+          "style": {
+            "navigationBarTitleText": "编辑简历"
+          }
+        },
+        {
+          "path": "profile/edit",
+          "style": {
+            "navigationBarTitleText": "编辑资料"
+          }
+        },
+        {
+          "path": "profile/favorites",
+          "style": {
+            "navigationBarTitleText": "我的收藏",
+            "enablePullDownRefresh": true
+          }
+        },
+        {
+          "path": "profile/history",
+          "style": {
+            "navigationBarTitleText": "浏览历史",
+            "enablePullDownRefresh": true
+          }
+        },
+        {
+          "path": "profile/feedback",
+          "style": {
+            "navigationBarTitleText": "意见反馈"
+          }
+        },
+        {
+          "path": "profile/about",
+          "style": {
+            "navigationBarTitleText": "关于我们"
+          }
+        },
+        {
+          "path": "messages/chat",
+          "style": {
+            "navigationBarTitleText": "聊天"
+          }
+        },
+        {
+          "path": "notifications/index",
+          "style": {
+            "navigationBarTitleText": "通知",
+            "enablePullDownRefresh": true
+          }
+        },
+        {
+          "path": "activities/index",
+          "style": {
+            "navigationBarTitleText": "活动中心",
+            "enablePullDownRefresh": true
+          }
+        },
+        {
+          "path": "activities/jobfair",
+          "style": {
+            "navigationBarTitleText": "招聘会"
+          }
+        },
+        {
+          "path": "agreements/detail",
+          "style": {
+            "navigationBarTitleText": "协议"
+          }
+        }
+      ]
+    }
+  ],
+  "tabBar": {
+    "color": "#64748b",
+    "selectedColor": "#2563eb",
+    "backgroundColor": "#ffffff",
+    "borderStyle": "white",
+    "list": [
+      {
+        "pagePath": "pages/home/index",
+        "text": "首页",
+        "iconPath": "static/tabbar/home.png",
+        "selectedIconPath": "static/tabbar/home-active.png"
+      },
+      {
+        "pagePath": "pages/jobs/index",
+        "text": "职位",
+        "iconPath": "static/tabbar/jobs.png",
+        "selectedIconPath": "static/tabbar/jobs-active.png"
+      },
+      {
+        "pagePath": "pages/messages/index",
+        "text": "消息",
+        "iconPath": "static/tabbar/message.png",
+        "selectedIconPath": "static/tabbar/message-active.png"
+      },
+      {
+        "pagePath": "pages/resumes/index",
+        "text": "简历",
+        "iconPath": "static/tabbar/resume.png",
+        "selectedIconPath": "static/tabbar/resume-active.png"
+      },
+      {
+        "pagePath": "pages/profile/index",
+        "text": "我的",
+        "iconPath": "static/tabbar/profile.png",
+        "selectedIconPath": "static/tabbar/profile-active.png"
+      }
+    ]
+  },
+  "globalStyle": {
+    "navigationBarTextStyle": "black",
+    "navigationBarTitleText": "招聘",
+    "navigationBarBackgroundColor": "#ffffff",
+    "backgroundColor": "#f8fafc",
+    "backgroundColorTop": "#f8fafc",
+    "backgroundColorBottom": "#f8fafc"
+  }
+}

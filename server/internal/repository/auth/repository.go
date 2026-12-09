@@ -206,6 +206,29 @@ func TouchPlatformAdminLogin(ctx context.Context, id int64, ip string, at time.T
 	return err
 }
 
+// ConsumePlatformTOTPStep 以条件更新消费一个 TOTP 时间步，返回是否成功消费。
+// 同一时间步重复提交会因 totp_last_step 已前进而返回 false，用于防重放。
+func ConsumePlatformTOTPStep(ctx context.Context, adminID, step int64) (bool, error) {
+	if adminID <= 0 || step <= 0 {
+		return false, nil
+	}
+	result, err := tenantstore.ModelWithoutScope(ctx, "admin_user").
+		Where("tenant_id", 0).
+		Where("id", adminID).
+		Where("totp_enabled", 1).
+		Where("totp_last_step < ?", step).
+		Data(g.Map{"totp_last_step": step, "updated_at": time.Now()}).
+		Update()
+	if err != nil {
+		return false, err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return affected > 0, nil
+}
+
 // FindCompanyUserByMobile 按手机号查企业账号。
 func FindCompanyUserByMobile(ctx context.Context, mobile string) (*model.CompanyUser, error) {
 	return scanCompanyUser(tenantstore.Model(ctx, "company_user").Where("mobile", mobile))

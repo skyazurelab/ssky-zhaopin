@@ -242,3 +242,13 @@ components:
             msg: 请求过于频繁
             data: { retry_after: 60 }
             trace_id: "01J8X6R5T9WQ3M2N"
+    ServiceUnavailable:
+      description: 依赖服务或租户配置不可用
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            code: 50001
+            msg: 服务暂不可用
+            data: null
+            trace_id: "01J8X6R5T9WQ3M2N"

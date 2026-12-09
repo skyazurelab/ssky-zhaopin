@@ -1,9 +1,13 @@
 package jobfair
 
 import (
+	"encoding/csv"
 	"encoding/json"
+	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gogf/gf/v2/net/ghttp"
 
@@ -174,6 +178,69 @@ func (h *handler) adminSignups(r *ghttp.Request) {
 		return
 	}
 	resp.Success(r, result)
+}
+
+// adminExportSignups 处理 GET /admin/v1/job-fairs/{id}/signups/export，直接输出 CSV。
+func (h *handler) adminExportSignups(r *ghttp.Request) {
+	id, err := parseID(r.Get("id").String())
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+	rows, err := h.svc.ExportSignups(r.Context(), id, SignupFilter{
+		Status:  r.Get("status").String(),
+		Source:  r.Get("source").String(),
+		Keyword: r.Get("keyword").String(),
+	})
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+
+	filename := fmt.Sprintf("job-fair-%d-signups-%s.csv", id, time.Now().In(cst).Format("20060102"))
+	r.Response.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	r.Response.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	r.Response.Header().Set("Cache-Control", "no-store")
+	r.Response.WriteHeader(http.StatusOK)
+
+	if _, err = r.Response.Writer.Write([]byte("\uFEFF")); err != nil {
+		return
+	}
+	w := csv.NewWriter(r.Response.Writer)
+	_ = w.Write([]string{"报名ID", "姓名", "手机号", "状态", "来源", "简历ID", "公司", "意向岗位", "备注", "报名时间"})
+	for _, row := range rows {
+		_ = w.Write([]string{
+			strconv.FormatInt(row.ID, 10),
+			row.Name,
+			row.Phone,
+			row.Status,
+			signupSource(row.Source),
+			formatExportInt(row.ResumeID),
+			row.CompanyName,
+			row.PositionIntent,
+			row.Remark,
+			formatExportTime(row.CreatedAt),
+		})
+	}
+	w.Flush()
+}
+
+func formatExportInt(value int64) string {
+	if value <= 0 {
+		return ""
+	}
+	return strconv.FormatInt(value, 10)
+}
+
+func formatExportTime(value string) string {
+	formatted := formatDBTime(value)
+	if formatted == "" {
+		return ""
+	}
+	if parsed, err := time.Parse(time.RFC3339, formatted); err == nil {
+		return parsed.In(cst).Format("2006-01-02 15:04:05")
+	}
+	return formatted
 }
 
 func decodeBody(r *ghttp.Request, pointer any) error {

@@ -9,13 +9,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path/filepath"
+	"recruit/server/internal/testkit/dbtest"
 	"sort"
 	"strings"
 	"testing"
 	"time"
 
-	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/net/ghttp"
@@ -271,12 +270,7 @@ func newEnv(t *testing.T) *testEnv {
 	g.Cfg().SetAdapter(adapter)
 	t.Cleanup(func() { g.Cfg().SetAdapter(oldAdapter) })
 
-	path := filepath.Join(t.TempDir(), "platform.db")
-	db, err := gdb.New(gdb.ConfigNode{Type: "sqlite", Link: fmt.Sprintf("sqlite::@file(%s)", path)})
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	db := dbtest.Open(t)
 	seedSchema(t, db)
 	seedFixtures(t, db)
 	testkit.SeedAdminPermission(t, db)
@@ -469,12 +463,7 @@ func seedSchema(t *testing.T, db gdb.DB) {
 		)`,
 		`CREATE UNIQUE INDEX uk_package_code ON package (code)`,
 	}
-	ctx := context.Background()
-	for _, ddl := range ddls {
-		if _, err := db.Exec(ctx, ddl); err != nil {
-			t.Fatalf("create schema: %v", err)
-		}
-	}
+	dbtest.ApplySchema(t, db, ddls...)
 }
 
 func seedFixtures(t *testing.T, db gdb.DB) {
@@ -515,7 +504,7 @@ func seedPlatformAdmin(t *testing.T, db gdb.DB) {
 		t.Fatalf("seed platform role: %v", err)
 	}
 	if _, err := db.Model("admin_user").Ctx(ctx).Data(g.Map{
-		"id": 100, "tenant_id": 0, "role_id": 900, "username": "platform",
+		"id": 100, "tenant_id": 0, "role_id": 900, "username": "platform", "password_hash": "",
 		"name": "平台运营", "phone": "13900000000", "status": "active",
 	}).Insert(); err != nil {
 		t.Fatalf("seed platform admin: %v", err)
@@ -1237,5 +1226,50 @@ func TestPlatformAuditAndWechatWebhook(t *testing.T) {
 		"/webhooks/wechat/message?signature="+signature+"&timestamp="+timestamp+"&nonce="+nonce, "", []byte(`<xml></xml>`))
 	if status != http.StatusOK || body != "success" {
 		t.Fatalf("webhook message status=%d body=%s", status, body)
+	}
+}
+
+type menuItem struct {
+	ID         int64      `json:"id"`
+	Name       string     `json:"name"`
+	Path       string     `json:"path"`
+	Icon       *string    `json:"icon"`
+	Sort       int        `json:"sort"`
+	Permission *string    `json:"permission"`
+	Children   []menuItem `json:"children"`
+}
+
+type menuList struct {
+	List []menuItem `json:"list"`
+}
+
+func TestPlatformMenus(t *testing.T) {
+	env := newEnv(t)
+	token := env.platformToken()
+
+	response, body := env.do(http.MethodGet, "/platform/v1/menus", token, nil)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("menus status=%d body=%+v", response.StatusCode, body)
+	}
+	menus := decodeData[menuList](t, body)
+	if len(menus.List) != 3 {
+		t.Fatalf("bootstrap platform admin should see 3 menus: %+v", menus.List)
+	}
+	paths := make([]string, 0, len(menus.List))
+	for _, item := range menus.List {
+		paths = append(paths, item.Path)
+		if item.Permission == nil || *item.Permission == "" {
+			t.Fatalf("menu %s should carry permission", item.Path)
+		}
+	}
+	want := []string{"/platform/tenants", "/platform/packages", "/platform/audit-logs"}
+	if strings.Join(paths, ",") != strings.Join(want, ",") {
+		t.Fatalf("menu paths = %v, want %v", paths, want)
+	}
+
+	// 未认证：401
+	response, _ = env.do(http.MethodGet, "/platform/v1/menus", "", nil)
+	if response.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("anonymous menus status=%d, want 401", response.StatusCode)
 	}
 }

@@ -190,6 +190,7 @@ func (h *handler) listTalents(r *ghttp.Request) {
 		WorkYearsMin:   r.Get("work_years_min").Float64(),
 		Gender:         r.Get("gender").String(),
 		JobStatus:      r.Get("job_status").String(),
+		Sort:           r.Get("sort").String(),
 		Page:           r.Get("page").Int(),
 		PageSize:       r.Get("page_size").Int(),
 	})

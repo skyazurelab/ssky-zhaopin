@@ -67,7 +67,7 @@ DDL 统计：**70 表 / 960 列 / 313 键**（M6 为 68 / 941 / 305）。
 2. **资金余额未回填**：`balance_cent` 恒为 `null`，退款只记流水，不做账户余额。
 3. **区划字典**：M8 已收口到 `internal/repository/region`，统一直接读全局库（不加租户条件），`catalog`/`company`/`jobpost` 改为薄委托；`ByCodes` 不过滤 `status`，历史数据仍可解析已停用区划。
 4. **`files` 两条历史路由**：M8 已收编进 `files.yaml` 并标记 `x-internal: true`（`local` 驱动专用），契约外路由归零；生产切 OSS 后随之下线。
-5. **`impersonate` 兑换端点**：M8 已补齐 `/admin/v1/auth/impersonate`、`/company/v1/auth/impersonate`，支持查询参数或请求体传票据，一次性消费、按租户隔离、只读会话（写操作 403），并同时写平台与租户审计；代登录不下发 refresh token，过期后需平台重新签发票据。
+5. **`impersonate` 兑换端点**：M8 已补齐 `/admin/v1/auth/impersonate`、`/company/v1/auth/impersonate`，支持查询参数或请求体传票据，一次性消费、按租户隔离、只读会话（写操作 403），并同时写平台与租户审计。2026-12-05 起改为下发可轮换的只读 refresh token（刷新不延长总时长，撤销或超期即 401），只有票据过期才需平台重新签发，见 `docs/exec/VERIFY-JOINT-2026-12-04.md` §10。
 6. **微信消息只验签**：`POST /webhooks/wechat/message` 当前只验签并回 `success`，消息业务的异步处理留待消息中心。
 7. **支付渠道**：M8 已抽出 `internal/payment` 适配层（Provider / Registry，Mock 默认，WeChat / Alipay 适配器 fail closed），新增 `hack/reconcile` 对账任务；真实商户号与证书仍未配置，默认模式下 `/pay` 返回 Mock 预支付参数。启用真实渠道需设置 `RECRUIT_PAY_PROVIDER` 及各渠道环境变量。
 8. **平台账号未走角色配置**：平台账号权限沿用 `admin_user.role_id → admin_role.permission_json`，引导账号 `role_id=0` 放行并告警，正式环境需收口。

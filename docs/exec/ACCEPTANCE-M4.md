@@ -59,10 +59,11 @@
 | --- | --- |
 | `docs/db/ddl/003_tenant.sql` | `job` 加 `deleted_at datetime NULL` + `KEY idx_tenant_id_deleted_at (tenant_id, deleted_at)` |
 | `tools/db/gen_schema.py` | `EXTRA_COLUMNS["job"]` / `EXTRA_KEYS["job"]` 同步，重跑后 `001_platform.sql` 零差异 |
-| `server/hack/purge/main.go` | `--days 90 --dry-run --batch --dsn`；只删「已软删、超期、无 `job_apply`」的职位，有投递的计入 `skipped` |
-| `server/hack/purge/main_test.go` | 2 例：筛选与跳过、列缺失时不动 |
+| `server/internal/purge/purge.go` | 清理核心：只删「已软删、超期、无 `job_apply`」的职位，有投递的计入 `skipped`；支持 dry-run 与分批 |
+| `server/internal/purge/purge_test.go` | 3 例：dry-run 只统计、分批删除并跳过有投递、旧表缺列不动 |
+| `server/hack/purge/main.go` | 命令行入口：`--days 90 --dry-run --batch --dsn`，复用 `internal/purge` |
 
-**验证**：探针自动切软删路径，业务代码零改动；sqlite 端到端造 4 条数据 → dry-run `deletable=1, skipped=1` → 实跑只删 id=1，有投递的 id=2 保留；`go test ./hack/purge` 全绿。
+**验证**：探针自动切软删路径，业务代码零改动；sqlite 端到端造 5 条数据 → dry-run `deletable=2, skipped=1` → 实跑分批只删 id=1/5，有投递的 id=2 保留；`go test ./internal/purge ./hack/purge` 全绿。
 
 **保留策略**：删除后 90 天内可恢复（`deleted_at` 置空即可）；90 天后由 `purge` 物理清理；有投递记录的职位**永不物理删除**，保证投递与面试历史可追溯。
 

@@ -26,6 +26,9 @@ func Response(r *ghttp.Request) {
 
 	var apiErr *resp.Error
 	if errors.As(err, &apiErr) {
+		for key, value := range apiErr.Headers {
+			r.Response.Header().Set(key, value)
+		}
 		resp.FailData(r, apiErr.Code, apiErr.Msg, apiErr.Data)
 		return
 	}

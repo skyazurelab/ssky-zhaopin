@@ -58,8 +58,8 @@ func ListBanners(ctx context.Context) ([]Banner, error) {
 		Where("status", "enabled").
 		Where("position", "home_banner").
 		WhereIn("client", []string{"all", "user"}).
-		Where("(start_at IS NULL OR start_at = '' OR start_at <= ?)", now).
-		Where("(end_at IS NULL OR end_at = '' OR end_at >= ?)", now).
+		Where("(start_at IS NULL OR start_at <= ?)", now).
+		Where("(end_at IS NULL OR end_at >= ?)", now).
 		Order("sort ASC, id ASC").
 		Scan(&rows)
 	if err != nil {

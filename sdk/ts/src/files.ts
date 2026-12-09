@@ -1,6 +1,6 @@
 // 由 tools/sdk/gen_ts.py 生成，请勿手改。
 import type { Client } from './client';
-import type { FileObject, PresignRequest, PresignResult } from './types';
+import type { FileObject, FilePage, FilePurpose, PresignRequest, PresignResult } from './types';
 
 export interface UploadFileArgs {
   body: FormData;
@@ -40,4 +40,26 @@ export interface DeleteFileArgs {
 
 export function deleteFile(client: Client, args: DeleteFileArgs): Promise<void> {
   return client.request("DELETE", `/files/v1/uploads/${args.id}`);
+}
+
+export interface AdminListFilesArgs {
+  query?: {
+    purpose?: FilePurpose;
+    keyword?: string;
+    owner_type?: "admin" | "company" | "app" | "platform";
+    page?: number;
+    page_size?: number;
+  };
+}
+
+export function adminListFiles(client: Client, args: AdminListFilesArgs = {}): Promise<FilePage> {
+  return client.request("GET", `/admin/v1/files`, { query: args.query });
+}
+
+export interface AdminDeleteFileArgs {
+  id: number;
+}
+
+export function adminDeleteFile(client: Client, args: AdminDeleteFileArgs): Promise<void> {
+  return client.request("DELETE", `/admin/v1/files/${args.id}`);
 }

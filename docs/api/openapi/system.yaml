@@ -79,10 +79,16 @@ paths:
       tags: [租户工作台]
       operationId: adminGetDashboard
       summary: 工作台
-      description: 返回待办计数、关键指标与 7 日趋势；数据允许 30 秒缓存。
+      description: 返回待办计数、关键指标与近 `days` 天趋势；数据允许 30 秒缓存。
+      parameters:
+        - name: days
+          in: query
+          description: 趋势窗口（自然日，含今天），默认 7。
+          schema: { type: integer, enum: [7, 30, 90], default: 7 }
       responses:
         '200': { $ref: '#/components/responses/AdminDashboardOK' }
         '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
       x-permission: dashboard
 
   /admin/v1/audit-logs:
@@ -177,16 +183,17 @@ components:
 
     AdminDashboard:
       type: object
-      required: [counts, todos, generated_at]
+      required: [days, counts, todos, applications_trend, new_companies_trend, generated_at]
       properties:
+        days: { type: integer, enum: [7, 30, 90] }
         counts: { $ref: '#/components/schemas/AdminDashboardCounts' }
         todos:
           type: array
           items: { $ref: '#/components/schemas/AdminDashboardTodo' }
-        applications_7d:
+        applications_trend:
           type: array
           items: { $ref: '#/components/schemas/TrendPoint' }
-        new_companies_7d:
+        new_companies_trend:
           type: array
           items: { $ref: '#/components/schemas/TrendPoint' }
         generated_at: { type: string, format: date-time }
@@ -385,6 +392,7 @@ components:
             code: 0
             msg: ok
             data:
+              days: 7
               counts:
                 pending_job_posts: 12
                 pending_companies: 3
@@ -398,7 +406,7 @@ components:
                 - { type: job_review, title: "待审职位", count: 12, path: "/recruit/job-reviews", priority: high }
                 - { type: company_review, title: "待审企业", count: 3, path: "/companies/reviews", priority: normal }
                 - { type: complaint, title: "待处理投诉", count: 2, path: "/moderation/complaints", priority: high }
-              applications_7d:
+              applications_trend:
                 - { date: "2026-11-14", count: 72 }
                 - { date: "2026-11-15", count: 68 }
                 - { date: "2026-11-16", count: 91 }
@@ -406,7 +414,7 @@ components:
                 - { date: "2026-11-18", count: 97 }
                 - { date: "2026-11-19", count: 88 }
                 - { date: "2026-11-20", count: 86 }
-              new_companies_7d:
+              new_companies_trend:
                 - { date: "2026-11-14", count: 2 }
                 - { date: "2026-11-15", count: 1 }
                 - { date: "2026-11-16", count: 3 }

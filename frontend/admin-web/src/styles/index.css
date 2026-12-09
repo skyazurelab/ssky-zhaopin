@@ -1,0 +1,219 @@
+@import './tokens.css';
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--app-bg);
+  color: var(--app-text);
+  font-family: 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', system-ui, sans-serif;
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+::selection {
+  background: #dbe5fd;
+}
+
+a {
+  color: var(--app-primary);
+  text-decoration: none;
+}
+
+a:hover {
+  color: var(--app-primary-dark);
+}
+
+.page {
+  padding: 20px;
+}
+
+.page-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.page-title h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.2px;
+}
+
+.page-title .sub {
+  margin-top: 4px;
+  color: var(--app-text-weak);
+  font-size: 12px;
+}
+
+.panel {
+  background: var(--app-panel);
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-radius-lg);
+  padding: 18px;
+  box-shadow: var(--app-shadow-sm);
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+/* 面板内第二组筛选/批量操作：做成浅色操作条，与查询区形成层次 */
+.panel > .filters + .filters {
+  padding: 8px 12px;
+  background: #f8fafc;
+  border: 1px dashed var(--app-border-strong);
+  border-radius: var(--app-radius);
+  margin-bottom: 14px;
+}
+
+/* 筛选区内的日期区间选择器默认会被拉满整行，统一收敛为固定宽度 */
+.filters .el-date-editor.el-input__wrapper,
+.filters .el-date-editor--daterange,
+.filters .el-date-editor--datetimerange {
+  width: 300px;
+  flex: 0 0 auto;
+}
+
+.table-footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+
+.muted {
+  color: var(--app-text-weak);
+}
+
+.mono {
+  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+  font-size: 12px;
+}
+
+.detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px 24px;
+}
+
+.detail-item {
+  border-bottom: 1px dashed var(--app-border);
+  padding-bottom: 8px;
+}
+
+.detail-item dt {
+  color: var(--app-text-weak);
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+
+.detail-item dd {
+  margin: 0;
+  word-break: break-word;
+}
+
+.section-tabs {
+  margin-bottom: 12px;
+}
+
+.readonly-banner {
+  background: #fef3c7;
+  border-bottom: 1px solid #fcd34d;
+  color: #92400e;
+  padding: 8px 16px;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+/* ---------- Element Plus 统一外观 ---------- */
+
+.el-button {
+  font-weight: 500;
+}
+
+.el-button--primary:not(.is-plain):not(.is-text):not(.is-link) {
+  box-shadow: 0 1px 2px rgba(37, 99, 235, 0.24);
+}
+
+.el-tag {
+  border-radius: var(--app-radius-sm);
+  font-weight: 500;
+}
+
+.el-input__wrapper,
+.el-select__wrapper,
+.el-textarea__inner,
+.el-input-number .el-input__wrapper {
+  border-radius: var(--app-radius-sm);
+}
+
+.el-table {
+  --el-table-border-color: var(--app-border);
+  --el-table-header-bg-color: #f8fafc;
+  --el-table-header-text-color: var(--app-text-sub);
+  --el-table-row-hover-bg-color: #f6f9ff;
+  border-radius: var(--app-radius);
+}
+
+.el-table th.el-table__cell {
+  background: #f8fafc;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+}
+
+/* 固定列的表头/单元格保持与普通列一致的底色 */
+.el-table th.el-table-fixed-column--left,
+.el-table th.el-table-fixed-column--right {
+  background: #f8fafc;
+}
+
+.el-table td.el-table__cell {
+  padding: 11px 0;
+}
+
+.el-table__body tr:hover > td.el-table__cell {
+  background: #f6f9ff;
+}
+
+.el-pagination {
+  --el-pagination-button-width: 30px;
+  --el-pagination-button-height: 30px;
+  font-weight: 500;
+}
+
+.el-dialog {
+  border-radius: var(--app-radius-lg);
+  box-shadow: var(--app-shadow-lg);
+}
+
+.el-dialog__header {
+  font-weight: 600;
+}
+
+.el-card {
+  border-radius: var(--app-radius-lg);
+  border-color: var(--app-border);
+  box-shadow: var(--app-shadow-sm);
+}
+
+.el-alert {
+  border-radius: var(--app-radius);
+}

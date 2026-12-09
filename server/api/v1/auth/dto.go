@@ -106,6 +106,14 @@ type LoginResult struct {
 	User         UserSummary   `json:"user"`
 }
 
+// RefreshResult 是 refresh 接口结果；代登录只读会话额外带回只读标记与整体到期时间。
+type RefreshResult struct {
+	LoginResult
+	Readonly        bool   `json:"readonly"`
+	ImpersonationID string `json:"impersonation_id,omitempty"`
+	ExpiresAt       string `json:"expires_at,omitempty"`
+}
+
 // MeResult 与 MeOK 响应完全对应。
 type MeResult struct {
 	User        UserSummary   `json:"user"`
@@ -221,6 +229,7 @@ type ImpersonationOperator struct {
 // 代登录不下发 refresh_token：票据一次性，过期后需平台重新签发。
 type ImpersonationResult struct {
 	AccessToken     string                `json:"access_token"`
+	RefreshToken    string                `json:"refresh_token"`
 	TokenType       string                `json:"token_type"`
 	ExpiresIn       int                   `json:"expires_in"`
 	Scope           string                `json:"scope"`

@@ -58,6 +58,17 @@ var (
 		statusWithdrawn: true,
 	}
 
+	// 站内信面向求职者，状态需转成中文文案，避免出现 submitted/withdrawn 之类枚举值。
+	statusLabels = map[string]string{
+		statusSubmitted:     "已投递",
+		statusViewed:        "已查看",
+		statusCommunicating: "沟通中",
+		statusInterviewing:  "面试中",
+		statusOffered:       "已录用",
+		statusRejected:      "不合适",
+		statusWithdrawn:     "已撤回",
+	}
+
 	// 企业端可提交的目标状态。
 	companyTargets = map[string]bool{
 		statusViewed: true, statusCommunicating: true, statusInterviewing: true,
@@ -395,7 +406,7 @@ func (s *Service) Withdraw(ctx context.Context, id int64, reason string) (*appli
 		ReceiverID:   record.UserID,
 		BizType:      noticeBizApplication,
 		Title:        noticeTitleApplyStatus,
-		Content:      fmt.Sprintf("投递「%s」状态更新为 %s", record.JobTitle, statusWithdrawn),
+		Content:      fmt.Sprintf("投递「%s」状态更新为 %s", record.JobTitle, statusLabel(statusWithdrawn)),
 		LinkType:     noticeLinkApplication,
 		LinkValue:    strconv.FormatInt(id, 10),
 	}); err != nil {
@@ -588,7 +599,7 @@ func (s *Service) CompanyUpdateStatus(ctx context.Context, id int64, status, rem
 		ReceiverID:   record.UserID,
 		BizType:      noticeBizApplication,
 		Title:        noticeTitleApplyStatus,
-		Content:      fmt.Sprintf("投递「%s」状态更新为 %s", record.JobTitle, status),
+		Content:      fmt.Sprintf("投递「%s」状态更新为 %s", record.JobTitle, statusLabel(status)),
 		LinkType:     noticeLinkApplication,
 		LinkValue:    strconv.FormatInt(id, 10),
 	}); err != nil {
@@ -898,6 +909,14 @@ func formatTime(value string) string {
 		return ""
 	}
 	return parsed.In(cst).Format(time.RFC3339)
+}
+
+// statusLabel 把投递状态码转成面向求职者的中文文案，未知状态原样返回。
+func statusLabel(status string) string {
+	if label, ok := statusLabels[status]; ok {
+		return label
+	}
+	return status
 }
 
 func optionalTime(value string) *string {

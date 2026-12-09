@@ -235,6 +235,67 @@ func (h *handler) adminListInvoices(r *ghttp.Request) {
 	resp.Success(r, result)
 }
 
+func (h *handler) adminListPackages(r *ghttp.Request) {
+	includeQuota := true
+	if raw := strings.TrimSpace(r.Get("include_quota").String()); raw != "" {
+		includeQuota = raw == "true" || raw == "1"
+	}
+	result, err := h.svc.AdminListPackages(r.Context(), includeQuota)
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+	resp.Success(r, result)
+}
+
+func (h *handler) adminListSubscriptions(r *ghttp.Request) {
+	filter := repo.SubscriptionFilter{
+		CompanyID: r.Get("company_id").Int64(),
+		Status:    strings.TrimSpace(r.Get("status").String()),
+		Page:      r.Get("page").Int(),
+		PageSize:  r.Get("page_size").Int(),
+	}
+	result, err := h.svc.AdminListSubscriptions(r.Context(), filter)
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+	resp.Success(r, result)
+}
+
+func (h *handler) adminCancelSubscription(r *ghttp.Request) {
+	id, err := parseID(r.Get("id").String())
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+	result, err := h.svc.AdminCancelSubscription(r.Context(), id)
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+	resp.Success(r, result)
+}
+
+func (h *handler) adminCreatePackageOrder(r *ghttp.Request) {
+	companyID, err := parseID(r.Get("company_id").String())
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+	var req apio.AdminPackageOrderRequest
+	if err = decodeBody(r, &req); err != nil {
+		r.SetError(err)
+		return
+	}
+	result, _, err := h.svc.AdminCreatePackageOrder(r.Context(), companyID, req, r.Header.Get("Idempotency-Key"))
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+	resp.Success(r, result)
+}
+
 func (h *handler) adminIssueInvoice(r *ghttp.Request) {
 	id, err := parseID(r.Get("id").String())
 	if err != nil {

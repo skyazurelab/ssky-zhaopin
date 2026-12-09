@@ -202,6 +202,8 @@ paths:
       description: |
         只检索公开且未封禁的简历，返回脱敏摘要（姓名打码、无手机与邮箱）。
         响应附带剩余查看额度，前端用尽时直接引导续费。
+        `sort` 支持 `id`、`updated_at`、`work_years`、`education_level`，多字段逗号分隔，
+        `-` 前缀表示倒序；非白名单字段忽略并回退默认排序。
       parameters:
         - name: keyword
           in: query
@@ -230,6 +232,7 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/TalentListOK' }
         '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
 
   /company/v1/talents/{id}:
     get:
@@ -245,6 +248,7 @@ paths:
         '200': { $ref: '#/components/responses/TalentOK' }
         '404': { $ref: './components.yaml#/components/responses/NotFound' }
         '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+        '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
 
   /admin/v1/resumes:
     get:

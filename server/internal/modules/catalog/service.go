@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -495,29 +496,59 @@ func (s *Service) ClearBrowseHistory(ctx context.Context) (*apicatalog.BrowseHis
 	return &apicatalog.BrowseHistoryClearResult{Deleted: int(deleted)}, nil
 }
 
-// RecordBrowse 记录一次职位浏览：同职位只更新时间，不新增行。
+// RecordBrowseJob 记录当前登录求职者对某职位的浏览，供 POST /api/v1/browse-history 使用。
+// 职位不存在、草稿、软删或跨租户返回 404；写入失败返回 500，调用方据此重试。
+func (s *Service) RecordBrowseJob(ctx context.Context, jobID int64) error {
+	userID, err := appUserID(ctx)
+	if err != nil {
+		return err
+	}
+	if jobID < 1 {
+		return errValidation("job_id", "out_of_range", "job_id 必须为正整数")
+	}
+	exists, err := repo.FavoriteJobExists(ctx, jobID)
+	if err != nil {
+		return resp.NewError(consts.CodeInternal, "职位查询失败")
+	}
+	if !exists {
+		return resp.NewError(consts.CodeNotFound, "职位不存在")
+	}
+	if err = s.writeBrowse(ctx, userID, jobID); err != nil {
+		g.Log().Warningf(ctx, "record browse failed: user_id=%d job_id=%d err=%v", userID, jobID, err)
+		return resp.NewError(consts.CodeInternal, "浏览记录写入失败")
+	}
+	return nil
+}
+
+// RecordBrowse 在主流程内记录一次职位浏览：同职位只更新时间，不新增行。
 //
-// 该方法不暴露路由，供 T5/后续职位详情接线；失败只记 Warning，不影响主流程。
+// 失败只记 Warning，不影响主流程；显式上报走 RecordBrowseJob。
 func (s *Service) RecordBrowse(ctx context.Context, userID, jobID int64) error {
+	if err := s.writeBrowse(ctx, userID, jobID); err != nil {
+		g.Log().Warningf(ctx, "record browse failed: user_id=%d job_id=%d err=%v", userID, jobID, err)
+	}
+	return nil
+}
+
+// writeBrowse 写入浏览记录：已有同职位记录时只刷新 updated_at。
+func (s *Service) writeBrowse(ctx context.Context, userID, jobID int64) error {
 	if userID <= 0 || jobID <= 0 {
-		g.Log().Warningf(ctx, "record browse skipped: invalid user_id=%d job_id=%d", userID, jobID)
-		return nil
+		return fmt.Errorf("invalid user_id=%d job_id=%d", userID, jobID)
 	}
 
 	now := time.Now().UTC().Format(dbTimeLayout)
 	row, err := repo.FindBrowseHistory(ctx, userID, jobID)
 	if err != nil {
-		g.Log().Warningf(ctx, "record browse lookup failed: user_id=%d job_id=%d err=%v", userID, jobID, err)
-		return nil
+		return fmt.Errorf("lookup: %w", err)
 	}
 	if row != nil {
 		if _, err = repo.TouchBrowseHistory(ctx, row.ID, userID, now); err != nil {
-			g.Log().Warningf(ctx, "record browse touch failed: user_id=%d job_id=%d err=%v", userID, jobID, err)
+			return fmt.Errorf("touch: %w", err)
 		}
 		return nil
 	}
 	if _, err = repo.InsertBrowseHistory(ctx, userID, jobID, now); err != nil {
-		g.Log().Warningf(ctx, "record browse insert failed: user_id=%d job_id=%d err=%v", userID, jobID, err)
+		return fmt.Errorf("insert: %w", err)
 	}
 	return nil
 }

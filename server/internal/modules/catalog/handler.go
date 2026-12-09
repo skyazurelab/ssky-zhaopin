@@ -159,6 +159,20 @@ func (h *handler) listBrowseHistory(r *ghttp.Request) {
 	resp.Success(r, result)
 }
 
+// recordBrowse 处理 POST /api/v1/browse-history：同一职位重复上报只刷新时间。
+func (h *handler) recordBrowse(r *ghttp.Request) {
+	var req apicatalog.BrowseHistoryRecordRequest
+	if err := decodeBody(r, &req, true); err != nil {
+		r.SetError(err)
+		return
+	}
+	if err := h.svc.RecordBrowseJob(r.Context(), req.JobID); err != nil {
+		r.SetError(err)
+		return
+	}
+	resp.NoContent(r)
+}
+
 // clearBrowseHistory 处理 DELETE /api/v1/browse-history，返回实际删除条数。
 func (h *handler) clearBrowseHistory(r *ghttp.Request) {
 	result, err := h.svc.ClearBrowseHistory(r.Context())

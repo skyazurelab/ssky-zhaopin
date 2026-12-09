@@ -7,12 +7,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path/filepath"
+	"recruit/server/internal/testkit/dbtest"
 	"strings"
 	"testing"
 	"time"
 
-	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/net/ghttp"
@@ -63,12 +62,7 @@ func newEnv(t *testing.T, withNotice bool) *testEnv {
 	t.Helper()
 	t.Setenv("RECRUIT_JWT_SECRET", testSecret)
 
-	path := filepath.Join(t.TempDir(), "home.db")
-	db, err := gdb.New(gdb.ConfigNode{Type: "sqlite", Link: fmt.Sprintf("sqlite::@file(%s)", path)})
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	db := dbtest.Open(t)
 	seedHome(t, db, withNotice)
 
 	tenantrepo.SetDBProvider(func() gdb.DB { return db })
@@ -90,7 +84,7 @@ func newEnv(t *testing.T, withNotice bool) *testEnv {
 		)
 		bootstrap.Build(group)
 	})
-	if err = s.Start(); err != nil {
+	if err := s.Start(); err != nil {
 		t.Fatalf("start server: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Shutdown() })
@@ -237,10 +231,16 @@ func seedHome(t *testing.T, db gdb.DB, withNotice bool) {
 			updated_at TEXT NOT NULL
 		)`)
 	}
-	for _, statement := range statements {
-		if _, err := db.Exec(ctx, statement); err != nil {
-			t.Fatalf("create table: %v\n%s", err, statement)
+	dbtest.ApplySchema(t, db, statements...)
+	if !withNotice && dbtest.IsMySQL() {
+		if _, err := db.Exec(ctx, "RENAME TABLE notice TO notice_missing"); err != nil {
+			t.Fatalf("hide notice table: %v", err)
 		}
+		t.Cleanup(func() {
+			if _, err := db.Exec(context.Background(), "RENAME TABLE notice_missing TO notice"); err != nil {
+				t.Fatalf("restore notice table: %v", err)
+			}
+		})
 	}
 
 	const at = "2026-11-18 10:00:00"

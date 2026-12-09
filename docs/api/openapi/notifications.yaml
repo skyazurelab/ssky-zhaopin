@@ -250,6 +250,97 @@ paths:
         '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
       x-permission: notification.template
 
+  /admin/v1/announcements:
+    get:
+      tags: [租户后台通知]
+      operationId: adminListAnnouncements
+      summary: 公告列表
+      description: |
+        公告与系统通知的区别：公告只写 `notice` 表，面向首页/公告栏公开展示，不写个人收件箱；
+        `POST /admin/v1/notifications` 才是给指定人群投递站内信。两者共用 `notice` 表，但
+        `target_type` 与 `status` 语义不同：公告发布后 C 端首页只展示 `target_type=1/2` 且已发布的记录。
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/AnnouncementStatus' }
+        - name: target_type
+          in: query
+          schema: { $ref: '#/components/schemas/AnnouncementTargetType' }
+        - name: keyword
+          in: query
+          description: 标题关键字
+          schema: { type: string, maxLength: 60 }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/AnnouncementPageOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+      x-permission: notice.read
+    post:
+      tags: [租户后台通知]
+      operationId: adminCreateAnnouncement
+      summary: 新增公告
+      description: 新建草稿或直接发布；`status=published` 时自动记录发布时间。公告不写个人收件箱。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AnnouncementCreateRequest' }
+            example:
+              title: "2027 春季招聘会报名开启"
+              content: "报名时间 12 月 10 日至 20 日，名额有限。"
+              target_type: 1
+              status: published
+              is_pinned: true
+      responses:
+        '201': { $ref: '#/components/responses/AnnouncementCreated' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: notice.create
+
+  /admin/v1/announcements/{id}:
+    put:
+      tags: [租户后台通知]
+      operationId: adminUpdateAnnouncement
+      summary: 编辑公告
+      description: 只能修改标题、正文、目标端与置顶；发布/下线请用 publish 端点，避免误改发布时间。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AnnouncementUpdateRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/AnnouncementOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: notice.update
+
+  /admin/v1/announcements/{id}/publish:
+    post:
+      tags: [租户后台通知]
+      operationId: adminPublishAnnouncement
+      summary: 发布或下线公告
+      description: |
+        `action=publish` 把草稿置为已发布并记录发布时间（重复发布幂等，不改首次发布时间）；
+        `action=offline` 把公告置回草稿，C 端首页立即不可见。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AnnouncementPublishRequest' }
+            example: { action: publish }
+      responses:
+        '200': { $ref: '#/components/responses/AnnouncementOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: notice.publish
+
 
 components:
   schemas:
@@ -428,6 +519,81 @@ components:
                   type: array
                   items: { $ref: '#/components/schemas/NotificationTemplate' }
 
+    AnnouncementTargetType:
+      type: integer
+      description: 1=全站 2=求职者 3=企业
+      enum: [1, 2, 3]
+
+    AnnouncementStatus:
+      type: string
+      description: draft=草稿/已下线，published=已发布
+      enum: [draft, published]
+
+    Announcement:
+      type: object
+      description: 公告，只写 `notice` 表，不写个人收件箱
+      required: [id, title, target_type, status, is_pinned, created_at, updated_at]
+      properties:
+        id: { type: integer, format: int64 }
+        title: { type: string, minLength: 2, maxLength: 200 }
+        content: { type: [string, "null"], maxLength: 5000 }
+        target_type: { $ref: '#/components/schemas/AnnouncementTargetType' }
+        status: { $ref: '#/components/schemas/AnnouncementStatus' }
+        is_pinned: { type: boolean }
+        published_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    AnnouncementCreateRequest:
+      type: object
+      required: [title, target_type]
+      properties:
+        title: { type: string, minLength: 2, maxLength: 200 }
+        content: { type: [string, "null"], maxLength: 5000 }
+        target_type: { $ref: '#/components/schemas/AnnouncementTargetType' }
+        status: { $ref: '#/components/schemas/AnnouncementStatus' }
+        is_pinned: { type: boolean }
+
+    AnnouncementUpdateRequest:
+      type: object
+      required: [title, target_type, is_pinned]
+      properties:
+        title: { type: string, minLength: 2, maxLength: 200 }
+        content: { type: [string, "null"], maxLength: 5000 }
+        target_type: { $ref: '#/components/schemas/AnnouncementTargetType' }
+        is_pinned: { type: boolean }
+
+    AnnouncementPublishRequest:
+      type: object
+      required: [action]
+      properties:
+        action:
+          type: string
+          description: publish=发布，offline=下线
+          enum: [publish, offline]
+
+    AnnouncementEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/Announcement' }
+
+    AnnouncementPageEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list, total, page, page_size]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/Announcement' }
+                total: { type: integer, minimum: 0 }
+                page: { type: integer, minimum: 1 }
+                page_size: { type: integer, minimum: 1, maximum: 100 }
 
   responses:
     NotificationListOK:
@@ -579,4 +745,68 @@ components:
                   variables: ["nickname", "company_name", "interview_time"]
                   enabled: false
                   updated_at: "2026-11-10T09:00:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    AnnouncementPageOK:
+      description: 公告分页
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AnnouncementPageEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 71
+                  title: "2027 春季招聘会报名开启"
+                  content: "报名时间 12 月 10 日至 20 日，名额有限。"
+                  target_type: 1
+                  status: published
+                  is_pinned: true
+                  published_at: "2026-12-07T10:00:00+08:00"
+                  created_at: "2026-12-07T09:50:00+08:00"
+                  updated_at: "2026-12-07T10:00:00+08:00"
+              total: 1
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    AnnouncementCreated:
+      description: 公告已创建
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AnnouncementEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 71
+              title: "2027 春季招聘会报名开启"
+              content: "报名时间 12 月 10 日至 20 日，名额有限。"
+              target_type: 1
+              status: published
+              is_pinned: true
+              published_at: "2026-12-07T10:00:00+08:00"
+              created_at: "2026-12-07T09:50:00+08:00"
+              updated_at: "2026-12-07T10:00:00+08:00"
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    AnnouncementOK:
+      description: 公告已更新
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AnnouncementEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              id: 71
+              title: "2027 春季招聘会报名开启"
+              content: "报名时间 12 月 10 日至 20 日，名额有限。"
+              target_type: 1
+              status: draft
+              is_pinned: false
+              published_at: "2026-12-07T10:00:00+08:00"
+              created_at: "2026-12-07T09:50:00+08:00"
+              updated_at: "2026-12-07T11:00:00+08:00"
             trace_id: "01J8X6R5T9WQ3M2N"

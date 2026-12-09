@@ -9,10 +9,13 @@ DECIMAL_ALLOW = {"longitude", "latitude", "commission_rate"}
 TENANT_FILE = "003_tenant.sql"
 
 TABLE_RE = re.compile(r"CREATE TABLE `(\w+)` \((.*?)\n\) ENGINE=([^\n]*)", re.S)
+ALTER_RE = re.compile(r"ALTER TABLE `(\w+)`(.*?);", re.S)
+ADD_COLUMN_RE = re.compile(r"ADD COLUMN `(\w+)`")
 
 problems = []
 stats = {"tables": 0, "columns": 0, "keys": 0}
 seen_tables = {}
+table_columns = {}
 
 
 def fail(table, msg):
@@ -24,8 +27,9 @@ for path in sorted(DDL.glob("*.sql")):
     if "AFTER " in text:
         fail(path.name, "leftover AFTER clause (patch parsing bug)")
     tables = TABLE_RE.findall(text)
-    if not tables:
-        fail(path.name, "no CREATE TABLE parsed")
+    alters = ALTER_RE.findall(text)
+    if not tables and not alters:
+        fail(path.name, "no CREATE TABLE or ALTER TABLE parsed")
     for name, body, tail in tables:
         stats["tables"] += 1
         if name in seen_tables:
@@ -63,6 +67,7 @@ for path in sorted(DDL.glob("*.sql")):
         names = [k for k, _ in keys if k != "PRIMARY"]
         if len(names) != len(set(names)):
             fail(name, "duplicate index names")
+        table_columns[name] = set(columns)
 
         for required in ("created_at", "updated_at"):
             if required not in columns:
@@ -94,6 +99,16 @@ for path in sorted(DDL.glob("*.sql")):
             fail(name, "charset is not utf8mb4")
         if "COMMENT=" not in tail:
             fail(name, "missing table comment")
+
+    for name, body in alters:
+        if name not in seen_tables:
+            fail(path.name, f"ALTER TABLE targets unknown table {name}")
+            continue
+        for column in ADD_COLUMN_RE.findall(body):
+            if column in table_columns[name]:
+                fail(name, f"duplicate column {column} in {path.name}")
+            else:
+                table_columns[name].add(column)
 
 print(f"tables={stats['tables']} columns={stats['columns']} keys={stats['keys']}")
 if problems:

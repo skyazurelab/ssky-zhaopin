@@ -222,15 +222,24 @@ func (s *Service) AppConfig(ctx context.Context) (*apisys.AppConfig, error) {
 // 工作台
 // ---------------------------------------------------------------------------
 
-// Dashboard 汇总待办、关键指标与 7 日趋势。
-func (s *Service) Dashboard(ctx context.Context) (*apisys.AdminDashboard, error) {
+// dashboardDays 是可选的趋势窗口（自然日，含今天）。
+var dashboardDays = map[int]bool{7: true, 30: true, 90: true}
+
+// Dashboard 汇总待办、关键指标与最近 days 天趋势；days 为空时按 7 天。
+func (s *Service) Dashboard(ctx context.Context, days int) (*apisys.AdminDashboard, error) {
+	if days == 0 {
+		days = 7
+	}
+	if !dashboardDays[days] {
+		return nil, errValidation([]apisys.FieldError{{Field: "days", Code: "invalid_enum", Message: "days 仅支持 7、30、90"}})
+	}
 	counts, err := dashboardCounts(ctx)
 	if err != nil {
 		return nil, err
 	}
 	today := time.Now().In(cst)
-	start := today.AddDate(0, 0, -6).Format("2006-01-02")
-	applications, err := repo.Trend(ctx, "application", start+" 00:00:00")
+	start := today.AddDate(0, 0, -(days - 1)).Format("2006-01-02")
+	applications, err := repo.Trend(ctx, "job_apply", start+" 00:00:00")
 	if err != nil {
 		return nil, resp.NewError(consts.CodeInternal, "工作台查询失败")
 	}
@@ -254,11 +263,12 @@ func (s *Service) Dashboard(ctx context.Context) (*apisys.AdminDashboard, error)
 	}
 
 	return &apisys.AdminDashboard{
-		Counts:         counts,
-		Todos:          todos,
-		Applications7d: buildTrend(today, applications),
-		NewCompanies7d: buildTrend(today, companies),
-		GeneratedAt:    time.Now().In(cst).Format(time.RFC3339),
+		Days:              days,
+		Counts:            counts,
+		Todos:             todos,
+		ApplicationsTrend: buildTrend(today, days, applications),
+		NewCompaniesTrend: buildTrend(today, days, companies),
+		GeneratedAt:       time.Now().In(cst).Format(time.RFC3339),
 	}, nil
 }
 
@@ -274,7 +284,7 @@ func dashboardCounts(ctx context.Context) (apisys.DashboardCounts, error) {
 		{&counts.PendingCompanies, "company", "status = ?", []any{"pending_review"}},
 		{&counts.PendingComplaints, "report", "status = ?", []any{"pending"}},
 		{&counts.OpenFeedback, "feedback", "status IN (?, ?)", []any{"pending", "processing"}},
-		{&counts.ApplicationsToday, "application", "created_at >= ?", []any{time.Now().In(cst).Format("2006-01-02") + " 00:00:00"}},
+		{&counts.ApplicationsToday, "job_apply", "created_at >= ?", []any{time.Now().In(cst).Format("2006-01-02") + " 00:00:00"}},
 		{&counts.ActiveJobPosts, "job", "status = ? AND deleted_at IS NULL", []any{"published"}},
 		{&counts.ActiveCompanies, "company", "status = ?", []any{"active"}},
 	}
@@ -288,9 +298,9 @@ func dashboardCounts(ctx context.Context) (apisys.DashboardCounts, error) {
 	return counts, nil
 }
 
-func buildTrend(today time.Time, data map[string]int) []apisys.TrendPoint {
-	points := make([]apisys.TrendPoint, 0, 7)
-	for offset := 6; offset >= 0; offset-- {
+func buildTrend(today time.Time, days int, data map[string]int) []apisys.TrendPoint {
+	points := make([]apisys.TrendPoint, 0, days)
+	for offset := days - 1; offset >= 0; offset-- {
 		date := today.AddDate(0, 0, -offset).Format("2006-01-02")
 		points = append(points, apisys.TrendPoint{Date: date, Count: data[date]})
 	}

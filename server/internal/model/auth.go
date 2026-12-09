@@ -38,6 +38,9 @@ type AdminUser struct {
 	LastLoginIP  string     `orm:"last_login_ip"`
 	Phone        string     `orm:"phone"`
 	Email        string     `orm:"email"`
+	TotpSecret   string     `orm:"totp_secret"`
+	TotpEnabled  int        `orm:"totp_enabled"`
+	TotpLastStep int64      `orm:"totp_last_step"`
 	CreatedAt    time.Time  `orm:"created_at"`
 	UpdatedAt    time.Time  `orm:"updated_at"`
 }

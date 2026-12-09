@@ -2,12 +2,10 @@ package lifecycle_test
 
 import (
 	"context"
-	"fmt"
-	"path/filepath"
+	"recruit/server/internal/testkit/dbtest"
 	"testing"
 	"time"
 
-	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 
@@ -17,31 +15,21 @@ import (
 
 func setupDB(t *testing.T) gdb.DB {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "lifecycle.db")
-	db, err := gdb.New(gdb.ConfigNode{Type: "sqlite", Link: fmt.Sprintf("sqlite::@file(%s)", path)})
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	ctx := context.Background()
-	t.Cleanup(func() { _ = db.Close(ctx) })
-	if _, err = db.Exec(ctx, `CREATE TABLE tenant (
+	db := dbtest.Open(t)
+	dbtest.ApplySchema(t, db, `CREATE TABLE tenant (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		code TEXT NOT NULL,
 		status TEXT NOT NULL,
 		expires_at DATETIME NULL,
 		grace_until DATETIME NULL,
 		deleted_at DATETIME NULL
-	)`); err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	if _, err = db.Exec(ctx, `CREATE TABLE tenant_subscription (
+	)`)
+	dbtest.ApplySchema(t, db, `CREATE TABLE tenant_subscription (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		tenant_id INTEGER NOT NULL,
 		status TEXT NOT NULL
-	)`); err != nil {
-		t.Fatalf("create subscription: %v", err)
-	}
-	if _, err = db.Exec(ctx, `CREATE TABLE tenant_operation_log (
+	)`)
+	dbtest.ApplySchema(t, db, `CREATE TABLE tenant_operation_log (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		tenant_id INTEGER NOT NULL,
 		actor_type TEXT NOT NULL DEFAULT '',
@@ -57,9 +45,7 @@ func setupDB(t *testing.T) gdb.DB {
 		result TEXT NOT NULL DEFAULT '',
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-	)`); err != nil {
-		t.Fatalf("create operation log: %v", err)
-	}
+	)`)
 	tenantstore.SetDBProvider(func() gdb.DB { return db })
 	t.Cleanup(func() { tenantstore.SetDBProvider(nil) })
 	return db
@@ -69,6 +55,7 @@ func insertTenant(t *testing.T, db gdb.DB, code, status string, expiresAt, grace
 	t.Helper()
 	id, err := db.Model("tenant").Ctx(context.Background()).Data(g.Map{
 		"code":        code,
+		"name":        "租户 " + code,
 		"status":      status,
 		"expires_at":  expiresAt,
 		"grace_until": graceUntil,

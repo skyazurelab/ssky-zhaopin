@@ -20,9 +20,13 @@ func init() {
 	middleware.BindPermission("GET", "/admin/v1/invoices", consts.PermInvoiceList)
 	middleware.BindPermission("POST", "/admin/v1/invoices/:id/issue", consts.PermInvoiceIssue)
 	middleware.BindPermission("POST", "/admin/v1/invoices/:id/reject", consts.PermInvoiceReject)
+	middleware.BindPermission("GET", "/admin/v1/packages", consts.PermPackageList)
+	middleware.BindPermission("GET", "/admin/v1/subscriptions", consts.PermSubscriptionList)
+	middleware.BindPermission("POST", "/admin/v1/subscriptions/:id/cancel", consts.PermSubscriptionCancel)
+	middleware.BindPermission("POST", "/admin/v1/companies/:company_id/package-orders", consts.PermSubscriptionRenew)
 }
 
-// Register 装配交易域 18 个端点。
+// Register 装配交易域 21 个端点。
 func Register(r *ghttp.RouterGroup) {
 	h := newHandler()
 
@@ -47,6 +51,11 @@ func Register(r *ghttp.RouterGroup) {
 	r.GET("/admin/v1/invoices", h.adminListInvoices)
 	r.POST("/admin/v1/invoices/:id/issue", h.adminIssueInvoice)
 	r.POST("/admin/v1/invoices/:id/reject", h.adminRejectInvoice)
+
+	r.GET("/admin/v1/packages", h.adminListPackages)
+	r.GET("/admin/v1/subscriptions", h.adminListSubscriptions)
+	r.POST("/admin/v1/subscriptions/:id/cancel", h.adminCancelSubscription)
+	r.POST("/admin/v1/companies/:company_id/package-orders", h.adminCreatePackageOrder)
 
 	r.POST("/payments/callback/:channel", h.paymentCallback)
 }

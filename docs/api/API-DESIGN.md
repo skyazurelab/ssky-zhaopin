@@ -104,12 +104,12 @@
 
 | 域 | 端点 | 主要资源 |
 | --- | --- | --- |
-| 租户后台 | 98 | auth、admins、roles、permissions、menus、settings、dictionaries、companies、company-auth、job-posts、resumes、applications、interviews、talent、notifications、templates、articles、banners、agreements、sensitive-words、moderation、orders、invoices、packages、job-fairs、live-rooms、red-packets、distribution、complaints、audit-logs |
-| C 端 | 76 | auth、profile、home、job-posts、companies、articles、favorites、browse-history、regions、applications、interviews、conversations、resumes、notifications、activities、job-fairs、live-rooms、red-packets、distribution |
+| 租户后台 | 101 | auth、admins、roles、permissions、menus、settings、dictionaries、companies、company-auth、job-posts、resumes、applications、interviews、talent、notifications、templates、articles、banners、agreements、sensitive-words、moderation、orders、invoices、packages、subscriptions、job-fairs、live-rooms、red-packets、distribution、complaints、audit-logs |
+| C 端 | 77 | auth、profile、home、job-posts、companies、articles、favorites、browse-history、regions、applications、interviews、conversations、resumes、notifications、activities、job-fairs、live-rooms、red-packets、distribution |
 | 企业端 | 57 | auth、profile、members、job-posts、applications、talents、conversations、interviews、notifications、dashboard、files、orders |
 | 平台后台 | 31 | auth、tenants、domains、packages、quotas、subscriptions、wechat、impersonations、audit-logs |
-| 文件与回调 | 8 | uploads、payments callback、wechat message |
-| **合计** | **272（上限 272，已到顶，后续只做替换）** | 实数为契约落地结果；较 270 增加的 2 条是 `files` 的 `local` 驱动内部路由，已标记 `x-internal` |
+| 文件与回调 | 10 | files、payments callback、wechat message |
+| **合计** | **276（原预算 272，超出 4 条）** | 实数为契约落地结果：admin 101 / api 77 / company 57 / platform 31 / 其他 10；超出预算的 4 条为浏览历史上报、角色删除、租户侧套餐查询与订阅查询，均补齐既有页面缺口 |
 
 预算不是 KPI，是防范围失控的闸门：新增端点必须说明替代了哪个旧能力，或对应哪个新用例。
 

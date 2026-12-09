@@ -193,6 +193,73 @@ func (h *handler) adminSend(r *ghttp.Request) {
 	resp.Created(r, object, "")
 }
 
+func (h *handler) adminListAnnouncements(r *ghttp.Request) {
+	result, err := h.svc.AdminAnnouncements(r.Context(), AnnouncementQuery{
+		Status:     r.Get("status").String(),
+		TargetType: r.Get("target_type").Int(),
+		Keyword:    r.Get("keyword").String(),
+		Page:       r.Get("page").Int(),
+		PageSize:   r.Get("page_size").Int(),
+	})
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+	resp.Success(r, result)
+}
+
+func (h *handler) adminCreateAnnouncement(r *ghttp.Request) {
+	var request notifications.AnnouncementCreateRequest
+	if err := decodeJSON(r, &request); err != nil {
+		r.SetError(err)
+		return
+	}
+	object, err := h.svc.AdminCreateAnnouncement(r.Context(), request)
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+	resp.Created(r, object, "")
+}
+
+func (h *handler) adminUpdateAnnouncement(r *ghttp.Request) {
+	id, err := parsePathID(r, "id")
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+	var request notifications.AnnouncementUpdateRequest
+	if err = decodeJSON(r, &request); err != nil {
+		r.SetError(err)
+		return
+	}
+	object, err := h.svc.AdminUpdateAnnouncement(r.Context(), id, request)
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+	resp.Success(r, object)
+}
+
+func (h *handler) adminPublishAnnouncement(r *ghttp.Request) {
+	id, err := parsePathID(r, "id")
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+	var request notifications.AnnouncementPublishRequest
+	if err = decodeJSON(r, &request); err != nil {
+		r.SetError(err)
+		return
+	}
+	object, err := h.svc.AdminPublishAnnouncement(r.Context(), id, request.Action)
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+	resp.Success(r, object)
+}
+
 func (h *handler) adminTemplates(r *ghttp.Request) {
 	enabled, err := optionalBool(r, "enabled")
 	if err != nil {

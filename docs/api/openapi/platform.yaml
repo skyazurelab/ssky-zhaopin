@@ -635,6 +635,18 @@ paths:
         '403': { $ref: './components.yaml#/components/responses/Forbidden' }
       x-permission: platform.audit.read
 
+  /platform/v1/menus:
+    get:
+      tags: [平台账号]
+      operationId: platformMenus
+      summary: 平台控制台菜单
+      description: |
+        返回当前平台账号可见的菜单，按角色 `permission_json` 过滤，
+        口径与 `GET /admin/v1/menus` 一致；平台引导账号（role_id=0）可见全部。
+      responses:
+        '200': { $ref: '#/components/responses/MenuListOK' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+
   /webhooks/wechat/message:
     get:
       tags: [微信回调]
@@ -1017,6 +1029,34 @@ components:
         ip: { type: [string, "null"] }
         user_agent: { type: [string, "null"] }
         created_at: { type: string, format: date-time }
+
+    MenuItem:
+      type: object
+      required: [id, name, path, sort, children]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        path: { type: string }
+        icon: { type: [string, "null"] }
+        sort: { type: integer }
+        permission: { type: [string, "null"], description: 可见所需的权限码 }
+        children:
+          type: array
+          items: { $ref: '#/components/schemas/MenuItem' }
+
+    MenuListEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/MenuItem' }
+
     TenantPageEnvelope:
       allOf:
         - $ref: './components.yaml#/components/schemas/Envelope'
@@ -1204,6 +1244,31 @@ components:
                 page: { type: integer, minimum: 1 }
                 page_size: { type: integer, minimum: 1, maximum: 100 }
   responses:
+    MenuListOK:
+      description: 平台菜单
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/MenuListEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 101
+                  name: "租户管理"
+                  path: "/platform/tenants"
+                  icon: "office-building"
+                  sort: 10
+                  permission: "platform_tenant"
+                  children: []
+                - id: 102
+                  name: "套餐模板"
+                  path: "/platform/packages"
+                  icon: "box"
+                  sort: 20
+                  permission: "platform_package"
+                  children: []
+            trace_id: "01J8X6R5T9WQ3M2N"
     TenantPageOK:
       description: 租户分页列表
       content:

@@ -1,6 +1,6 @@
 // 由 tools/sdk/gen_ts.py 生成，请勿手改。
 import type { Client } from './client';
-import type { Domain, DomainCreateRequest, Impersonation, ImpersonationCreateResult, PackageStatus, PackageTemplate, PackageUpsertRequest, PlatformAuditLog, PlatformQuotaItem, PlatformSubscription, QuotaUpdateRequest, SubscriptionGrantRequest, Tenant, TenantCreateRequest, TenantCreateResult, TenantStatus, TenantUpdateRequest, WechatConfig, WechatConfigUpdateRequest, WechatVerifyResult } from './types';
+import type { Domain, DomainCreateRequest, Impersonation, ImpersonationCreateResult, PackageStatus, PackageTemplate, PackageUpsertRequest, PlatformAuditLog, PlatformMenuItem, PlatformQuotaItem, PlatformSubscription, QuotaUpdateRequest, SubscriptionGrantRequest, Tenant, TenantCreateRequest, TenantCreateResult, TenantStatus, TenantUpdateRequest, WechatConfig, WechatConfigUpdateRequest, WechatVerifyResult } from './types';
 
 export interface PlatformListTenantsArgs {
   query?: {
@@ -303,6 +303,12 @@ export function platformListAuditLogs(client: Client, args: PlatformListAuditLog
   page_size: number;
 }> {
   return client.request("GET", `/platform/v1/audit-logs`, { query: args.query });
+}
+
+export function platformMenus(client: Client): Promise<{
+  list: PlatformMenuItem[];
+}> {
+  return client.request("GET", `/platform/v1/menus`);
 }
 
 export interface WebhookWechatVerifyArgs {

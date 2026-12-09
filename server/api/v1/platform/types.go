@@ -327,3 +327,19 @@ type AuditLogPage struct {
 	Page     int        `json:"page"`
 	PageSize int        `json:"page_size"`
 }
+
+// MenuItem 是平台控制台菜单项，按当前账号权限过滤。
+type MenuItem struct {
+	ID         int64      `json:"id"`
+	Name       string     `json:"name"`
+	Path       string     `json:"path"`
+	Icon       *string    `json:"icon"`
+	Sort       int        `json:"sort"`
+	Permission *string    `json:"permission"`
+	Children   []MenuItem `json:"children"`
+}
+
+// MenuList 是平台菜单响应。
+type MenuList struct {
+	List []MenuItem `json:"list"`
+}

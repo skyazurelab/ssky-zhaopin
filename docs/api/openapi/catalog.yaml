@@ -9,7 +9,7 @@ info:
     - 字典维护是整组全量替换，`value` 唯一，删除前需确认无业务引用；
     - 行业与职位分类由平台初始化，租户只读；职位分类是树，最多三层；
     - 收藏对「用户 + 职位」唯一，重复收藏幂等，取消收藏幂等；
-    - 浏览历史保留 90 天，同一职位只保留最近一次浏览；
+    - 浏览历史保留 90 天，同一职位只保留最近一次浏览；详情页打开时上报一次（`POST /api/v1/browse-history`），重复上报只刷新浏览时间；
     - 收藏与浏览历史只返回职位摘要，不返回职位正文，避免列表过重。
 
     字典分组：
@@ -179,6 +179,26 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/BrowseHistoryPageOK' }
         '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+    post:
+      tags: [浏览历史]
+      operationId: apiRecordBrowseHistory
+      summary: 记录浏览
+      description: |
+        求职者打开职位详情时上报一次；同一职位只刷新 `viewed_at`，不新增记录，可安全重复调用。
+        职位不存在、草稿或已删除返回 404。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BrowseHistoryRecordRequest' }
+            example:
+              job_id: 9001
+      responses:
+        '204': { description: 已记录 }
+        '400': { $ref: './components.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
     delete:
       tags: [浏览历史]
       operationId: apiClearBrowseHistory
@@ -299,6 +319,12 @@ components:
       required: [deleted]
       properties:
         deleted: { type: integer, minimum: 0 }
+
+    BrowseHistoryRecordRequest:
+      type: object
+      required: [job_id]
+      properties:
+        job_id: { type: integer, format: int64, minimum: 1 }
 
     DictionaryEnvelope:
       allOf:

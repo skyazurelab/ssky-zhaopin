@@ -8,12 +8,11 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"path/filepath"
+	"recruit/server/internal/testkit/dbtest"
 	"sync"
 	"testing"
 	"time"
 
-	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/net/ghttp"
@@ -21,6 +20,7 @@ import (
 	apiresumes "recruit/server/api/v1/resumes"
 	"recruit/server/internal/authn"
 	"recruit/server/internal/bootstrap"
+	"recruit/server/internal/cachex"
 	"recruit/server/internal/consts"
 	"recruit/server/internal/middleware"
 	tenantrepo "recruit/server/internal/repository/tenant"
@@ -71,13 +71,10 @@ func (fakeResolver) ResolveID(_ context.Context, id int64) (tenantctx.Info, bool
 func newEnv(t *testing.T) *testEnv {
 	t.Helper()
 	t.Setenv("RECRUIT_JWT_SECRET", testSecret)
+	// 共享缓存会跨测试保留限流计数，每个用例启动时清一次，避免互相影响。
+	_ = cachex.Clear(context.Background(), cachex.Shared(context.Background()))
 
-	path := filepath.Join(t.TempDir(), "resume.db")
-	db, err := gdb.New(gdb.ConfigNode{Type: "sqlite", Link: fmt.Sprintf("sqlite::@file(%s)", path)})
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	db := dbtest.Open(t)
 	seedSchema(t, db)
 	testkit.SeedAdminPermission(t, db)
 
@@ -100,7 +97,7 @@ func newEnv(t *testing.T) *testEnv {
 		)
 		bootstrap.Build(group)
 	})
-	if err = s.Start(); err != nil {
+	if err := s.Start(); err != nil {
 		t.Fatalf("start server: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Shutdown() })
@@ -274,12 +271,7 @@ func seedSchema(t *testing.T, db gdb.DB) {
 			updated_at TEXT NOT NULL
 		)`,
 	}
-	ctx := context.Background()
-	for _, statement := range statements {
-		if _, err := db.Exec(ctx, statement); err != nil {
-			t.Fatalf("create table: %v\n%s", err, statement)
-		}
-	}
+	dbtest.ApplySchema(t, db, statements...)
 }
 
 // ---------------------------------------------------------------------------
@@ -846,6 +838,131 @@ func TestTalentDetailChargesResumeViewQuotaOnce(t *testing.T) {
 	}
 	if count := env.count("company_resume_view", "tenant_id = ? AND company_id = ?", 1, 20); count != 1 {
 		t.Fatalf("view log count = %d, want 1", count)
+	}
+}
+
+func TestTalentListSupportsMultiFieldSort(t *testing.T) {
+	env := newEnv(t)
+	companyToken := env.token(1, "company:20", consts.ScopeCompany)
+	ids := make([]int64, 0, 3)
+	for i, years := range []int{9, 1, 5} {
+		education := []string{"doctor", "none", "bachelor"}[i]
+		ids = append(ids, env.insertResume(g.Map{
+			"name":            fmt.Sprintf("候选人%d", i),
+			"title":           "公开简历",
+			"is_public":       1,
+			"status":          "active",
+			"work_years":      years,
+			"updated_at":      fmt.Sprintf("2026-12-0%d 00:00:00", i+1),
+			"education_level": education,
+		}))
+	}
+
+	cases := []struct {
+		sort string
+		want []int64
+	}{
+		{"work_years", []int64{ids[1], ids[2], ids[0]}},
+		{"-work_years", []int64{ids[0], ids[2], ids[1]}},
+	}
+	for _, item := range cases {
+		response, body := env.doJSON(http.MethodGet, "/company/v1/talents?sort="+url.QueryEscape(item.sort), "tenant-a", companyToken, nil)
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("sort %q status = %d, body=%+v", item.sort, response.StatusCode, body)
+		}
+		result := decode[apiresumes.TalentListResult](t, body)
+		if len(result.List) != len(item.want) {
+			t.Fatalf("sort %q len = %d, want %d", item.sort, len(result.List), len(item.want))
+		}
+		for i, want := range item.want {
+			if result.List[i].ID != want {
+				t.Fatalf("sort %q order = %+v, want %+v", item.sort, result.List, item.want)
+			}
+		}
+	}
+
+	// 同 work_years 时按第二字段 -id 决定顺序。
+	tie := env.insertResume(g.Map{
+		"name":            "候选人3",
+		"title":           "公开简历",
+		"is_public":       1,
+		"status":          "active",
+		"work_years":      5,
+		"updated_at":      "2026-12-04 00:00:00",
+		"education_level": "master",
+	})
+	response, body := env.doJSON(http.MethodGet, "/company/v1/talents?sort="+url.QueryEscape("work_years,-id"), "tenant-a", companyToken, nil)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("multi sort status = %d, body=%+v", response.StatusCode, body)
+	}
+	multi := decode[apiresumes.TalentListResult](t, body)
+	wantMulti := []int64{ids[1], tie, ids[2], ids[0]}
+	if len(multi.List) != len(wantMulti) {
+		t.Fatalf("multi sort len = %d, want %d", len(multi.List), len(wantMulti))
+	}
+	for i, want := range wantMulti {
+		if multi.List[i].ID != want {
+			t.Fatalf("multi sort order = %+v, want %+v", multi.List, wantMulti)
+		}
+	}
+
+	// 学历按高低排序，而不是按字典序。
+	response, body = env.doJSON(http.MethodGet, "/company/v1/talents?sort=-education_level", "tenant-a", companyToken, nil)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("education sort status = %d, body=%+v", response.StatusCode, body)
+	}
+	edu := decode[apiresumes.TalentListResult](t, body)
+	wantEdu := []int64{ids[0], tie, ids[2], ids[1]}
+	if len(edu.List) != len(wantEdu) {
+		t.Fatalf("education sort len = %d, want %d", len(edu.List), len(wantEdu))
+	}
+	for i, want := range wantEdu {
+		if edu.List[i].ID != want {
+			t.Fatalf("education sort order = %+v, want %+v", edu.List, wantEdu)
+		}
+	}
+
+	// 非白名单字段忽略，回退默认排序且不影响请求。
+	response, body = env.doJSON(http.MethodGet, "/company/v1/talents?sort=password", "tenant-a", companyToken, nil)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("invalid sort status = %d, want 200, body=%+v", response.StatusCode, body)
+	}
+	if result := decode[apiresumes.TalentListResult](t, body); len(result.List) != 4 {
+		t.Fatalf("invalid sort list len = %d, want 4", len(result.List))
+	}
+}
+
+func TestTalentListRateLimit(t *testing.T) {
+	env := newEnv(t)
+	companyToken := env.token(1, "company:20", consts.ScopeCompany)
+	env.insertResume(g.Map{"name": "张三", "title": "公开简历", "is_public": 1, "status": "active"})
+
+	const listLimit = 30
+	var response *http.Response
+	var body envelope
+	for i := 0; i < 2*listLimit+5; i++ {
+		response, body = env.doJSON(http.MethodGet, "/company/v1/talents", "tenant-a", companyToken, nil)
+		if response.StatusCode == http.StatusTooManyRequests {
+			break
+		}
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("request %d status = %d, body=%+v", i+1, response.StatusCode, body)
+		}
+	}
+	if response.StatusCode != http.StatusTooManyRequests || body.Code != consts.CodeTooMany {
+		t.Fatalf("rate limit status=%d code=%d, want 429/42901 body=%s", response.StatusCode, body.Code, body.Data)
+	}
+	if response.Header.Get("Retry-After") == "" {
+		t.Fatal("429 must carry Retry-After")
+	}
+	var data struct {
+		RetryAfter int `json:"retry_after"`
+	}
+	if err := json.Unmarshal(body.Data, &data); err != nil {
+		t.Fatalf("decode retry_after: %v", err)
+	}
+	if data.RetryAfter <= 0 || data.RetryAfter > 60 {
+		t.Fatalf("retry_after = %d, want 1..60", data.RetryAfter)
 	}
 }
 

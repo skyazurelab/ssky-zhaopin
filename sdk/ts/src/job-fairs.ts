@@ -109,3 +109,16 @@ export function adminListJobFairSignups(client: Client, args: AdminListJobFairSi
 }> {
   return client.request("GET", `/admin/v1/job-fairs/${args.id}/signups`, { query: args.query });
 }
+
+export interface AdminExportJobFairSignupsArgs {
+  id: number;
+  query?: {
+    status?: JobFairSignupStatus;
+    source?: "user" | "admin";
+    keyword?: string;
+  };
+}
+
+export function adminExportJobFairSignups(client: Client, args: AdminExportJobFairSignupsArgs): Promise<string> {
+  return client.request("GET", `/admin/v1/job-fairs/${args.id}/signups/export`, { query: args.query });
+}

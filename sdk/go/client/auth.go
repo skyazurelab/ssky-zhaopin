@@ -64,9 +64,9 @@ func (c *Client) ApiResetPassword(ctx context.Context, body *dto.PasswordResetRe
 }
 
 // ApiRefresh POST /api/v1/auth/refresh — 刷新 access token
-func (c *Client) ApiRefresh(ctx context.Context, body *dto.RefreshRequest) (*dto.LoginResult, error) {
+func (c *Client) ApiRefresh(ctx context.Context, body *dto.RefreshRequest) (*dto.RefreshResult, error) {
 	path := "/api/v1/auth/refresh"
-	var out dto.LoginResult
+	var out dto.RefreshResult
 	if err := c.Post(ctx, path, body, &out); err != nil {
 		return nil, err
 	}
@@ -114,9 +114,9 @@ func (c *Client) AdminImpersonate(ctx context.Context, args AdminImpersonateArgs
 }
 
 // AdminRefresh POST /admin/v1/auth/refresh — 刷新租户后台 token
-func (c *Client) AdminRefresh(ctx context.Context, body *dto.RefreshRequest) (*dto.LoginResult, error) {
+func (c *Client) AdminRefresh(ctx context.Context, body *dto.RefreshRequest) (*dto.RefreshResult, error) {
 	path := "/admin/v1/auth/refresh"
-	var out dto.LoginResult
+	var out dto.RefreshResult
 	if err := c.Post(ctx, path, body, &out); err != nil {
 		return nil, err
 	}
@@ -174,9 +174,9 @@ func (c *Client) CompanyImpersonate(ctx context.Context, args CompanyImpersonate
 }
 
 // CompanyRefresh POST /company/v1/auth/refresh — 刷新企业端 token
-func (c *Client) CompanyRefresh(ctx context.Context, body *dto.RefreshRequest) (*dto.LoginResult, error) {
+func (c *Client) CompanyRefresh(ctx context.Context, body *dto.RefreshRequest) (*dto.RefreshResult, error) {
 	path := "/company/v1/auth/refresh"
-	var out dto.LoginResult
+	var out dto.RefreshResult
 	if err := c.Post(ctx, path, body, &out); err != nil {
 		return nil, err
 	}
@@ -210,9 +210,9 @@ func (c *Client) PlatformLogin(ctx context.Context, body *dto.PlatformLoginReque
 }
 
 // PlatformRefresh POST /platform/v1/auth/refresh — 刷新平台 token
-func (c *Client) PlatformRefresh(ctx context.Context, body *dto.RefreshRequest) (*dto.LoginResult, error) {
+func (c *Client) PlatformRefresh(ctx context.Context, body *dto.RefreshRequest) (*dto.RefreshResult, error) {
 	path := "/platform/v1/auth/refresh"
-	var out dto.LoginResult
+	var out dto.RefreshResult
 	if err := c.Post(ctx, path, body, &out); err != nil {
 		return nil, err
 	}

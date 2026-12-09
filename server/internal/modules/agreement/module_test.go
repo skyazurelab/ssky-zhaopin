@@ -7,11 +7,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path/filepath"
+	"recruit/server/internal/testkit/dbtest"
 	"testing"
 	"time"
 
-	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/net/ghttp"
@@ -66,12 +65,7 @@ func newEnv(t *testing.T) *testEnv {
 	t.Helper()
 	t.Setenv("RECRUIT_JWT_SECRET", testSecret)
 
-	path := filepath.Join(t.TempDir(), "agreement.db")
-	db, err := gdb.New(gdb.ConfigNode{Type: "sqlite", Link: fmt.Sprintf("sqlite::@file(%s)", path)})
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	db := dbtest.Open(t)
 	seedSchema(t, db)
 	seedFixtures(t, db)
 	testkit.SeedAdminPermission(t, db)
@@ -95,7 +89,7 @@ func newEnv(t *testing.T) *testEnv {
 		)
 		bootstrap.Build(group)
 	})
-	if err = s.Start(); err != nil {
+	if err := s.Start(); err != nil {
 		t.Fatalf("start server: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Shutdown() })
@@ -128,9 +122,7 @@ func seedSchema(t *testing.T, db gdb.DB) {
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 	)`
-	if _, err := db.Exec(context.Background(), ddl); err != nil {
-		t.Fatalf("create agreement: %v", err)
-	}
+	dbtest.ApplySchema(t, db, ddl)
 }
 
 func seedFixtures(t *testing.T, db gdb.DB) {
@@ -411,12 +403,15 @@ func TestPublishScheduledAndIdempotency(t *testing.T) {
 	env := newEnv(t)
 	admin := env.token(1, "1", consts.ScopeAdmin)
 
-	res, body := env.do("POST", "/admin/v1/agreements/4/publish", "tenant-a", admin, map[string]any{"effective_at": "2026-12-01T00:00:00+08:00"})
+	// 必须用未来时间：写死日期会随真实时间推移变成“已生效”，用例随之失效。
+	effectiveAt := time.Now().In(time.FixedZone("CST", 8*3600)).AddDate(0, 0, 3).Format(time.RFC3339)
+
+	res, body := env.do("POST", "/admin/v1/agreements/4/publish", "tenant-a", admin, map[string]any{"effective_at": effectiveAt})
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("publish: %d %+v", res.StatusCode, body)
 	}
 	action := decodeData[apiag.ActionResult](t, body)
-	if action.ID != 4 || action.Status != "published" || action.EffectiveAt != "2026-12-01T00:00:00+08:00" {
+	if action.ID != 4 || action.Status != "published" || action.EffectiveAt != effectiveAt {
 		t.Fatalf("unexpected publish result: %+v", action)
 	}
 

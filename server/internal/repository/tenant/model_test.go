@@ -2,11 +2,9 @@ package tenant_test
 
 import (
 	"context"
-	"fmt"
-	"path/filepath"
+	"recruit/server/internal/testkit/dbtest"
 	"testing"
 
-	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 
@@ -16,25 +14,12 @@ import (
 
 func newTestDB(t *testing.T) gdb.DB {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "tenant_test.db")
-	db, err := gdb.New(gdb.ConfigNode{
-		Type: "sqlite",
-		Link: fmt.Sprintf("sqlite::@file(%s)", path),
-	})
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	ctx := context.Background()
-	t.Cleanup(func() { _ = db.Close(ctx) })
-
-	_, err = db.Exec(ctx, `CREATE TABLE job (
+	db := dbtest.Open(t)
+	dbtest.ApplySchema(t, db, `CREATE TABLE job (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		tenant_id INTEGER NOT NULL DEFAULT 0,
 		title TEXT NOT NULL
 	)`)
-	if err != nil {
-		t.Fatalf("create table: %v", err)
-	}
 	return db
 }
 
@@ -66,14 +51,14 @@ func TestModelIsolatesTenants(t *testing.T) {
 	ctxA := tenantCtx(1, "tenant-a")
 	ctxB := tenantCtx(2, "tenant-b")
 
-	a1, err := tenantrepo.Create(ctxA, "job", g.Map{"title": "a-1"})
+	a1, err := tenantrepo.Create(ctxA, "job", g.Map{"company_id": 10, "title": "a-1"})
 	if err != nil {
 		t.Fatalf("create a1: %v", err)
 	}
-	if _, err = tenantrepo.Create(ctxA, "job", g.Map{"title": "a-2"}); err != nil {
+	if _, err = tenantrepo.Create(ctxA, "job", g.Map{"company_id": 10, "title": "a-2"}); err != nil {
 		t.Fatalf("create a2: %v", err)
 	}
-	b1, err := tenantrepo.Create(ctxB, "job", g.Map{"title": "b-1"})
+	b1, err := tenantrepo.Create(ctxB, "job", g.Map{"company_id": 10, "title": "b-1"})
 	if err != nil {
 		t.Fatalf("create b1: %v", err)
 	}
@@ -119,7 +104,7 @@ func TestInsertOverridesTenantID(t *testing.T) {
 	ctxB := tenantCtx(2, "tenant-b")
 
 	// 业务层误传 tenant_id 时，hook 必须以上下文为准。
-	id, err := tenantrepo.Create(ctxA, "job", g.Map{"tenant_id": 999, "title": "a"})
+	id, err := tenantrepo.Create(ctxA, "job", g.Map{"tenant_id": 999, "company_id": 10, "title": "a"})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -154,7 +139,7 @@ func TestWriteWithoutTenantContextRejected(t *testing.T) {
 func TestReadWithoutTenantContextIsEmpty(t *testing.T) {
 	setup(t)
 	ctxA := tenantCtx(1, "tenant-a")
-	if _, err := tenantrepo.Create(ctxA, "job", g.Map{"title": "a"}); err != nil {
+	if _, err := tenantrepo.Create(ctxA, "job", g.Map{"company_id": 10, "title": "a"}); err != nil {
 		t.Fatalf("create: %v", err)
 	}
 	if got := count(t, context.Background(), tenantrepo.Model(context.Background(), "job")); got != 0 {

@@ -166,6 +166,20 @@ func (h *handler) updateRole(r *ghttp.Request) {
 	resp.Success(r, result)
 }
 
+// deleteRole 处理 DELETE /admin/v1/roles/{id}。
+func (h *handler) deleteRole(r *ghttp.Request) {
+	id, err := parseID(r.Get("id").String())
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+	if err := h.svc.DeleteRole(r.Context(), id); err != nil {
+		r.SetError(err)
+		return
+	}
+	resp.NoContent(r)
+}
+
 // permissionTree 处理 GET /admin/v1/permissions/tree。
 func (h *handler) permissionTree(r *ghttp.Request) {
 	result, err := h.svc.PermissionTree(r.Context())

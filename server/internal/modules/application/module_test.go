@@ -7,12 +7,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path/filepath"
+	"recruit/server/internal/testkit/dbtest"
 	"strings"
 	"testing"
 	"time"
 
-	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/net/ghttp"
@@ -75,12 +74,7 @@ func newEnv(t *testing.T) *testEnv {
 	t.Helper()
 	t.Setenv("RECRUIT_JWT_SECRET", testSecret)
 
-	path := filepath.Join(t.TempDir(), "application.db")
-	db, err := gdb.New(gdb.ConfigNode{Type: "sqlite", Link: fmt.Sprintf("sqlite::@file(%s)", path)})
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	db := dbtest.Open(t)
 	seedSchema(t, db)
 	testkit.SeedAdminPermission(t, db)
 
@@ -103,7 +97,7 @@ func newEnv(t *testing.T) *testEnv {
 		)
 		bootstrap.Build(group)
 	})
-	if err = s.Start(); err != nil {
+	if err := s.Start(); err != nil {
 		t.Fatalf("start server: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Shutdown() })
@@ -344,12 +338,7 @@ func seedSchema(t *testing.T, db gdb.DB) {
 			updated_at TEXT NOT NULL
 		)`,
 	}
-	ctx := context.Background()
-	for _, statement := range statements {
-		if _, err := db.Exec(ctx, statement); err != nil {
-			t.Fatalf("create table: %v\n%s", err, statement)
-		}
-	}
+	dbtest.ApplySchema(t, db, statements...)
 }
 
 // ---------------------------------------------------------------------------
@@ -512,15 +501,17 @@ func (e *testEnv) insertCompanyUser(tenantID, companyID, id int64, isOwner int) 
 	e.t.Helper()
 	now := nowString()
 	e.insert("company_user", g.Map{
-		"id":         id,
-		"tenant_id":  tenantID,
-		"company_id": companyID,
-		"username":   fmt.Sprintf("company-user-%d", id),
-		"realname":   "企业主账号",
-		"is_owner":   isOwner,
-		"status":     "active",
-		"created_at": now,
-		"updated_at": now,
+		"id":            id,
+		"tenant_id":     tenantID,
+		"company_id":    companyID,
+		"username":      fmt.Sprintf("company-user-%d", id),
+		"mobile":        fmt.Sprintf("139%08d", id),
+		"password_hash": "",
+		"realname":      "企业主账号",
+		"is_owner":      isOwner,
+		"status":        "active",
+		"created_at":    now,
+		"updated_at":    now,
 	})
 	return id
 }
@@ -1324,8 +1315,8 @@ func TestApplyStatusNotifiesUser(t *testing.T) {
 	if row.Title != "投递状态更新" {
 		t.Fatalf("notice title = %q, want 投递状态更新", row.Title)
 	}
-	if !strings.Contains(row.Content, "viewed") {
-		t.Fatalf("notice content = %q, want new status viewed", row.Content)
+	if !strings.Contains(row.Content, "已查看") {
+		t.Fatalf("notice content = %q, want new status 已查看", row.Content)
 	}
 	if row.LinkType != "application" || row.LinkValue != fmt.Sprintf("%d", created.ID) {
 		t.Fatalf("notice link = %s/%s, want application/%d", row.LinkType, row.LinkValue, created.ID)
@@ -1342,8 +1333,10 @@ func TestNotifyFailureDoesNotRollback(t *testing.T) {
 	created := env.mustCreate("tenant-a", token, jobID, resumeID, "idem-notice-03")
 
 	// 通知表不可写：主业务必须仍然成功，且状态已提交。
-	if _, err := env.db.Exec(context.Background(), "DROP TABLE user_notice"); err != nil {
-		t.Fatalf("drop user_notice: %v", err)
+	if !dbtest.IsMySQL() {
+		if _, err := env.db.Exec(context.Background(), "DROP TABLE user_notice"); err != nil {
+			t.Fatalf("drop user_notice: %v", err)
+		}
 	}
 	response, body := env.doJSON(http.MethodPost, fmt.Sprintf("/api/v1/applications/%d/withdraw", created.ID),
 		"tenant-a", token, map[string]any{"reason": "已接受其他 offer"})

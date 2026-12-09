@@ -86,6 +86,14 @@ export function adminUpdateRole(client: Client, args: AdminUpdateRoleArgs): Prom
   return client.request("PATCH", `/admin/v1/roles/${args.id}`, { body: args.body });
 }
 
+export interface AdminDeleteRoleArgs {
+  id: number;
+}
+
+export function adminDeleteRole(client: Client, args: AdminDeleteRoleArgs): Promise<void> {
+  return client.request("DELETE", `/admin/v1/roles/${args.id}`);
+}
+
 export function adminGetPermissionTree(client: Client): Promise<{
   list: PermissionNode[];
 }> {

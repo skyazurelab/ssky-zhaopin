@@ -7,11 +7,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path/filepath"
+	"recruit/server/internal/testkit/dbtest"
 	"testing"
 	"time"
 
-	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/net/ghttp"
@@ -76,12 +75,7 @@ func newEnv(t *testing.T) *testEnv {
 	t.Helper()
 	t.Setenv("RECRUIT_JWT_SECRET", testSecret)
 
-	path := filepath.Join(t.TempDir(), "catalog.db")
-	db, err := gdb.New(gdb.ConfigNode{Type: "sqlite", Link: fmt.Sprintf("sqlite::@file(%s)", path)})
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	db := dbtest.Open(t)
 	seedRegion(t, db)
 	seedCatalogSchema(t, db)
 	seedCatalogFixtures(t, db)
@@ -107,7 +101,7 @@ func newEnv(t *testing.T) *testEnv {
 		)
 		bootstrap.Build(group)
 	})
-	if err = s.Start(); err != nil {
+	if err := s.Start(); err != nil {
 		t.Fatalf("start server: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Shutdown() })
@@ -129,7 +123,7 @@ func newEnv(t *testing.T) *testEnv {
 func seedRegion(t *testing.T, db gdb.DB) {
 	t.Helper()
 	ctx := context.Background()
-	statement := `CREATE TABLE region (
+	dbtest.ApplySchema(t, db, `CREATE TABLE region (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		code TEXT NOT NULL,
 		name TEXT NOT NULL,
@@ -139,10 +133,7 @@ func seedRegion(t *testing.T, db gdb.DB) {
 		city_code TEXT NOT NULL DEFAULT '',
 		sort INTEGER NOT NULL DEFAULT 0,
 		status TEXT NOT NULL DEFAULT 'enabled'
-	)`
-	if _, err := db.Exec(ctx, statement); err != nil {
-		t.Fatalf("create region table: %v", err)
-	}
+	)`)
 
 	rows := []g.Map{
 		{"code": "310000", "name": "上海市", "level": 1, "parent_code": "", "province_code": "310000", "city_code": "310000", "sort": 1},
@@ -274,12 +265,7 @@ func seedCatalogSchema(t *testing.T, db gdb.DB) {
 		)`,
 	}
 
-	ctx := context.Background()
-	for _, statement := range statements {
-		if _, err := db.Exec(ctx, statement); err != nil {
-			t.Fatalf("create catalog table: %v\n%s", err, statement)
-		}
-	}
+	dbtest.ApplySchema(t, db, statements...)
 }
 
 func seedCatalogFixtures(t *testing.T, db gdb.DB) {
@@ -1151,5 +1137,91 @@ func TestBrowseHistoryDedupeWindowAndClear(t *testing.T) {
 	}
 	if again := decodeData[apicatalog.BrowseHistoryClearResult](t, body); again.Deleted != 0 {
 		t.Fatalf("second clear deleted = %d, want 0", again.Deleted)
+	}
+}
+
+func TestRecordBrowseRoute(t *testing.T) {
+	env := newEnv(t)
+	ctx := context.Background()
+	appToken := env.token(1, "3", consts.ScopeApp)
+
+	// 未登录 401；企业端 scope 403。
+	response, body := env.do(http.MethodPost, "/api/v1/browse-history", "tenant-a", "", map[string]any{"job_id": 9001})
+	if response.StatusCode != http.StatusUnauthorized || body.Code != consts.CodeUnauthorized {
+		t.Fatalf("anonymous status = %d code = %d, want 401/%d", response.StatusCode, body.Code, consts.CodeUnauthorized)
+	}
+	companyToken := env.token(1, "company:10", consts.ScopeCompany)
+	response, body = env.do(http.MethodPost, "/api/v1/browse-history", "tenant-a", companyToken, map[string]any{"job_id": 9001})
+	if response.StatusCode != http.StatusForbidden || body.Code != consts.CodeForbidden {
+		t.Fatalf("company scope status = %d code = %d, want 403/%d", response.StatusCode, body.Code, consts.CodeForbidden)
+	}
+
+	// 空体 400；job_id 缺失或非正数 422。
+	response, body = env.do(http.MethodPost, "/api/v1/browse-history", "tenant-a", appToken, nil)
+	if response.StatusCode != http.StatusBadRequest || body.Code != consts.CodeBadRequest {
+		t.Fatalf("empty body status = %d code = %d, want 400/%d", response.StatusCode, body.Code, consts.CodeBadRequest)
+	}
+	for _, payload := range []map[string]any{{}, {"job_id": 0}, {"job_id": -1}} {
+		response, body = env.do(http.MethodPost, "/api/v1/browse-history", "tenant-a", appToken, payload)
+		if response.StatusCode != http.StatusUnprocessableEntity || body.Code != consts.CodeUnprocessable {
+			t.Fatalf("payload %+v status = %d code = %d, want 422/%d", payload, response.StatusCode, body.Code, consts.CodeUnprocessable)
+		}
+	}
+
+	// 草稿、软删、跨租户与不存在的职位都不可记录。
+	for _, jobID := range []int64{9006, 9004, 9007, 999999} {
+		response, body = env.do(http.MethodPost, "/api/v1/browse-history", "tenant-a", appToken, map[string]any{"job_id": jobID})
+		if response.StatusCode != http.StatusNotFound || body.Code != consts.CodeNotFound {
+			t.Fatalf("job %d status = %d code = %d, want 404/%d", jobID, response.StatusCode, body.Code, consts.CodeNotFound)
+		}
+	}
+
+	// 首次上报 204，重复上报不新增行。
+	for attempt := 0; attempt < 2; attempt++ {
+		response, _ = env.do(http.MethodPost, "/api/v1/browse-history", "tenant-a", appToken, map[string]any{"job_id": 9001})
+		if response.StatusCode != http.StatusNoContent {
+			t.Fatalf("record attempt %d status = %d, want 204", attempt, response.StatusCode)
+		}
+	}
+	count, err := env.db.Model("browse_history").Ctx(ctx).
+		Where("tenant_id", 1).Where("user_id", 3).Where("target_type", "job").Count()
+	if err != nil {
+		t.Fatalf("count browse rows: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("browse rows = %d, want 1（重复上报只刷新时间）", count)
+	}
+
+	// 回拨时间后再上报，updated_at 必须被刷新；列表也能读到这条记录。
+	if _, err = env.db.Model("browse_history").Ctx(ctx).
+		Data(g.Map{"updated_at": "2020-01-01 00:00:00"}).
+		Where("tenant_id", 1).Where("user_id", 3).Where("target_id", 9001).
+		Update(); err != nil {
+		t.Fatalf("rewind browse time: %v", err)
+	}
+	response, _ = env.do(http.MethodPost, "/api/v1/browse-history", "tenant-a", appToken, map[string]any{"job_id": 9001})
+	if response.StatusCode != http.StatusNoContent {
+		t.Fatalf("refresh status = %d, want 204", response.StatusCode)
+	}
+	var stored struct {
+		UpdatedAt string `orm:"updated_at"`
+	}
+	if err = env.db.Model("browse_history").Ctx(ctx).
+		Fields("updated_at").
+		Where("tenant_id", 1).Where("user_id", 3).Where("target_id", 9001).
+		Scan(&stored); err != nil {
+		t.Fatalf("scan browse time: %v", err)
+	}
+	if stored.UpdatedAt == "2020-01-01 00:00:00" || stored.UpdatedAt == "" {
+		t.Fatalf("updated_at = %q, want refreshed", stored.UpdatedAt)
+	}
+
+	response, body = env.do(http.MethodGet, "/api/v1/browse-history", "tenant-a", appToken, nil)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("list status = %d, body=%+v", response.StatusCode, body)
+	}
+	list := decodeData[apicatalog.BrowseHistoryListResult](t, body)
+	if list.Total != 1 || len(list.List) != 1 || list.List[0].Job.ID != 9001 {
+		t.Fatalf("history = %+v, want only job 9001", list)
 	}
 }

@@ -79,6 +79,10 @@ type BrowseHistoryClearResult struct {
 	Deleted int `json:"deleted"`
 }
 
+type BrowseHistoryRecordRequest struct {
+	JobID int64 `json:"job_id"`
+}
+
 type DictionaryEnvelope struct {
 	Envelope
 	Data *DictionaryResult `json:"data,omitempty"`

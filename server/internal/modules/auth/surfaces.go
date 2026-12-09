@@ -246,9 +246,6 @@ func (h *handler) platformLogin(r *ghttp.Request) {
 	if flushValidation(r, errs) {
 		return
 	}
-	// TODO(T2+): 平台账号强制二次验证，待 platform_admin 表补齐 totp_secret 后做真实验签；
-	// 当前 schema 无密钥列，仅校验格式。
-
 	ctx := r.Context()
 	account := normalizeAccount(req.Username)
 	if retryAfter, locked := h.throttle.Locked(ctx, "platform", account); locked {
@@ -268,6 +265,9 @@ func (h *handler) platformLogin(r *ghttp.Request) {
 	}
 	if !VerifyPassword(admin.PasswordHash, req.Password) {
 		h.rejectLogin(r, "platform", account, "账号或密码错误")
+		return
+	}
+	if !h.verifyPlatformTOTP(r, admin, account, req.TotpCode) {
 		return
 	}
 

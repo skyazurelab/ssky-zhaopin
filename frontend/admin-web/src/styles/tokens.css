@@ -1,0 +1,73 @@
+:root {
+  /* 中性色（slate 系，冷灰过渡更细腻） */
+  --app-bg: #f5f7fb;
+  --app-bg-deep: #eef2f8;
+  --app-panel: #ffffff;
+  --app-border: #e6eaf2;
+  --app-border-strong: #d7ddeb;
+  --app-text: #1c2434;
+  --app-text-sub: #4e5870;
+  --app-text-weak: #8a93a8;
+
+  /* 语义色 + 浅色背景 */
+  --app-primary: #2563eb;
+  --app-primary-dark: #1d4ed8;
+  --app-primary-soft: #eff4ff;
+  --app-danger: #dc2626;
+  --app-danger-soft: #fef2f2;
+  --app-warning: #d97706;
+  --app-warning-soft: #fff6e9;
+  --app-success: #15a34a;
+  --app-success-soft: #eefaf3;
+
+  /* 圆角梯度 */
+  --app-radius-sm: 6px;
+  --app-radius: 10px;
+  --app-radius-lg: 14px;
+
+  /* 阴影梯度 */
+  --app-shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.06);
+  --app-shadow: 0 2px 8px rgba(16, 24, 40, 0.06), 0 1px 2px rgba(16, 24, 40, 0.04);
+  --app-shadow-lg: 0 12px 32px rgba(16, 24, 40, 0.1);
+
+  /* 布局尺寸 */
+  --app-sidebar-width: 224px;
+  --app-header-height: 60px;
+
+  /* 与 Element Plus 主题对齐（覆盖其 :root 变量） */
+  --el-color-primary: #2563eb;
+  --el-color-primary-light-3: #5b87f0;
+  --el-color-primary-light-5: #8fadf5;
+  --el-color-primary-light-7: #c2d2fa;
+  --el-color-primary-light-8: #dbe5fd;
+  --el-color-primary-light-9: #eff4ff;
+  --el-color-primary-dark-2: #1d4ed8;
+
+  /* 语义色与品牌色对齐（覆盖 Element 默认的 #67c23a / #e6a23c / #f56c6c） */
+  --el-color-success: #15a34a;
+  --el-color-success-light-3: #5bbf80;
+  --el-color-success-light-5: #8ad1a5;
+  --el-color-success-light-7: #b9e3c9;
+  --el-color-success-light-8: #d0ebdb;
+  --el-color-success-light-9: #e7f3ed;
+  --el-color-success-dark-2: #11823b;
+  --el-color-warning: #d97706;
+  --el-color-warning-light-3: #e4a051;
+  --el-color-warning-light-5: #ecbb83;
+  --el-color-warning-light-7: #f4d6b4;
+  --el-color-warning-light-8: #f8e2cd;
+  --el-color-warning-light-9: #fbf1e7;
+  --el-color-warning-dark-2: #ae5f05;
+  --el-color-danger: #dc2626;
+  --el-color-danger-light-3: #e76767;
+  --el-color-danger-light-5: #ee9393;
+  --el-color-danger-light-7: #f5c3c3;
+  --el-color-danger-light-8: #f8d5d5;
+  --el-color-danger-light-9: #fef2f2;
+  --el-color-danger-dark-2: #b91c1c;
+
+  --el-border-radius-base: 8px;
+  --el-border-color-lighter: #e6eaf2;
+  --el-text-color-regular: #4e5870;
+  --el-text-color-primary: #1c2434;
+}

@@ -44,5 +44,6 @@ func Register(r *ghttp.RouterGroup) {
 	r.DELETE("/api/v1/favorites/:job_id", h.removeFavorite)
 
 	r.GET("/api/v1/browse-history", h.listBrowseHistory)
+	r.POST("/api/v1/browse-history", h.recordBrowse)
 	r.DELETE("/api/v1/browse-history", h.clearBrowseHistory)
 }

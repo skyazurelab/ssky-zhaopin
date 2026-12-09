@@ -25,7 +25,7 @@
 | Resume、Talent、ResumeTop | `/resumes`、`/talent` | 标准 5 件套；`POST /resumes/{id}/refresh` |
 | Apply、Jobapplylog | `/applications` | `POST /applications`、`PATCH /{id}`（状态）、`GET /{id}` |
 | Interview | `/interviews` | 标准 5 件套；`POST /{id}/cancel`、`/confirm` |
-| Favorite、Browse、Collection | `/favorites`、`/browse-history` | `PUT/DELETE /favorites/{jobId}`，浏览记录只读 |
+| Favorite、Browse、Collection | `/favorites`、`/browse-history` | `PUT/DELETE /favorites/{jobId}`；浏览记录 `POST /browse-history` 上报、`GET` 查询、`DELETE` 清空 |
 
 ## 沟通与通知
 
@@ -59,7 +59,7 @@
 | --- | --- | --- |
 | Article、Banner、Slider、Agreement | `/articles`、`/banners`、`/agreements` | 标准 5 件套；C 端只读 |
 | Feedback、Complaint、Moderation、Sensitive | `/feedback`、`/complaints`、`/moderation`、`/sensitive-words` | 提交、列表、处理动作 |
-| Report、Audit、Operation | `/dashboard`、`/audit-logs` | 报表并入工作台聚合，不单独建 `/reports`；导出走异步任务 |
+| Report、Audit、Operation | `/dashboard`、`/audit-logs` | 报表并入工作台聚合，不单独建 `/reports`；招聘会报名导出为同步 CSV，批量导入/导出仍走异步任务 |
 
 ## 平台侧（新增）
 

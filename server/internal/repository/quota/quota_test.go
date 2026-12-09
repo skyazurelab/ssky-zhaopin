@@ -2,14 +2,11 @@ package quota_test
 
 import (
 	"context"
-	"fmt"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 
-	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 
@@ -17,21 +14,15 @@ import (
 	quotarepo "recruit/server/internal/repository/quota"
 	tenantrepo "recruit/server/internal/repository/tenant"
 	tenantctx "recruit/server/internal/tenant"
+	"recruit/server/internal/testkit/dbtest"
 )
 
 func setup(t *testing.T) gdb.DB {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "quota.db")
-	link := fmt.Sprintf(`sqlite::@file(%s)`, path)
-	db, err := gdb.New(gdb.ConfigNode{Type: "sqlite", Link: link})
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	ctx := context.Background()
-	t.Cleanup(func() { _ = db.Close(ctx) })
+	db := dbtest.Open(t)
 	metrics.Reset()
 	t.Cleanup(metrics.Reset)
-	if _, err = db.Exec(ctx, `CREATE TABLE company_package_order (
+	dbtest.ApplySchema(t, db, `CREATE TABLE company_package_order (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		tenant_id INTEGER NOT NULL DEFAULT 0,
 		company_id INTEGER NOT NULL DEFAULT 0,
@@ -48,14 +39,11 @@ func setup(t *testing.T) gdb.DB {
 		boost_used INTEGER NOT NULL DEFAULT 0,
 		created_at TEXT NOT NULL DEFAULT '',
 		updated_at TEXT NOT NULL DEFAULT ''
-	)`); err != nil {
-		t.Fatalf("create table: %v", err)
-	}
+	)`)
 	tenantrepo.SetDBProvider(func() gdb.DB { return db })
 	t.Cleanup(func() { tenantrepo.SetDBProvider(nil) })
 	return db
 }
-
 func tenantCtx() context.Context {
 	return tenantctx.With(context.Background(), tenantctx.Info{ID: 1, Code: "tenant-a", Status: "active"})
 }

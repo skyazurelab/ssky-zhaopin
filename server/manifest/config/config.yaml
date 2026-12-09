@@ -50,6 +50,13 @@ auth:
   # 开发/联调固定验证码 123456。生产部署必须覆盖为 false。
   # 也可用环境变量 RECRUIT_AUTH_DEV_SMS_CODE 临时覆盖。
   devSmsCode: true
+  # 平台账号强制二次验证：true 时未绑定 TOTP 的平台账号不能登录。
+  # 先用 hack/admin-totp 绑定全部平台账号再开启，避免运维账号被锁在门外。
+  # 也可用环境变量 RECRUIT_AUTH_REQUIRE_PLATFORM_TOTP 临时覆盖。
+  requirePlatformTotp: false
+  # 微信小程序登录：mock 仅开发/测试；live 时按 tenant_wechat(channel=mini, status=active)
+  # 读取租户 appid/appsecret 并调用微信接口。也可用 RECRUIT_WECHAT_MODE 覆盖。
+  wechatMode: "mock"
 
 audit:
   enabled: true
@@ -57,6 +64,8 @@ audit:
 metrics:
   # Prometheus 文本指标（GET /metrics）。生产按网络策略限制抓取来源。
   enabled: false
+  # 套餐配额 gauge 定期采集：enabled=true 时按租期扫描生效订阅，刷新 package_quota_usage_ratio。
+  quotaUsageCron: "0 */10 * * * *"
 
 lifecycle:
   # 租户订阅状态定时推进：active -> grace -> frozen，注销满 90 天 -> archived。
@@ -64,3 +73,12 @@ lifecycle:
   enabled: false
   advanceCron: "0 0 2 * * *"
   archiveCron: "0 0 3 * * *"
+  # 企业订阅到期提醒：每日扫描 7/3/1 天后到期的订阅，写 notice + user_notice。
+  subscriptionReminderCron: "0 30 2 * * *"
+  # 软删职位物理清理：删除 deleted_at 超过保留期且无投递记录的职位。
+  purgeCron: "0 0 4 * * *"
+  purgeRetentionDays: 90
+  purgeBatch: 200
+  # 套餐订阅过期落库：把 end_at 已过且仍为 active 的订阅置为 expired。
+  subscriptionExpiryCron: "0 10 0 * * *"
+  subscriptionExpiryBatch: 200

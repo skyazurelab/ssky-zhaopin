@@ -1,6 +1,6 @@
 # 多租户 SaaS 招聘系统
 
-Go + GoFrame 的单库多租户招聘后端。当前覆盖 M1–M13：认证、职位、企业、简历投递、面试、IM/通知、支付订单、平台后台、租户生命周期与套餐配额。契约共 272 个端点，OpenAPI 是唯一事实源。
+Go + GoFrame 的单库多租户招聘后端。当前覆盖 M1–M13：认证、职位、企业、简历投递、面试、IM/通知、支付订单、平台后台、租户生命周期与套餐配额。契约共 283 个端点，OpenAPI 是唯一事实源。
 
 ## 目录
 
@@ -79,10 +79,15 @@ $env:RECRUIT_TEST_MYSQL_DSN = "recruit:recruit_dev_pw@tcp(127.0.0.1:13306)/?char
 | `RECRUIT_TEST_DRIVER` | 测试驱动 `sqlite` / `mysql` | `sqlite` |
 | `RECRUIT_TEST_MYSQL_DSN` | MySQL 测试连接串 | 空 |
 | `RECRUIT_DEV_DSN` | `dev.ps1` 默认迁移连接串 | 空 |
+| `RECRUIT_AUTH_REQUIRE_PLATFORM_TOTP` | 平台账号强制绑定 TOTP，优先级高于配置 | 空（按配置，默认 false） |
+| `RECRUIT_WECHAT_MODE` | 微信小程序登录 `mock` / `live`，优先级高于配置 | 空（按配置，默认 mock） |
+| `RECRUIT_SECRET_KEY` | `secretbox` 加密第三方密钥（含租户 appsecret） | 开发默认值（生产必须配置） |
 
 ## 安全与运行注意
 
 - `auth.devSmsCode=true` 仅限本地/联调，生产必须关闭。
+- 平台账号二次验证默认不强制；先用 `go run ./hack/admin-totp --username <账号> --generate` 绑定验证器，再开启 `auth.requirePlatformTotp`。
+- 微信小程序登录默认走 Mock；生产需 `auth.wechatMode=live`，并在 `tenant_wechat` 写入 `active` 的小程序凭据与 `RECRUIT_SECRET_KEY`。
 - `metrics.enabled` 默认关闭；容器配置已开启，生产需限制抓取来源。
 - `lifecycle.enabled` 默认关闭，确认数据库时区后按需开启。
 - JWT 密钥、数据库口令不得写入仓库；生产使用配置中心或密钥管理。

@@ -253,7 +253,7 @@ G3 整闸门仍不关闭：真实 MySQL 迁移等 C-02，权限细粒度、审�
 - **后台改状态强制 `reason`**：`PATCH /admin/v1/resumes/{id}` 的 `reason` 按契约要求为必填 2–200 字符，缺失或越界返回 `422` 字段错误；`service.AdminUpdateStatus(ctx, id, status, reason)` 已按此签名固化。成功分支写结构化 `g.Log()` 日志，审计表落库属 M6。
 - **删除是物理删除**：`resume` 表无 `deleted_at` 列，`DELETE /api/v1/resumes/{id}` 在同一事务内清理四张子表；存在非终态投递引用时返回 `409 STATE_CONFLICT`。软删除需先加列，登记为遗留。
 - **统一 404 语义**：跨租户、跨 owner 一律 `404`，不区分「不存在」与「无权」，附件与主表同规则。
-- **已知弱项**：人才库额度是 stub（`{charged:false, remain:null}`），额度系统未接；`current_city` 固定 `null`（无城市字典）；限流 `429`、`sort` 多字段排序、敏感词 `422` 本期未实现，均登记在验收报告。
+- **已知弱项（后续已补）**：人才库额度已接 `resume_view` 扣减；`sort` 已支持多字段白名单；列表/详情已加 429 限流；敏感词返回 422。`current_city` 仍固定 `null`，等城市字典补齐。
 
 ### 7.3 M2-T3 实施记录
 

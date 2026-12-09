@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"sync"
 	"testing"
 
@@ -15,17 +14,14 @@ import (
 	companyrepo "recruit/server/internal/repository/company"
 	tenantrepo "recruit/server/internal/repository/tenant"
 	tenantctx "recruit/server/internal/tenant"
+	"recruit/server/internal/testkit/dbtest"
 )
 
 func setupPackageDB(t *testing.T) gdb.DB {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "company.db")
-	db, err := gdb.New(gdb.ConfigNode{Type: "sqlite", Link: fmt.Sprintf(`sqlite::@file(%s)`, path)})
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
+	db := dbtest.Open(t)
+
 	ctx := context.Background()
-	t.Cleanup(func() { _ = db.Close(ctx) })
 	statements := []string{
 		`CREATE TABLE package (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -62,12 +58,8 @@ func setupPackageDB(t *testing.T) gdb.DB {
 			boost_used INTEGER NOT NULL DEFAULT 0
 		)`,
 	}
-	for _, statement := range statements {
-		if _, err := db.Exec(ctx, statement); err != nil {
-			t.Fatalf("create schema: %v\n%s", err, statement)
-		}
-	}
-	if _, err := db.Model("package").Unscoped().Ctx(ctx).Data(g.Map{"id": 7, "name": "专业版"}).Insert(); err != nil {
+	dbtest.ApplySchema(t, db, statements...)
+	if _, err := db.Model("package").Unscoped().Ctx(ctx).Data(g.Map{"id": 7, "name": "专业版", "code": "pro"}).Insert(); err != nil {
 		t.Fatalf("seed package: %v", err)
 	}
 	tenantrepo.SetDBProvider(func() gdb.DB { return db })
@@ -137,14 +129,15 @@ func TestCreateMemberWithQuotaSerializesSeats(t *testing.T) {
 		go func(index int) {
 			defer group.Done()
 			_, err := companyrepo.CreateMemberWithQuota(tenantCtx(), 10, g.Map{
-				"company_id": 10,
-				"username":   fmt.Sprintf("concurrent_%d", index),
-				"mobile":     fmt.Sprintf("139000000%02d", index),
-				"realname":   "并发员工",
-				"is_owner":   0,
-				"status":     "active",
-				"created_at": "2026-11-22 00:00:00",
-				"updated_at": "2026-11-22 00:00:00",
+				"company_id":    10,
+				"username":      fmt.Sprintf("concurrent_%d", index),
+				"password_hash": "",
+				"mobile":        fmt.Sprintf("139000000%02d", index),
+				"realname":      "并发员工",
+				"is_owner":      0,
+				"status":        "active",
+				"created_at":    "2026-11-22 00:00:00",
+				"updated_at":    "2026-11-22 00:00:00",
 			})
 			results <- err
 		}(i)

@@ -117,7 +117,10 @@ func (h *handler) impersonate(r *ghttp.Request, scope string) {
 		resp.Fail(r, consts.CodeInternal, "票据兑换失败")
 		return
 	}
-	pair, err := h.tokens.IssueImpersonation(ctx, scope, account, ver, permVer, row.PlatformAdminID, row.ID)
+	// 只读会话整体时效与 access token 相同（默认 2h）：refresh 仅用于页面重载，
+	// 不会把会话延长到票据之外。
+	deadline := time.Now().UTC().Add(accessTTL(ctx))
+	pair, err := h.tokens.IssueImpersonation(ctx, scope, account, ver, permVer, row.PlatformAdminID, row.ID, deadline)
 	if err != nil {
 		g.Log().Errorf(ctx, "issue impersonation token: %v", err)
 		resp.Fail(r, consts.CodeInternal, "票据兑换失败")
@@ -128,6 +131,7 @@ func (h *handler) impersonate(r *ghttp.Request, scope string) {
 
 	resp.Success(r, authapi.ImpersonationResult{
 		AccessToken:     pair.Access,
+		RefreshToken:    pair.Refresh,
 		TokenType:       "Bearer",
 		ExpiresIn:       pair.ExpiresIn,
 		Scope:           contractScope(scope),

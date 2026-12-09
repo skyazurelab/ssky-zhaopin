@@ -13,11 +13,11 @@ import (
 	"net/textproto"
 	"os"
 	"path/filepath"
+	"recruit/server/internal/testkit/dbtest"
 	"strings"
 	"testing"
 	"time"
 
-	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/net/ghttp"
@@ -79,12 +79,7 @@ func newEnv(t *testing.T) *testEnv {
 	uploadRoot := t.TempDir()
 	t.Setenv("UPLOAD_ROOT", uploadRoot)
 
-	path := filepath.Join(t.TempDir(), "files.db")
-	db, err := gdb.New(gdb.ConfigNode{Type: "sqlite", Link: fmt.Sprintf("sqlite::@file(%s)", path)})
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	db := dbtest.Open(t)
 	seedSchema(t, db)
 
 	tenantrepo.SetDBProvider(func() gdb.DB { return db })
@@ -106,7 +101,7 @@ func newEnv(t *testing.T) *testEnv {
 		)
 		bootstrap.Build(group)
 	})
-	if err = s.Start(); err != nil {
+	if err := s.Start(); err != nil {
 		t.Fatalf("start server: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Shutdown() })
@@ -167,12 +162,7 @@ func seedSchema(t *testing.T, db gdb.DB) {
 			file_id INTEGER NOT NULL DEFAULT 0
 		)`,
 	}
-	ctx := context.Background()
-	for _, statement := range statements {
-		if _, err := db.Exec(ctx, statement); err != nil {
-			t.Fatalf("create table: %v\n%s", err, statement)
-		}
-	}
+	dbtest.ApplySchema(t, db, statements...)
 }
 
 // ---------------------------------------------------------------------------
@@ -347,7 +337,9 @@ func (e *testEnv) addAttachment(tenantID, fileID int64) {
 	e.t.Helper()
 	if _, err := e.db.Model("resume_attachment").Unscoped().Ctx(context.Background()).Data(g.Map{
 		"tenant_id": tenantID,
+		"resume_id": 1,
 		"file_id":   fileID,
+		"url":       "https://cdn.example.com/attachment.pdf",
 	}).Insert(); err != nil {
 		e.t.Fatalf("insert attachment: %v", err)
 	}
@@ -725,5 +717,56 @@ func TestUploadStorageQuotaEnforced(t *testing.T) {
 	response, body = env.upload("tenant-a", token, "full.pdf", "resume_attachment", "application/pdf", bytes.Repeat([]byte("d"), 1024*1024))
 	if response.StatusCode != http.StatusCreated {
 		t.Fatalf("upload after delete status=%d, want 201, body=%+v", response.StatusCode, body)
+	}
+}
+
+func TestAdminFileLibraryListAndDelete(t *testing.T) {
+	env := newEnv(t)
+	middleware.SetPermissionResolver(func(context.Context, authn.Principal) ([]string, bool, error) {
+		return []string{"*"}, true, nil
+	})
+	t.Cleanup(func() { middleware.SetPermissionResolver(nil) })
+
+	companyToken := env.token(1, "900", consts.ScopeCompany)
+	adminToken := env.token(1, "1", consts.ScopeAdmin)
+	otherAdmin := env.token(2, "2", consts.ScopeAdmin)
+
+	_, body := env.upload("tenant-a", companyToken, "resume-a.pdf", "resume_attachment", "application/pdf", []byte("%PDF-1.4 resume"))
+	created := decode[apifiles.FileObject](t, body)
+	if created.ID == 0 {
+		t.Fatalf("upload failed: %+v", body)
+	}
+	_, body = env.upload("tenant-a", companyToken, "logo.png", "company_logo", "image/png", []byte("png-bytes"))
+
+	// 用途过滤 + 关键字过滤
+	response, page := env.doJSON(http.MethodGet, "/admin/v1/files?purpose=company_logo", "tenant-a", adminToken, nil)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("admin list status=%d body=%+v", response.StatusCode, page)
+	}
+	list := decode[apifiles.FilePage](t, page)
+	if list.Total != 1 || len(list.List) != 1 || list.List[0].Purpose != "company_logo" {
+		t.Fatalf("filtered page = %+v", list)
+	}
+
+	_, page = env.doJSON(http.MethodGet, "/admin/v1/files?keyword=resume-a", "tenant-a", adminToken, nil)
+	list = decode[apifiles.FilePage](t, page)
+	if list.Total != 1 || list.List[0].ID != created.ID {
+		t.Fatalf("keyword page = %+v", list)
+	}
+
+	// 跨租户不可见
+	_, page = env.doJSON(http.MethodGet, "/admin/v1/files", "tenant-b", otherAdmin, nil)
+	if other := decode[apifiles.FilePage](t, page); other.Total != 0 {
+		t.Fatalf("cross tenant page = %+v", other)
+	}
+
+	// 后台删除后记录与对象都清理
+	response, _ = env.request(http.MethodDelete, fmt.Sprintf("/admin/v1/files/%d", created.ID), "tenant-a", adminToken, nil, "", nil)
+	if response.StatusCode != http.StatusNoContent {
+		t.Fatalf("admin delete status=%d", response.StatusCode)
+	}
+	_, page = env.doJSON(http.MethodGet, "/admin/v1/files", "tenant-a", adminToken, nil)
+	if remaining := decode[apifiles.FilePage](t, page); remaining.Total != 1 {
+		t.Fatalf("remaining page = %+v", remaining)
 	}
 }

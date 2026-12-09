@@ -87,6 +87,8 @@ func Register(r *ghttp.RouterGroup) {
 
 	r.GET("/platform/v1/audit-logs", h.listAuditLogs)
 
+	r.GET("/platform/v1/menus", h.menus)
+
 	r.GET("/webhooks/wechat/message", h.webhookVerify)
 	r.POST("/webhooks/wechat/message", h.webhookMessage)
 }

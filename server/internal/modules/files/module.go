@@ -15,6 +15,7 @@ import (
 	"github.com/gogf/gf/v2/net/ghttp"
 
 	"recruit/server/internal/bootstrap"
+	"recruit/server/internal/consts"
 	"recruit/server/internal/middleware"
 )
 
@@ -23,6 +24,10 @@ func init() {
 
 	// local 对象读取地址需要能直接被浏览器打开，因此匿名；其余文件接口均需登录。
 	middleware.AllowAnonymous("GET", "/files/v1/content/*")
+
+	// 后台文件库：租户管理员查看与清理本租户上传文件。
+	middleware.BindPermission("GET", "/admin/v1/files", consts.PermFileList)
+	middleware.BindPermission("DELETE", "/admin/v1/files/:id", consts.PermFileDelete)
 }
 
 // Register 装配文件域路由。
@@ -35,6 +40,9 @@ func Register(r *ghttp.RouterGroup) {
 	r.POST("/files/v1/uploads/:id/complete", h.complete)
 	r.GET("/files/v1/uploads/:id", h.get)
 	r.DELETE("/files/v1/uploads/:id", h.delete)
+
+	r.GET("/admin/v1/files", h.adminList)
+	r.DELETE("/admin/v1/files/:id", h.adminDelete)
 
 	// 契约外：local 存储的直传落盘与内容读取。
 	r.PUT("/files/v1/local-uploads/:id", h.localPut)

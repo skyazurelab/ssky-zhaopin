@@ -8,14 +8,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path/filepath"
+	"recruit/server/internal/testkit/dbtest"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 
-	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/net/ghttp"
@@ -78,12 +77,7 @@ func newEnv(t *testing.T) *testEnv {
 	t.Helper()
 	t.Setenv("RECRUIT_JWT_SECRET", testSecret)
 
-	path := filepath.Join(t.TempDir(), "conversation.db")
-	db, err := gdb.New(gdb.ConfigNode{Type: "sqlite", Link: fmt.Sprintf("sqlite::@file(%s)", path)})
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	db := dbtest.Open(t)
 	seedSchema(t, db)
 
 	tenantrepo.SetDBProvider(func() gdb.DB { return db })
@@ -105,7 +99,7 @@ func newEnv(t *testing.T) *testEnv {
 		)
 		bootstrap.Build(group)
 	})
-	if err = s.Start(); err != nil {
+	if err := s.Start(); err != nil {
 		t.Fatalf("start server: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Shutdown() })
@@ -259,12 +253,7 @@ func seedSchema(t *testing.T, db gdb.DB) {
 			updated_at TEXT NOT NULL
 		)`,
 	}
-	ctx := context.Background()
-	for _, statement := range statements {
-		if _, err := db.Exec(ctx, statement); err != nil {
-			t.Fatalf("create table: %v\n%s", err, statement)
-		}
-	}
+	dbtest.ApplySchema(t, db, statements...)
 }
 
 // ---------------------------------------------------------------------------
@@ -433,7 +422,7 @@ func (e *testEnv) insertCompanyUser(tenantID, id, companyID int64, realname stri
 	now := nowString()
 	e.insert("company_user", g.Map{
 		"id": id, "tenant_id": tenantID, "company_id": companyID,
-		"username": fmt.Sprintf("company-%d", id), "realname": realname,
+		"username": fmt.Sprintf("company-%d", id), "password_hash": "", "mobile": fmt.Sprintf("139%08d", id), "realname": realname,
 		"is_owner": 0, "status": "active", "created_at": now, "updated_at": now,
 	})
 }
@@ -626,9 +615,10 @@ func TestConversationListUnreadCount(t *testing.T) {
 	env.insertUser(1, 1002, "李四")
 	env.insertCompany(1, 10, "Acme 科技")
 	env.insertJob(1, 9001, 10, "Go 后端工程师")
+	env.insertJob(1, 9002, 10, "前端工程师")
 
 	unread := env.insertConversation(1, 1001, 10, 5001, 9001, 2, 1, "company")
-	read := env.insertConversation(1, 1001, 10, 5001, 9001, 0, 0, "user")
+	read := env.insertConversation(1, 1001, 10, 5001, 9002, 0, 0, "user")
 	foreign := env.insertConversation(1, 1002, 10, 5001, 9001, 5, 0, "company")
 
 	response, body := env.doJSON(http.MethodGet, "/api/v1/conversations", "tenant-a", user, nil)

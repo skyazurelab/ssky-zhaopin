@@ -36,7 +36,7 @@
 ## 2. 技术约定（M4 增量，与 M1~M3 冲突时以本节为准）
 
 - **全局表访问**：`region`、`industry`、`job_category`、`dict_group`、`dict_item` 为全局表，**不带 `tenant_id`**，必须走 `tenantrepo.DB().Model("xxx")`；禁止 `tenantrepo.Model(ctx, ...)`（会强加 `tenant_id` 且表无该列）。
-- **软删语义**：`job.deleted_at` 非空即视为删除。所有列表/详情/统计查询必须 `WHERE deleted_at IS NULL`；`DELETE /company/v1/job-posts/{id}` 只做 `UPDATE job SET deleted_at=?`。物理删除仅由 `hack/purge` 在满 90 天后执行，且跳过有 `job_apply` 记录的行。
+- **软删语义**：`job.deleted_at` 非空即视为删除。所有列表/详情/统计查询必须 `WHERE deleted_at IS NULL`；`DELETE /company/v1/job-posts/{id}` 只做 `UPDATE job SET deleted_at=?`。物理删除由 `hack/purge` 或 `lifecycle.purgeCron` 在满 90 天后执行，且跳过有 `job_apply` 记录的行。
 - **权限判定**：`admin`/`platform` scope 必须按 `admin_role.permission_json` 判定对应权限码，缺失即拒绝（fail closed）；`"*"` 视为全量；`role_id=0` 的平台超管直接放行。解析器必须可注入（`SetPermissionResolver`），测试不连库。
 - **匿名可读**：`/api/v1/regions`、`/api/v1/industries`、`/api/v1/job-categories`、`/api/v1/dictionaries/{group}`、`/api/v1/home`、`/api/v1/companies`、`/api/v1/companies/{id}` 允许匿名；其余一律需登录。
 - **缓存**：`region`/`industry`/`job_category`/`dict_item` 读多写少，仓库层加 `gcache`，TTL 10 分钟，后台写入后按 group 失效；权限 JSON 缓存 60 秒。

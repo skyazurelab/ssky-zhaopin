@@ -142,6 +142,36 @@ func (h *handler) delete(r *ghttp.Request) {
 	resp.NoContent(r)
 }
 
+// adminList 处理 GET /admin/v1/files，后台文件库分页。
+func (h *handler) adminList(r *ghttp.Request) {
+	result, err := h.svc.AdminList(r.Context(),
+		r.Get("purpose").String(),
+		r.Get("keyword").String(),
+		r.Get("owner_type").String(),
+		r.Get("page").Int(),
+		r.Get("page_size").Int(),
+	)
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+	resp.Success(r, result)
+}
+
+// adminDelete 处理 DELETE /admin/v1/files/:id。
+func (h *handler) adminDelete(r *ghttp.Request) {
+	id, err := parseID(r)
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+	if err = h.svc.AdminDelete(r.Context(), id); err != nil {
+		r.SetError(err)
+		return
+	}
+	resp.NoContent(r)
+}
+
 // localPut 接收 local 预签名后的真实字节（契约外内部路由）。
 func (h *handler) localPut(r *ghttp.Request) {
 	id, err := parseID(r)

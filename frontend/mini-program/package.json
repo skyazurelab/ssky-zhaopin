@@ -1,0 +1,33 @@
+{
+  "name": "recruit-mini-program",
+  "version": "1.0.0",
+  "private": true,
+  "description": "多租户招聘系统 C 端小程序（Go API）",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "dev:h5": "uni",
+    "dev:mp-weixin": "uni -p mp-weixin",
+    "build:h5": "uni build",
+    "build:mp-weixin": "uni build -p mp-weixin",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@dcloudio/uni-app": "3.0.0-alpha-3081220230802001",
+    "@dcloudio/uni-components": "3.0.0-alpha-3081220230802001",
+    "@dcloudio/uni-h5": "3.0.0-alpha-3081220230802001",
+    "@dcloudio/uni-mp-weixin": "3.0.0-alpha-3081220230802001"
+  },
+  "devDependencies": {
+    "@dcloudio/uni-cli-shared": "3.0.0-alpha-3081220230802001",
+    "@dcloudio/uni-stacktracey": "3.0.0-alpha-3081220230802001",
+    "@dcloudio/vite-plugin-uni": "3.0.0-alpha-3081220230802001",
+    "@vue/test-utils": "^2.4.10",
+    "jsdom": "^24.1.3",
+    "pinia": "2.0.33",
+    "vite": "^4.0.0",
+    "vitest": "^1.6.1",
+    "vue": "3.2.47"
+  }
+}

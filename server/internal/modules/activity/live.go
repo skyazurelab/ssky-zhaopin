@@ -89,10 +89,13 @@ func (s *Service) Reserve(ctx context.Context, id int64) (*apiact.LiveReserveRes
 		}, false, nil
 	}
 
+	brief, _ := repo.UserBriefs(ctx, []int64{userID})[userID]
 	if _, err := repo.CreateReserve(ctx, map[string]any{
 		"target_type": "live_room",
 		"target_id":   id,
 		"user_id":     userID,
+		"name":        brief.Nickname,
+		"phone":       brief.Mobile,
 		"status":      "confirmed",
 		"source":      "user",
 	}); err != nil {
@@ -156,6 +159,9 @@ func (s *Service) Create(ctx context.Context, req apiact.LiveRoomUpsertRequest) 
 	}
 
 	data["stream_name"] = newStreamName()
+	if _, ok := data["host_user_id"]; !ok {
+		data["host_user_id"] = int64(0)
+	}
 	data["status"] = "enabled"
 	if _, ok := data["live_status"]; !ok {
 		data["live_status"] = "scheduled"

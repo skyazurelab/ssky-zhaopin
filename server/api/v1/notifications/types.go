@@ -117,3 +117,46 @@ type NotificationTemplateUpdateRequest struct {
 	Body    string `json:"body"`
 	Enabled bool   `json:"enabled"`
 }
+
+// Announcement 是后台公告，只落 notice 表，不写个人收件箱。
+type Announcement struct {
+	ID          int64   `json:"id"`
+	Title       string  `json:"title"`
+	Content     *string `json:"content"`
+	TargetType  int     `json:"target_type"`
+	Status      string  `json:"status"`
+	IsPinned    bool    `json:"is_pinned"`
+	PublishedAt *string `json:"published_at"`
+	CreatedAt   string  `json:"created_at"`
+	UpdatedAt   string  `json:"updated_at"`
+}
+
+// AnnouncementPage 是公告分页。
+type AnnouncementPage struct {
+	List     []Announcement `json:"list"`
+	Total    int            `json:"total"`
+	Page     int            `json:"page"`
+	PageSize int            `json:"page_size"`
+}
+
+// AnnouncementCreateRequest 是新增公告请求体。
+type AnnouncementCreateRequest struct {
+	Title      string  `json:"title"`
+	Content    *string `json:"content"`
+	TargetType int     `json:"target_type"`
+	Status     string  `json:"status"`
+	IsPinned   bool    `json:"is_pinned"`
+}
+
+// AnnouncementUpdateRequest 是编辑公告请求体。
+type AnnouncementUpdateRequest struct {
+	Title      string  `json:"title"`
+	Content    *string `json:"content"`
+	TargetType int     `json:"target_type"`
+	IsPinned   bool    `json:"is_pinned"`
+}
+
+// AnnouncementPublishRequest 是发布/下线动作请求体。
+type AnnouncementPublishRequest struct {
+	Action string `json:"action"`
+}

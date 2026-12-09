@@ -1,6 +1,6 @@
 // 由 tools/sdk/gen_ts.py 生成，请勿手改。
 import type { Client } from './client';
-import type { BrowseHistoryClearResult, BrowseHistoryItem, DictionaryGroup, DictionaryReplaceRequest, DictionaryResult, Favorite, FavoriteResult, IndustryItem, JobCategoryNode, RegionItem } from './types';
+import type { BrowseHistoryClearResult, BrowseHistoryItem, BrowseHistoryRecordRequest, DictionaryGroup, DictionaryReplaceRequest, DictionaryResult, Favorite, FavoriteResult, IndustryItem, JobCategoryNode, RegionItem } from './types';
 
 export interface ApiGetDictionaryArgs {
   group: DictionaryGroup;
@@ -80,6 +80,14 @@ export function apiListBrowseHistory(client: Client, args: ApiListBrowseHistoryA
   page_size: number;
 }> {
   return client.request("GET", `/api/v1/browse-history`, { query: args.query });
+}
+
+export interface ApiRecordBrowseHistoryArgs {
+  body: BrowseHistoryRecordRequest;
+}
+
+export function apiRecordBrowseHistory(client: Client, args: ApiRecordBrowseHistoryArgs): Promise<void> {
+  return client.request("POST", `/api/v1/browse-history`, { body: args.body });
 }
 
 export function apiClearBrowseHistory(client: Client): Promise<BrowseHistoryClearResult> {

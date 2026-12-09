@@ -14,8 +14,14 @@ export function adminUpdateSettings(client: Client, args: AdminUpdateSettingsArg
   return client.request("PATCH", `/admin/v1/settings`, { body: args.body });
 }
 
-export function adminGetDashboard(client: Client): Promise<AdminDashboard> {
-  return client.request("GET", `/admin/v1/dashboard`);
+export interface AdminGetDashboardArgs {
+  query?: {
+    days?: 7 | 30 | 90;
+  };
+}
+
+export function adminGetDashboard(client: Client, args: AdminGetDashboardArgs = {}): Promise<AdminDashboard> {
+  return client.request("GET", `/admin/v1/dashboard`, { query: args.query });
 }
 
 export interface AdminListAuditLogsArgs {

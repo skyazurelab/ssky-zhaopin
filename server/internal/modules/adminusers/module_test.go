@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path/filepath"
+	"recruit/server/internal/testkit/dbtest"
+	"strings"
 	"testing"
 	"time"
 
-	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/net/ghttp"
@@ -67,12 +67,7 @@ func newEnv(t *testing.T) *testEnv {
 	t.Helper()
 	t.Setenv("RECRUIT_JWT_SECRET", testSecret)
 
-	path := filepath.Join(t.TempDir(), "adminusers.db")
-	db, err := gdb.New(gdb.ConfigNode{Type: "sqlite", Link: fmt.Sprintf("sqlite::@file(%s)", path)})
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	db := dbtest.Open(t)
 	testkit.SeedAdminPermission(t, db)
 	seedFixtures(t, db)
 
@@ -97,7 +92,7 @@ func newEnv(t *testing.T) *testEnv {
 		)
 		bootstrap.Build(group)
 	})
-	if err = s.Start(); err != nil {
+	if err := s.Start(); err != nil {
 		t.Fatalf("start server: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Shutdown() })
@@ -426,6 +421,66 @@ func TestRolesCRUDAndPermissionTree(t *testing.T) {
 	}
 	if !foundJobPost {
 		t.Fatalf("job_post node missing: %+v", tree.List)
+	}
+}
+
+func TestDeleteRole(t *testing.T) {
+	env := newEnv(t)
+	admin := env.token(1, "1", consts.ScopeAdmin)
+	ctx := context.Background()
+
+	res, body := env.do("POST", "/admin/v1/roles", "tenant-a", admin, map[string]any{
+		"code": "temp_role", "name": "临时角色", "permission_codes": []string{"article.read"},
+	})
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("create role: %d %+v", res.StatusCode, body)
+	}
+	created := decodeData[apiu.Role](t, body)
+	path := fmt.Sprintf("/admin/v1/roles/%d", created.ID)
+
+	if _, err := env.db.Model("admin_user_role").Ctx(ctx).Unscoped().Data(g.Map{
+		"tenant_id": 1, "admin_user_id": 4, "role_id": created.ID,
+	}).Insert(); err != nil {
+		t.Fatalf("seed user role link: %v", err)
+	}
+	res, body = env.do("DELETE", path, "tenant-a", admin, nil)
+	if res.StatusCode != http.StatusConflict || !strings.Contains(body.Msg, "1 个账号") {
+		t.Fatalf("role in use should be 409, got %d %+v", res.StatusCode, body)
+	}
+	if _, err := env.db.Model("admin_user_role").Ctx(ctx).Unscoped().
+		Where("admin_user_id", 4).Where("role_id", created.ID).Delete(); err != nil {
+		t.Fatalf("clean user role link: %v", err)
+	}
+
+	res, _ = env.do("DELETE", "/admin/v1/roles/1", "tenant-a", admin, nil)
+	if res.StatusCode != http.StatusConflict {
+		t.Fatalf("system role should be 409, got %d", res.StatusCode)
+	}
+	res, _ = env.do("DELETE", "/admin/v1/roles/9999", "tenant-a", admin, nil)
+	if res.StatusCode != http.StatusNotFound {
+		t.Fatalf("missing role should be 404, got %d", res.StatusCode)
+	}
+
+	interviewer := env.token(1, "4", consts.ScopeAdmin)
+	res, _ = env.do("DELETE", path, "tenant-a", interviewer, nil)
+	if res.StatusCode != http.StatusForbidden {
+		t.Fatalf("role without role.delete should be 403, got %d", res.StatusCode)
+	}
+
+	if _, err := env.db.Model("admin_user_role").Ctx(ctx).Unscoped().Data(g.Map{
+		"tenant_id": 1, "admin_user_id": 9999, "role_id": created.ID,
+	}).Insert(); err != nil {
+		t.Fatalf("seed orphan link: %v", err)
+	}
+	res, body = env.do("DELETE", path, "tenant-a", admin, nil)
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatalf("delete role: %d %+v", res.StatusCode, body)
+	}
+	if count, err := env.db.Model("admin_role").Ctx(ctx).Unscoped().Where("id", created.ID).Count(); err != nil || count != 0 {
+		t.Fatalf("role row should be gone, count=%d err=%v", count, err)
+	}
+	if count, err := env.db.Model("admin_user_role").Ctx(ctx).Unscoped().Where("role_id", created.ID).Count(); err != nil || count != 0 {
+		t.Fatalf("role links should be gone, count=%d err=%v", count, err)
 	}
 }
 

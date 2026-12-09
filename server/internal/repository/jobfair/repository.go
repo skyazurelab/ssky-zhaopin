@@ -159,27 +159,30 @@ type SignupFilter struct {
 	PageSize int
 }
 
+// signupQuery 构造报名名单的统一筛选条件。
+func signupQuery(ctx context.Context, f SignupFilter) *gdb.Model {
+	m := tenantrepo.Model(ctx, "event_signup").Unscoped().
+		Where("target_type", "job_fair").Where("target_id", f.FairID)
+	if f.Status != "" {
+		m = m.Where("status", f.Status)
+	}
+	if f.Source != "" {
+		if f.Source == "admin" {
+			m = m.Where("source", "admin")
+		} else {
+			m = m.WhereNot("source", "admin")
+		}
+	}
+	if f.Keyword != "" {
+		keyword := "%" + f.Keyword + "%"
+		m = m.Where("(name LIKE ? OR phone LIKE ?)", keyword, keyword)
+	}
+	return m
+}
+
 // ListSignups 返回报名名单分页，按报名时间倒序。
 func ListSignups(ctx context.Context, f SignupFilter) ([]model.EventSignup, int, error) {
-	query := func() *gdb.Model {
-		m := tenantrepo.Model(ctx, "event_signup").Unscoped().
-			Where("target_type", "job_fair").Where("target_id", f.FairID)
-		if f.Status != "" {
-			m = m.Where("status", f.Status)
-		}
-		if f.Source != "" {
-			if f.Source == "admin" {
-				m = m.Where("source", "admin")
-			} else {
-				m = m.WhereNot("source", "admin")
-			}
-		}
-		if f.Keyword != "" {
-			keyword := "%" + f.Keyword + "%"
-			m = m.Where("(name LIKE ? OR phone LIKE ?)", keyword, keyword)
-		}
-		return m
-	}
+	query := func() *gdb.Model { return signupQuery(ctx, f) }
 	total, err := query().Count()
 	if err != nil {
 		return nil, 0, err
@@ -198,6 +201,21 @@ func ListSignups(ctx context.Context, f SignupFilter) ([]model.EventSignup, int,
 		rows = []model.EventSignup{}
 	}
 	return rows, total, nil
+}
+
+// ListSignupsForExport 返回全部报名名单（不分页），筛选与排序同 ListSignups。
+func ListSignupsForExport(ctx context.Context, f SignupFilter) ([]model.EventSignup, error) {
+	var rows []model.EventSignup
+	if err := signupQuery(ctx, f).OrderDesc("created_at").OrderDesc("id").Scan(&rows); err != nil {
+		if isNotFound(err) {
+			return []model.EventSignup{}, nil
+		}
+		return nil, err
+	}
+	if rows == nil {
+		rows = []model.EventSignup{}
+	}
+	return rows, nil
 }
 
 // ResumeOwned 判断简历是否属于该用户。

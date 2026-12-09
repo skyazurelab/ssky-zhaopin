@@ -68,6 +68,13 @@ type AdminListJobFairSignupsResult struct {
 	PageSize int                 `json:"page_size"`
 }
 
+type AdminExportJobFairSignupsArgs struct {
+	ID      int64
+	Status  dto.JobFairSignupStatus
+	Source  string
+	Keyword string
+}
+
 // ApiListJobFairs GET /api/v1/job-fairs — 招聘会列表
 func (c *Client) ApiListJobFairs(ctx context.Context, args ApiListJobFairsArgs) (*ApiListJobFairsResult, error) {
 	path := "/api/v1/job-fairs"
@@ -200,4 +207,20 @@ func (c *Client) AdminListJobFairSignups(ctx context.Context, args AdminListJobF
 		return nil, err
 	}
 	return &out, nil
+}
+
+// AdminExportJobFairSignups GET /admin/v1/job-fairs/{id}/signups/export — 导出报名名单（CSV）
+func (c *Client) AdminExportJobFairSignups(ctx context.Context, args AdminExportJobFairSignupsArgs) error {
+	path := "/admin/v1/job-fairs/" + pathValue(args.ID) + "/signups/export"
+	query := Query{}
+	if args.Status != "" {
+		query["status"] = args.Status
+	}
+	if args.Source != "" {
+		query["source"] = args.Source
+	}
+	if args.Keyword != "" {
+		query["keyword"] = args.Keyword
+	}
+	return c.Get(ctx, path, query, nil)
 }

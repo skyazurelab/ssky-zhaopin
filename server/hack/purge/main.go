@@ -24,9 +24,9 @@ import (
 	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
-)
 
-const dbTimeLayout = "2006-01-02 15:04:05"
+	"recruit/server/internal/purge"
+)
 
 func main() {
 	days := flag.Int("days", 90, "软删保留天数")
@@ -43,101 +43,21 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
-	ctx := context.Background()
 
-	fields, err := db.TableFields(ctx, "job")
-	if err != nil {
-		fatal(fmt.Errorf("read job table fields: %w", err))
-	}
-	if _, ok := fields["deleted_at"]; !ok {
-		fmt.Println("job.deleted_at 不存在（DDL 未升级），无需清理")
-		return
-	}
-
-	cutoff := time.Now().UTC().AddDate(0, 0, -*days).Format(dbTimeLayout)
-	fmt.Printf("cutoff=%s (deleted_at < cutoff)\n", cutoff)
-
-	if *dryRun {
-		ready, err := countReady(ctx, db, cutoff)
-		if err != nil {
-			fatal(err)
-		}
-		skipped, err := countBlocked(ctx, db, cutoff)
-		if err != nil {
-			fatal(err)
-		}
-		fmt.Printf("dry-run: deletable=%d, skipped(has applications)=%d\n", ready, skipped)
-		return
-	}
-
-	deleted := 0
-	for {
-		ids, err := selectBatch(ctx, db, cutoff, *batch)
-		if err != nil {
-			fatal(err)
-		}
-		if len(ids) == 0 {
-			break
-		}
-		if _, err = db.Model("job").Unscoped().Ctx(ctx).WhereIn("id", ids).Delete(); err != nil {
-			fatal(fmt.Errorf("delete batch: %w", err))
-		}
-		deleted += len(ids)
-		fmt.Printf("deleted %d (total %d)\n", len(ids), deleted)
-	}
-
-	skipped, err := countBlocked(ctx, db, cutoff)
+	result, err := purge.JobPosts(context.Background(), db, time.Now().UTC(), purge.Options{
+		Days:   *days,
+		DryRun: *dryRun,
+		Batch:  *batch,
+	})
 	if err != nil {
 		fatal(err)
 	}
-	fmt.Printf("purge done: deleted=%d, skipped(has applications)=%d\n", deleted, skipped)
-}
 
-// selectBatch 取一批「已软删、超过保留期、且没有投递记录」的职位 ID。
-func selectBatch(ctx context.Context, db gdb.DB, cutoff string, limit int) ([]int64, error) {
-	var rows []struct {
-		ID int64 `orm:"id"`
+	if *dryRun {
+		fmt.Printf("dry-run: deletable=%d, skipped(has applications)=%d\n", result.Deleted, result.Skipped)
+		return
 	}
-	err := db.Model("job").Unscoped().Ctx(ctx).
-		Fields("id").
-		WhereNotNull("deleted_at").
-		WhereLT("deleted_at", cutoff).
-		WhereNotIn("id", db.Model("job_apply").Unscoped().Fields("job_id")).
-		OrderAsc("id").
-		Limit(limit).
-		Scan(&rows)
-	if err != nil {
-		return nil, fmt.Errorf("select batch: %w", err)
-	}
-	ids := make([]int64, 0, len(rows))
-	for _, row := range rows {
-		ids = append(ids, row.ID)
-	}
-	return ids, nil
-}
-
-func countReady(ctx context.Context, db gdb.DB, cutoff string) (int, error) {
-	value, err := db.Model("job").Unscoped().Ctx(ctx).
-		WhereNotNull("deleted_at").
-		WhereLT("deleted_at", cutoff).
-		WhereNotIn("id", db.Model("job_apply").Unscoped().Fields("job_id")).
-		Count()
-	if err != nil {
-		return 0, fmt.Errorf("count deletable: %w", err)
-	}
-	return value, nil
-}
-
-func countBlocked(ctx context.Context, db gdb.DB, cutoff string) (int, error) {
-	value, err := db.Model("job").Unscoped().Ctx(ctx).
-		WhereNotNull("deleted_at").
-		WhereLT("deleted_at", cutoff).
-		WhereIn("id", db.Model("job_apply").Unscoped().Fields("job_id")).
-		Count()
-	if err != nil {
-		return 0, fmt.Errorf("count skipped: %w", err)
-	}
-	return value, nil
+	fmt.Printf("purge done: deleted=%d, skipped(has applications)=%d\n", result.Deleted, result.Skipped)
 }
 
 func fatal(err error) {

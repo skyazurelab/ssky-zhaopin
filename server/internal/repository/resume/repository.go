@@ -263,6 +263,7 @@ type TalentFilter struct {
 	WorkYearsMin   float64
 	Gender         string
 	JobStatus      string
+	Sort           string
 	Page           int
 	PageSize       int
 }
@@ -314,7 +315,7 @@ func ListTalents(ctx context.Context, f TalentFilter) ([]Resume, int, error) {
 	}
 	now := NowString()
 	rows, err := base.
-		Order("CASE WHEN top_expire_at IS NOT NULL AND top_expire_at > '"+now+"' THEN 1 ELSE 0 END DESC, updated_at DESC").
+		Order(talentOrderClause(f.Sort, now)).
 		Page(f.Page, f.PageSize).
 		All()
 	if err != nil {
@@ -325,6 +326,43 @@ func ListTalents(ctx context.Context, f TalentFilter) ([]Resume, int, error) {
 		return nil, 0, err
 	}
 	return result, total, nil
+}
+
+// talentOrderClause 把契约 sort 参数限制在白名单内，杜绝 SQL 注入。
+func talentOrderClause(sort, now string) string {
+	if strings.TrimSpace(sort) == "" {
+		return "CASE WHEN top_expire_at IS NOT NULL AND top_expire_at > '" + now + "' THEN 1 ELSE 0 END DESC, updated_at DESC"
+	}
+	allowed := map[string]string{
+		"id":         "id",
+		"updated_at": "updated_at",
+		"work_years": "work_years",
+		"education_level": "CASE education_level " +
+			"WHEN 'doctor' THEN 5 WHEN 'master' THEN 4 WHEN 'bachelor' THEN 3 " +
+			"WHEN 'associate' THEN 2 WHEN 'high_school' THEN 1 ELSE 0 END",
+	}
+	var parts []string
+	for _, item := range strings.Split(sort, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		direction := "ASC"
+		field := item
+		if strings.HasPrefix(item, "-") {
+			direction = "DESC"
+			field = item[1:]
+		}
+		column, ok := allowed[field]
+		if !ok {
+			continue
+		}
+		parts = append(parts, column+" "+direction)
+	}
+	if len(parts) == 0 {
+		return "CASE WHEN top_expire_at IS NOT NULL AND top_expire_at > '" + now + "' THEN 1 ELSE 0 END DESC, updated_at DESC"
+	}
+	return strings.Join(parts, ", ")
 }
 
 // ViewResult 描述一次简历查看的计费结果。

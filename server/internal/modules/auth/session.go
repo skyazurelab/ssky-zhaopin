@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/net/ghttp"
@@ -13,7 +14,9 @@ import (
 	"recruit/server/internal/authn"
 	"recruit/server/internal/consts"
 	authrepo "recruit/server/internal/repository/auth"
+	platformrepo "recruit/server/internal/repository/platform"
 	resp "recruit/server/internal/response"
+	tenantctx "recruit/server/internal/tenant"
 )
 
 // sessionAccount 是刷新/me 所需的账号快照。
@@ -130,13 +133,63 @@ func (h *handler) refreshSession(r *ghttp.Request, scope string) {
 		failUnauthorized(r, "invalid refresh token")
 		return
 	}
+	if payload.Readonly {
+		h.refreshImpersonation(r, scope, payload, account)
+		return
+	}
 
 	result, err := h.issue(ctx, scope, account.ID, account.Ver, account.Summary)
 	if err != nil {
 		writeIssueFailure(r, err, "issue token on refresh", "refresh failed")
 		return
 	}
-	resp.Success(r, result)
+	resp.Success(r, authapi.RefreshResult{LoginResult: *result})
+}
+
+// refreshImpersonation 轮换只读会话：沿用 readonly / act_by / imp 声明，
+// 且新 access 与 refresh 都不超过原会话的 deadline。
+func (h *handler) refreshImpersonation(r *ghttp.Request, scope string, payload *refreshPayload, account *sessionAccount) {
+	ctx := r.Context()
+	deadline := time.Unix(payload.Deadline, 0).UTC()
+	if payload.ActBy <= 0 || payload.Imp == "" || payload.Deadline <= 0 || !deadline.After(time.Now().UTC()) {
+		failUnauthorized(r, "invalid refresh token")
+		return
+	}
+	row, err := platformrepo.GetImpersonation(ctx, payload.Imp)
+	if err != nil {
+		g.Log().Errorf(ctx, "load impersonation on refresh: %v", err)
+		resp.Write(r, http.StatusServiceUnavailable, consts.CodeInternal, "auth state unavailable", nil)
+		return
+	}
+	if row == nil || row.TenantID != tenantctx.ID(ctx) || row.Status == "revoked" {
+		failUnauthorized(r, "invalid refresh token")
+		return
+	}
+	permVer, err := permissionVersion(ctx, scope, account.ID)
+	if err != nil {
+		g.Log().Errorf(ctx, "resolve impersonation permissions on refresh: %v", err)
+		resp.Write(r, http.StatusServiceUnavailable, consts.CodeInternal, "auth state unavailable", nil)
+		return
+	}
+	pair, err := h.tokens.IssueImpersonation(ctx, scope, account.ID, account.Ver, permVer, payload.ActBy, payload.Imp, deadline)
+	if err != nil {
+		writeIssueFailure(r, err, "issue impersonation token on refresh", "refresh failed")
+		return
+	}
+	resp.Success(r, authapi.RefreshResult{
+		LoginResult: authapi.LoginResult{
+			AccessToken:  pair.Access,
+			RefreshToken: pair.Refresh,
+			TokenType:    "Bearer",
+			ExpiresIn:    pair.ExpiresIn,
+			Scope:        contractScope(scope),
+			Tenant:       tenantSummary(ctx),
+			User:         account.Summary,
+		},
+		Readonly:        true,
+		ImpersonationID: payload.Imp,
+		ExpiresAt:       formatTime(deadline),
+	})
 }
 
 // logoutSession 吊销当前 access 的 jti，并可选吊销请求体里的 refresh token。

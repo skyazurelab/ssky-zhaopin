@@ -19,6 +19,18 @@ type DeleteFileArgs struct {
 	ID int64
 }
 
+type AdminListFilesArgs struct {
+	Purpose   dto.FilePurpose
+	Keyword   string
+	OwnerType string
+	Page      *int
+	PageSize  *int
+}
+
+type AdminDeleteFileArgs struct {
+	ID int64
+}
+
 // PresignFileUpload POST /files/v1/uploads/presign — 申请直传签名
 func (c *Client) PresignFileUpload(ctx context.Context, body *dto.PresignRequest) (*dto.PresignResult, error) {
 	path := "/files/v1/uploads/presign"
@@ -52,5 +64,37 @@ func (c *Client) GetFile(ctx context.Context, args GetFileArgs) (*dto.FileObject
 // DeleteFile DELETE /files/v1/uploads/{id} — 删除文件
 func (c *Client) DeleteFile(ctx context.Context, args DeleteFileArgs) error {
 	path := "/files/v1/uploads/" + pathValue(args.ID)
+	return c.Delete(ctx, path, nil, nil)
+}
+
+// AdminListFiles GET /admin/v1/files — 后台文件库
+func (c *Client) AdminListFiles(ctx context.Context, args AdminListFilesArgs) (*dto.FilePage, error) {
+	path := "/admin/v1/files"
+	query := Query{}
+	if args.Purpose != "" {
+		query["purpose"] = args.Purpose
+	}
+	if args.Keyword != "" {
+		query["keyword"] = args.Keyword
+	}
+	if args.OwnerType != "" {
+		query["owner_type"] = args.OwnerType
+	}
+	if args.Page != nil {
+		query["page"] = *args.Page
+	}
+	if args.PageSize != nil {
+		query["page_size"] = *args.PageSize
+	}
+	var out dto.FilePage
+	if err := c.Get(ctx, path, query, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// AdminDeleteFile DELETE /admin/v1/files/{id} — 后台删除文件
+func (c *Client) AdminDeleteFile(ctx context.Context, args AdminDeleteFileArgs) error {
+	path := "/admin/v1/files/" + pathValue(args.ID)
 	return c.Delete(ctx, path, nil, nil)
 }

@@ -7,11 +7,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path/filepath"
+	"recruit/server/internal/testkit/dbtest"
 	"testing"
 	"time"
 
-	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/net/ghttp"
@@ -66,12 +65,7 @@ func newEnv(t *testing.T) *testEnv {
 	t.Helper()
 	t.Setenv("RECRUIT_JWT_SECRET", testSecret)
 
-	path := filepath.Join(t.TempDir(), "feedback.db")
-	db, err := gdb.New(gdb.ConfigNode{Type: "sqlite", Link: fmt.Sprintf("sqlite::@file(%s)", path)})
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	db := dbtest.Open(t)
 	seedSchema(t, db)
 	seedFixtures(t, db)
 	testkit.SeedAdminPermission(t, db)
@@ -95,7 +89,7 @@ func newEnv(t *testing.T) *testEnv {
 		)
 		bootstrap.Build(group)
 	})
-	if err = s.Start(); err != nil {
+	if err := s.Start(); err != nil {
 		t.Fatalf("start server: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Shutdown() })
@@ -195,11 +189,7 @@ func seedSchema(t *testing.T, db gdb.DB) {
 			updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 		)`,
 	}
-	for _, statement := range statements {
-		if _, err := db.Exec(context.Background(), statement); err != nil {
-			t.Fatalf("schema: %v", err)
-		}
-	}
+	dbtest.ApplySchema(t, db, statements...)
 }
 
 func seedFixtures(t *testing.T, db gdb.DB) {
@@ -210,9 +200,10 @@ func seedFixtures(t *testing.T, db gdb.DB) {
 			t.Fatalf("seed %s: %v", table, err)
 		}
 	}
-	const old = "2026-11-01 00:00:00"
-	const recent = "2026-11-21 00:00:00"
-	ts := "2026-11-20 00:00:00"
+	now := time.Now().UTC()
+	old := now.Add(-30 * 24 * time.Hour).Format("2006-01-02 15:04:05")
+	recent := now.Add(-2 * time.Hour).Format("2006-01-02 15:04:05")
+	ts := now.Add(-time.Hour).Format("2006-01-02 15:04:05")
 
 	insert("user", g.Map{"id": 1, "tenant_id": 1, "mobile": "13800001111", "nickname": "求职者甲", "avatar": "https://cdn.example.com/a.png", "status": "enabled", "created_at": recent, "updated_at": recent})
 	insert("user", g.Map{"id": 2, "tenant_id": 1, "mobile": "13900002222", "nickname": "求职者乙", "status": "enabled", "created_at": recent, "updated_at": recent})
@@ -224,9 +215,9 @@ func seedFixtures(t *testing.T, db gdb.DB) {
 	insert("feedback", g.Map{"id": 4, "tenant_id": 2, "user_id": 9, "type": "bug", "content": "B 租户的反馈内容不应串出", "status": "pending", "source": "miniapp", "created_at": old, "updated_at": old})
 	insert("feedback", g.Map{"id": 5, "tenant_id": 1, "user_id": 2, "type": "other", "content": "已关闭的历史反馈记录", "status": "closed", "source": "miniapp", "created_at": recent, "updated_at": recent})
 
-	insert("job", g.Map{"id": 1001, "tenant_id": 1, "title": "高级后端工程师", "created_at": recent, "updated_at": recent})
-	insert("job", g.Map{"id": 1002, "tenant_id": 1, "title": "已删除职位", "deleted_at": recent, "created_at": recent, "updated_at": recent})
-	insert("job", g.Map{"id": 4001, "tenant_id": 2, "title": "B 租户职位", "created_at": recent, "updated_at": recent})
+	insert("job", g.Map{"id": 1001, "tenant_id": 1, "company_id": 1, "title": "高级后端工程师", "created_at": recent, "updated_at": recent})
+	insert("job", g.Map{"id": 1002, "tenant_id": 1, "company_id": 1, "title": "已删除职位", "deleted_at": recent, "created_at": recent, "updated_at": recent})
+	insert("job", g.Map{"id": 4001, "tenant_id": 2, "company_id": 1, "title": "B 租户职位", "created_at": recent, "updated_at": recent})
 	insert("company", g.Map{"id": 2001, "tenant_id": 1, "name": "星辰科技有限公司", "created_at": recent, "updated_at": recent})
 
 	insert("report", g.Map{"id": 1, "tenant_id": 1, "reporter_user_id": 1, "target_type": "job_post", "target_id": 1001, "target_title": "高级后端工程师", "reason": "fake_job", "description": "该职位发布后一直联系不上企业，疑似虚假招聘", "status": "pending", "anonymous": 0, "created_at": old, "updated_at": old})

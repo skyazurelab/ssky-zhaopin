@@ -34,6 +34,17 @@ const (
 	PayChannelAlipayWap    PayChannel = "alipay_wap"
 )
 
+type OrderChannel string
+
+const (
+	OrderChannelWechatJsapi  OrderChannel = "wechat_jsapi"
+	OrderChannelWechatNative OrderChannel = "wechat_native"
+	OrderChannelWechatH5     OrderChannel = "wechat_h5"
+	OrderChannelAlipayPage   OrderChannel = "alipay_page"
+	OrderChannelAlipayWap    OrderChannel = "alipay_wap"
+	OrderChannelOffline      OrderChannel = "offline"
+)
+
 type InvoiceType string
 
 const (
@@ -89,6 +100,19 @@ type Subscription struct {
 	Quota       SubscriptionQuota  `json:"quota"`
 }
 
+type AdminSubscription struct {
+	ID          int64                   `json:"id"`
+	CompanyID   int64                   `json:"company_id"`
+	CompanyName string                  `json:"company_name,omitempty"`
+	PackageID   int64                   `json:"package_id"`
+	PackageName string                  `json:"package_name"`
+	Status      AdminSubscriptionStatus `json:"status"`
+	StartAt     time.Time               `json:"start_at"`
+	EndAt       time.Time               `json:"end_at"`
+	DaysLeft    int                     `json:"days_left,omitempty"`
+	Quota       AdminSubscriptionQuota  `json:"quota"`
+}
+
 type OrderBoostInfo struct {
 	JobPostID int64   `json:"job_post_id"`
 	JobTitle  *string `json:"job_title,omitempty"`
@@ -111,7 +135,7 @@ type Order struct {
 	DiscountCent     int               `json:"discount_cent,omitempty"`
 	PayableCent      int               `json:"payable_cent"`
 	PaidCent         *int              `json:"paid_cent,omitempty"`
-	Channel          *PayChannel       `json:"channel,omitempty"`
+	Channel          *OrderChannel     `json:"channel,omitempty"`
 	Package          *OrderPackageInfo `json:"package,omitempty"`
 	Boost            *OrderBoostInfo   `json:"boost,omitempty"`
 	CompanyID        int64             `json:"company_id,omitempty"`
@@ -129,6 +153,21 @@ type OrderCreateRequest struct {
 	PackageID int64                        `json:"package_id,omitempty"`
 	JobPostID int64                        `json:"job_post_id,omitempty"`
 	BoostDays *OrderCreateRequestBoostDays `json:"boost_days,omitempty"`
+}
+
+type AdminPackageOrderRequest struct {
+	PackageID int64   `json:"package_id"`
+	Remark    *string `json:"remark,omitempty"`
+}
+
+type AdminPackageOrderResult struct {
+	Order        Order             `json:"order"`
+	Subscription AdminSubscription `json:"subscription"`
+}
+
+type AdminPackageOrderResultEnvelope struct {
+	Envelope
+	Data *AdminPackageOrderResult `json:"data,omitempty"`
 }
 
 type PayParams struct {
@@ -190,6 +229,21 @@ type SubscriptionEnvelope struct {
 	Data *Subscription `json:"data,omitempty"`
 }
 
+type AdminSubscriptionPageEnvelope struct {
+	Envelope
+	Data *AdminSubscriptionPageEnvelopeData `json:"data,omitempty"`
+}
+
+type AdminSubscriptionActionEnvelope struct {
+	Envelope
+	Data *AdminSubscriptionActionEnvelopeData `json:"data,omitempty"`
+}
+
+type AdminPackageListEnvelope struct {
+	Envelope
+	Data *AdminPackageListEnvelopeData `json:"data,omitempty"`
+}
+
 type PayParamsEnvelope struct {
 	Envelope
 	Data *PayParams `json:"data,omitempty"`
@@ -214,6 +268,21 @@ const (
 )
 
 type SubscriptionQuota struct {
+	JobPost    *QuotaUsage `json:"job_post,omitempty"`
+	ResumeView *QuotaUsage `json:"resume_view,omitempty"`
+	Boost      *QuotaUsage `json:"boost,omitempty"`
+	Member     *QuotaUsage `json:"member,omitempty"`
+}
+
+type AdminSubscriptionStatus string
+
+const (
+	AdminSubscriptionStatusActive    AdminSubscriptionStatus = "active"
+	AdminSubscriptionStatusExpired   AdminSubscriptionStatus = "expired"
+	AdminSubscriptionStatusCancelled AdminSubscriptionStatus = "cancelled"
+)
+
+type AdminSubscriptionQuota struct {
 	JobPost    *QuotaUsage `json:"job_post,omitempty"`
 	ResumeView *QuotaUsage `json:"resume_view,omitempty"`
 	Boost      *QuotaUsage `json:"boost,omitempty"`
@@ -245,9 +314,33 @@ type PackageListEnvelopeData struct {
 	List []Package `json:"list"`
 }
 
+type AdminSubscriptionPageEnvelopeData struct {
+	List     []AdminSubscription `json:"list"`
+	Total    int                 `json:"total,omitempty"`
+	Page     int                 `json:"page"`
+	PageSize int                 `json:"page_size"`
+}
+
+type AdminSubscriptionActionEnvelopeData struct {
+	ID     int64                                     `json:"id"`
+	Status AdminSubscriptionActionEnvelopeDataStatus `json:"status"`
+}
+
+type AdminPackageListEnvelopeData struct {
+	List []Package `json:"list"`
+}
+
 type InvoicePageEnvelopeData struct {
 	List     []Invoice `json:"list"`
 	Total    int       `json:"total,omitempty"`
 	Page     int       `json:"page"`
 	PageSize int       `json:"page_size"`
 }
+
+type AdminSubscriptionActionEnvelopeDataStatus string
+
+const (
+	AdminSubscriptionActionEnvelopeDataStatusActive    AdminSubscriptionActionEnvelopeDataStatus = "active"
+	AdminSubscriptionActionEnvelopeDataStatusExpired   AdminSubscriptionActionEnvelopeDataStatus = "expired"
+	AdminSubscriptionActionEnvelopeDataStatusCancelled AdminSubscriptionActionEnvelopeDataStatus = "cancelled"
+)

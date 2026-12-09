@@ -1,6 +1,6 @@
 // 由 tools/sdk/gen_ts.py 生成，请勿手改。
 import type { Client } from './client';
-import type { Invoice, InvoiceCreateRequest, InvoiceStatus, Order, OrderCreateRequest, OrderStatus, OrderType, Package, PayChannel, PayParams, Subscription } from './types';
+import type { AdminPackageOrderRequest, AdminPackageOrderResult, AdminSubscription, Invoice, InvoiceCreateRequest, InvoiceStatus, Order, OrderCreateRequest, OrderStatus, OrderType, Package, PayChannel, PayParams, Subscription } from './types';
 
 export interface CompanyListPackagesArgs {
   query?: {
@@ -191,7 +191,7 @@ export interface AdminIssueInvoiceArgs {
   id: number;
   body: {
   invoice_no: string;
-  file_url: string;
+  file_url?: string;
   issued_at?: string | null;
 };
 }
@@ -223,4 +223,55 @@ export function paymentCallback(client: Client, args: PaymentCallbackArgs): Prom
   [key: string]: unknown;
 }> {
   return client.request("POST", `/payments/callback/${args.channel}`, { headers: args.headers, body: args.body });
+}
+
+export interface AdminListPackagesArgs {
+  query?: {
+    include_quota?: boolean;
+  };
+}
+
+export function adminListPackages(client: Client, args: AdminListPackagesArgs = {}): Promise<{
+  list: Package[];
+}> {
+  return client.request("GET", `/admin/v1/packages`, { query: args.query });
+}
+
+export interface AdminListSubscriptionsArgs {
+  query?: {
+    company_id?: number;
+    status?: "active" | "expired" | "cancelled";
+    page?: number;
+    page_size?: number;
+  };
+}
+
+export function adminListSubscriptions(client: Client, args: AdminListSubscriptionsArgs = {}): Promise<{
+  list: AdminSubscription[];
+  total?: number;
+  page: number;
+  page_size: number;
+}> {
+  return client.request("GET", `/admin/v1/subscriptions`, { query: args.query });
+}
+
+export interface AdminCancelSubscriptionArgs {
+  id: number;
+}
+
+export function adminCancelSubscription(client: Client, args: AdminCancelSubscriptionArgs): Promise<{
+  id: number;
+  status: "active" | "expired" | "cancelled";
+}> {
+  return client.request("POST", `/admin/v1/subscriptions/${args.id}/cancel`);
+}
+
+export interface AdminCreatePackageOrderArgs {
+  company_id: number;
+  headers?: Record<string, string>;
+  body: AdminPackageOrderRequest;
+}
+
+export function adminCreatePackageOrder(client: Client, args: AdminCreatePackageOrderArgs): Promise<AdminPackageOrderResult> {
+  return client.request("POST", `/admin/v1/companies/${args.company_id}/package-orders`, { headers: args.headers, body: args.body });
 }

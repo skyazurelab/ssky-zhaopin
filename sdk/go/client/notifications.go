@@ -80,6 +80,31 @@ type AdminSaveNotificationTemplateArgs struct {
 	Body *dto.NotificationTemplateUpdateRequest
 }
 
+type AdminListAnnouncementsArgs struct {
+	Status     dto.AnnouncementStatus
+	TargetType dto.AnnouncementTargetType
+	Keyword    string
+	Page       *int
+	PageSize   *int
+}
+
+type AdminListAnnouncementsResult struct {
+	List     []dto.Announcement `json:"list"`
+	Total    int                `json:"total"`
+	Page     int                `json:"page"`
+	PageSize int                `json:"page_size"`
+}
+
+type AdminUpdateAnnouncementArgs struct {
+	ID   int64
+	Body *dto.AnnouncementUpdateRequest
+}
+
+type AdminPublishAnnouncementArgs struct {
+	ID   int64
+	Body *dto.AnnouncementPublishRequest
+}
+
 // ApiListNotifications GET /api/v1/notifications — 通知列表
 func (c *Client) ApiListNotifications(ctx context.Context, args ApiListNotificationsArgs) (*dto.NotificationListResult, error) {
 	path := "/api/v1/notifications"
@@ -252,6 +277,62 @@ func (c *Client) AdminSaveNotificationTemplate(ctx context.Context, args AdminSa
 	path := "/admin/v1/notification-templates/" + pathValue(args.Code)
 	var out dto.NotificationTemplate
 	if err := c.Put(ctx, path, args.Body, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// AdminListAnnouncements GET /admin/v1/announcements — 公告列表
+func (c *Client) AdminListAnnouncements(ctx context.Context, args AdminListAnnouncementsArgs) (*AdminListAnnouncementsResult, error) {
+	path := "/admin/v1/announcements"
+	query := Query{}
+	if args.Status != "" {
+		query["status"] = args.Status
+	}
+	if args.TargetType != 0 {
+		query["target_type"] = args.TargetType
+	}
+	if args.Keyword != "" {
+		query["keyword"] = args.Keyword
+	}
+	if args.Page != nil {
+		query["page"] = *args.Page
+	}
+	if args.PageSize != nil {
+		query["page_size"] = *args.PageSize
+	}
+	var out AdminListAnnouncementsResult
+	if err := c.Get(ctx, path, query, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// AdminCreateAnnouncement POST /admin/v1/announcements — 新增公告
+func (c *Client) AdminCreateAnnouncement(ctx context.Context, body *dto.AnnouncementCreateRequest) (*dto.Announcement, error) {
+	path := "/admin/v1/announcements"
+	var out dto.Announcement
+	if err := c.Post(ctx, path, body, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// AdminUpdateAnnouncement PUT /admin/v1/announcements/{id} — 编辑公告
+func (c *Client) AdminUpdateAnnouncement(ctx context.Context, args AdminUpdateAnnouncementArgs) (*dto.Announcement, error) {
+	path := "/admin/v1/announcements/" + pathValue(args.ID)
+	var out dto.Announcement
+	if err := c.Put(ctx, path, args.Body, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// AdminPublishAnnouncement POST /admin/v1/announcements/{id}/publish — 发布或下线公告
+func (c *Client) AdminPublishAnnouncement(ctx context.Context, args AdminPublishAnnouncementArgs) (*dto.Announcement, error) {
+	path := "/admin/v1/announcements/" + pathValue(args.ID) + "/publish"
+	var out dto.Announcement
+	if err := c.Post(ctx, path, args.Body, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

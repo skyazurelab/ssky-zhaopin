@@ -349,7 +349,10 @@ paths:
       tags: [租户后台交易]
       operationId: adminIssueInvoice
       summary: 开具发票
-      description: 上传发票文件后置为 `issued`，系统自动向申请邮箱发送下载链接。
+      description: |
+        置为 `issued` 并记录发票号。`file_url` 为空时服务端按申请信息生成
+        PDF 开票凭证（A4，含发票号、抬头、税号、金额与关联订单）并回填可访问地址；
+        已接入电子发票服务商时可直接传服务商返回的文件地址覆盖。
       parameters:
         - $ref: './components.yaml#/components/parameters/IdPath'
       requestBody:
@@ -358,14 +361,16 @@ paths:
           application/json:
             schema:
               type: object
-              required: [invoice_no, file_url]
+              required: [invoice_no]
               properties:
                 invoice_no: { type: string, minLength: 4, maxLength: 40 }
-                file_url: { type: string, format: uri }
+                file_url:
+                  type: string
+                  format: uri
+                  description: 留空时由服务端生成开票凭证 PDF
                 issued_at: { type: [string, "null"], format: date-time }
             example:
               invoice_no: "26330100000123456789"
-              file_url: "https://cdn.example.com/invoice/2026/11/101.pdf"
       responses:
         '200': { $ref: '#/components/responses/InvoiceOK' }
         '403': { $ref: './components.yaml#/components/responses/Forbidden' }
@@ -441,6 +446,89 @@ paths:
               example: { code: SUCCESS, message: "成功" }
         '500':
           description: 处理失败，渠道将重试
+
+  /admin/v1/packages:
+    get:
+      tags: [租户后台交易]
+      operationId: adminListPackages
+      summary: 套餐模板（只读）
+      description: 平台在售套餐，按价格升序；租户后台只读，改价与配额由平台维护。
+      parameters:
+        - name: include_quota
+          in: query
+          description: 是否返回配额明细，默认 true
+          schema: { type: boolean, default: true }
+      responses:
+        '200': { $ref: '#/components/responses/AdminPackageListOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+      x-permission: package.list
+
+  /admin/v1/subscriptions:
+    get:
+      tags: [租户后台交易]
+      operationId: adminListSubscriptions
+      summary: 企业订阅列表
+      description: 本租户下企业的套餐订阅，含四类配额用量与剩余天数；只读。
+      parameters:
+        - name: company_id
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: status
+          in: query
+          schema: { type: string, enum: [active, expired, cancelled] }
+        - $ref: './components.yaml#/components/parameters/Page'
+        - $ref: './components.yaml#/components/parameters/PageSize'
+      responses:
+        '200': { $ref: '#/components/responses/AdminSubscriptionPageOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+      x-permission: subscription.list
+
+  /admin/v1/subscriptions/{id}/cancel:
+    post:
+      tags: [租户后台交易]
+      operationId: adminCancelSubscription
+      summary: 取消企业订阅
+      description: |
+        仅「生效中且未到期」的订阅可取消；取消后立即停止配额扣减，
+        企业侧 `GET /company/v1/subscriptions/current` 不再返回该订阅。
+        重复取消或已到期返回 `409`。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '200': { $ref: '#/components/responses/AdminSubscriptionActionOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+      x-permission: subscription.cancel
+
+  /admin/v1/companies/{company_id}/package-orders:
+    post:
+      tags: [租户后台交易]
+      operationId: adminCreatePackageOrder
+      summary: 代企业下套餐订单
+      description: |
+        后台管理员代指定企业购买套餐，记一笔线下已支付订单并立即开通订阅。
+        企业已有生效订阅时，新一期从原结束时间顺延；否则从当前时间开始。配额重置为套餐上限。
+        重复提交相同的 `Idempotency-Key` 返回首次创建的订单与订阅，不会重复开通或重复收款。
+      parameters:
+        - name: company_id
+          in: path
+          required: true
+          schema: { type: integer, format: int64, minimum: 1 }
+        - $ref: './components.yaml#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminPackageOrderRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/AdminPackageOrderOK' }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: subscription.renew
+
 components:
   schemas:
     OrderType:
@@ -454,6 +542,11 @@ components:
     PayChannel:
       type: string
       enum: [wechat_jsapi, wechat_native, wechat_h5, alipay_page, alipay_wap]
+
+    OrderChannel:
+      type: string
+      description: 订单支付渠道；`offline` 表示租户后台代企业下单记录的线下收款
+      enum: [wechat_jsapi, wechat_native, wechat_h5, alipay_page, alipay_wap, offline]
 
     InvoiceType:
       type: string
@@ -519,6 +612,28 @@ components:
             boost: { $ref: '#/components/schemas/QuotaUsage' }
             member: { $ref: '#/components/schemas/QuotaUsage' }
 
+    AdminSubscription:
+      type: object
+      description: 租户后台可见的企业订阅
+      required: [id, company_id, package_id, package_name, status, start_at, end_at, quota]
+      properties:
+        id: { type: integer, format: int64 }
+        company_id: { type: integer, format: int64 }
+        company_name: { type: string }
+        package_id: { type: integer, format: int64 }
+        package_name: { type: string }
+        status: { type: string, enum: [active, expired, cancelled] }
+        start_at: { type: string, format: date-time }
+        end_at: { type: string, format: date-time }
+        days_left: { type: integer, minimum: 0 }
+        quota:
+          type: object
+          properties:
+            job_post: { $ref: '#/components/schemas/QuotaUsage' }
+            resume_view: { $ref: '#/components/schemas/QuotaUsage' }
+            boost: { $ref: '#/components/schemas/QuotaUsage' }
+            member: { $ref: '#/components/schemas/QuotaUsage' }
+
     OrderBoostInfo:
       type: object
       required: [job_post_id, days]
@@ -548,7 +663,7 @@ components:
         discount_cent: { type: integer, minimum: 0 }
         payable_cent: { type: integer, minimum: 0, description: 应付金额 }
         paid_cent: { type: [integer, "null"], minimum: 0 }
-        channel: { oneOf: [{ $ref: '#/components/schemas/PayChannel' }, { type: "null" }] }
+        channel: { oneOf: [{ $ref: '#/components/schemas/OrderChannel' }, { type: "null" }] }
         package: { oneOf: [{ $ref: '#/components/schemas/OrderPackageInfo' }, { type: "null" }] }
         boost: { oneOf: [{ $ref: '#/components/schemas/OrderBoostInfo' }, { type: "null" }] }
         company_id: { type: integer, format: int64 }
@@ -571,6 +686,28 @@ components:
           type: integer
           enum: [7, 15, 30]
           description: type=boost 时必填，价格按天数阶梯计算
+
+    AdminPackageOrderRequest:
+      type: object
+      required: [package_id]
+      properties:
+        package_id: { type: integer, format: int64, minimum: 1 }
+        remark: { type: [string, "null"], maxLength: 255, description: 线下收款备注，如对公转账流水号或合同编号 }
+
+    AdminPackageOrderResult:
+      type: object
+      description: 代企业下单后生成的订单与开通的订阅
+      required: [order, subscription]
+      properties:
+        order: { $ref: '#/components/schemas/Order' }
+        subscription: { $ref: '#/components/schemas/AdminSubscription' }
+
+    AdminPackageOrderResultEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/AdminPackageOrderResult' }
 
     PayParams:
       type: object
@@ -681,6 +818,47 @@ components:
               oneOf:
                 - $ref: '#/components/schemas/Subscription'
                 - type: "null"
+
+    AdminSubscriptionPageEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list, page, page_size]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/AdminSubscription' }
+                total: { type: integer, minimum: 0 }
+                page: { type: integer, minimum: 1 }
+                page_size: { type: integer, minimum: 1, maximum: 100 }
+
+    AdminSubscriptionActionEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [id, status]
+              properties:
+                id: { type: integer, format: int64 }
+                status: { type: string, enum: [active, expired, cancelled] }
+
+    AdminPackageListEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [list]
+              properties:
+                list:
+                  type: array
+                  items: { $ref: '#/components/schemas/Package' }
 
     PayParamsEnvelope:
       allOf:
@@ -966,3 +1144,91 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/InvoicePageEnvelope' }
+
+    AdminSubscriptionPageOK:
+      description: 租户后台企业订阅分页
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AdminSubscriptionPageEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              list:
+                - id: 31
+                  company_id: 12
+                  company_name: "星辰科技有限公司"
+                  package_id: 3
+                  package_name: "标准版"
+                  status: active
+                  start_at: "2026-11-01T00:00:00+08:00"
+                  end_at: "2027-01-30T00:00:00+08:00"
+                  days_left: 54
+                  quota:
+                    job_post: { limit: 20, used: 5, remaining: 15 }
+                    resume_view: { limit: 100, used: 30, remaining: 70 }
+                    boost: { limit: 3, used: 1, remaining: 2 }
+                    member: { limit: 5, used: 2, remaining: 3 }
+              total: 1
+              page: 1
+              page_size: 20
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    AdminSubscriptionActionOK:
+      description: 订阅已取消
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AdminSubscriptionActionEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data: { id: 31, status: cancelled }
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    AdminPackageOrderOK:
+      description: 订单已创建并开通订阅
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AdminPackageOrderResultEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              order:
+                id: 88
+                order_no: "PO20261207103000ABCDEF"
+                type: package
+                status: paid
+                title: "标准版"
+                amount_cent: 9900
+                discount_cent: 0
+                payable_cent: 9900
+                paid_cent: 9900
+                channel: offline
+                company_id: 12
+                company_name: "星辰科技有限公司"
+                paid_at: "2026-12-07T10:30:00+08:00"
+                created_at: "2026-12-07T10:30:00+08:00"
+                updated_at: "2026-12-07T10:30:00+08:00"
+              subscription:
+                id: 32
+                company_id: 12
+                company_name: "星辰科技有限公司"
+                package_id: 3
+                package_name: "标准版"
+                status: active
+                start_at: "2027-01-30T00:00:00+08:00"
+                end_at: "2027-03-01T00:00:00+08:00"
+                days_left: 84
+                quota:
+                  job_post: { limit: 20, used: 0, remaining: 20 }
+                  resume_view: { limit: 200, used: 0, remaining: 200 }
+                  boost: { limit: 3, used: 0, remaining: 3 }
+                  member: { limit: 5, used: 0, remaining: 5 }
+            trace_id: "01J8X6R5T9WQ3M2N"
+
+    AdminPackageListOK:
+      description: 租户后台套餐模板列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AdminPackageListEnvelope' }

@@ -4,7 +4,7 @@
 > 可执行 DDL 见 `docs/db/ddl/`，旧表映射见 `docs/db/legacy-mapping.md`。
 > 生成器按文件名顺序合并 `CREATE TABLE` 与 `ALTER TABLE` 增量；DDL 共 68 条 CREATE TABLE，文档按表名去重。
 
-共 **68** 张表：平台 **9**、全局 **5**、租户 **54**；合并增量后 **973** 列 / **312** 键。
+共 **68** 张表：平台 **9**、全局 **5**、租户 **54**；合并增量后 **980** 列 / **312** 键。
 
 ## 约定
 
@@ -393,7 +393,7 @@ C 端求职者账号　来源：`003_tenant.sql`
 
 #### admin_user
 
-租户后台管理员账号　来源：`003_tenant.sql`
+租户后台管理员账号　来源：`003_tenant.sql`、`007_m16.sql`
 
 | 字段 | 类型 | 约束 | 说明 |
 | --- | --- | --- | --- |
@@ -411,6 +411,9 @@ C 端求职者账号　来源：`003_tenant.sql`
 | `email` | varchar(100) | 非空 默认 '' | 邮箱 |
 | `created_at` | datetime | 非空 默认 当前时间 | 创建时间 |
 | `updated_at` | datetime | 非空 默认 当前时间 更新时刷新 | 更新时间 |
+| `totp_secret` | varchar(64) | 非空 默认 '' | TOTP 密钥（Base32） |
+| `totp_enabled` | tinyint(1) | 非空 默认 0 | 是否启用二次验证 |
+| `totp_last_step` | bigint | 非空 默认 0 | 最近一次通过的 TOTP 时间步 |
 
 唯一键：`(tenant_id, username)`
 索引：`(tenant_id, role_id)`；`(tenant_id, status)`；`(tenant_id, status, created_at)`；`(tenant_id, created_at)`
@@ -499,6 +502,7 @@ C 端求职者账号　来源：`003_tenant.sql`
 | `latitude` | decimal(10,6) | 非空 默认 0 | 纬度 |
 | `description` | text | 可空 | 企业介绍 |
 | `benefit_tags` | json DEFAULT NULL | 可空 | 福利标签JSON |
+| `admin_remark` | varchar(255) | 非空 默认 '' | 平台审核备注 |
 | `created_at` | datetime | 非空 默认 当前时间 | 创建时间 |
 | `updated_at` | datetime | 非空 默认 当前时间 更新时刷新 | 更新时间 |
 
@@ -541,6 +545,9 @@ C 端求职者账号　来源：`003_tenant.sql`
 | `license_no` | varchar(100) | 非空 默认 '' | 营业执照号 |
 | `license_image` | varchar(500) | 非空 默认 '' | 营业执照图片 |
 | `legal_person` | varchar(100) | 非空 默认 '' | 法人姓名 |
+| `company_type` | varchar(32) | 非空 默认 '' | 企业类型 |
+| `registered_capital_cent` | bigint | 非空 默认 0 | 注册资本（分） |
+| `established_on` | date DEFAULT NULL | 可空 | 成立日期 |
 | `contact_name` | varchar(100) | 非空 默认 '' | 联系人 |
 | `contact_mobile` | varchar(20) | 非空 默认 '' | 联系电话 |
 | `status` | varchar(20) | 非空 默认 'pending_review' | pending_review/approved/rejected |

@@ -30,7 +30,7 @@
 | 企业列表 | `GET /api/v1/companies` | `CompanySummary[]` | 行业/规模/城市筛选 |
 | 企业主页 | `GET /api/v1/companies/{id}` | `company` + `active_job_count` + `jobs[]` | `jobs` 只给摘要，分页见职位列表 |
 | 收藏 | `GET /api/v1/favorites`、`PUT|DELETE /api/v1/favorites/{job_id}` | `Favorite`（内嵌 `job` 摘要） | 收藏为幂等 PUT |
-| 浏览历史 | `GET|DELETE /api/v1/browse-history` | `BrowseHistoryItem`（内嵌 `job`） | 支持单条删除与清空 |
+| 浏览历史 | `POST|GET|DELETE /api/v1/browse-history` | `BrowseHistoryItem`（内嵌 `job`） | 职位详情打开时 `POST` 上报，同一职位只刷新时间；支持清空 |
 | 我的投递 | `GET /api/v1/applications` | `ApplicationSummary[]` | 状态时间线单独取详情 |
 | 投递详情 | `GET /api/v1/applications/{id}` | `ApplicationSummary` + `ApplicationEvent[]` | 撤回：`POST /{id}/withdraw` |
 | 我的面试 | `GET /api/v1/interviews`、`/{id}/confirm`、`/{id}/cancel` | `InterviewSummary` | 需展示 `duration_minutes`、`location`/`meeting_url` |
@@ -66,7 +66,7 @@
 | 职位动作 | `POST /{id}/submit|close|refresh|duplicate` | — | `refresh` 扣配额，需幂等键 |
 | 投递列表 | `GET /company/v1/applications` | `ApplicationSummary[]` | 未读用 `is_unread` |
 | 投递详情 | `GET|PATCH /company/v1/applications/{id}` | 摘要 + `ApplicationEvent[]` | PATCH 只允许推进状态，不允许回退 |
-| 人才库 | `GET /company/v1/talents`、`/{id}` | `TalentSummary` | 只有 `is_public=1` 的简历可搜；看详情扣 `resume_view` 配额 |
+| 人才库 | `GET /company/v1/talents`、`/{id}` | `TalentSummary` | 只有 `is_public=1` 的简历可搜；`sort` 支持 `id/updated_at/work_years/education_level`；列表 30 次/分钟、详情 60 次/分钟；看详情扣 `resume_view` 配额 |
 | 面试管理 | `GET|POST /company/v1/interviews`、`PATCH /{id}`、`POST /{id}/complete|cancel` | `InterviewSummary` | 改期 = 取消 + 新建 |
 | 在线沟通 | `GET|POST /company/v1/conversations`、`/{id}/messages`、`/unread-count` | `ConversationSummary`、`Message` | 与 C 端同构，`peer.type` 区分求职者 |
 | 套餐与订单 | `GET /company/v1/packages`、`/subscriptions/current`、`GET|POST /company/v1/orders`、`/{id}/pay|cancel|sync-payment` | `Package`、`Subscription`、`Order`、`PayParams` | 支付后以回调为准，前端只轮询 `GET /{id}` |
@@ -78,7 +78,7 @@
 | 页面 | 主要端点 | 关键字段 | 说明 |
 | --- | --- | --- | --- |
 | 登录 | `POST /admin/v1/auth/login`、`/refresh`、`/logout`、`GET /me` | `AdminUser` + `roles`+`permission_codes` | 权限码驱动菜单与按钮 |
-| 工作台 | `GET /admin/v1/dashboard` | `counts`、`todos`、`applications_7d`、`new_companies_7d` | 待办跳转用 `path` |
+| 工作台 | `GET /admin/v1/dashboard`（`days=7|30|90`） | `counts`、`todos`、`applications_trend`、`new_companies_trend` | 待办跳转用 `path`；趋势区间默认近 7 日 |
 | 职位审核 | `GET /admin/v1/job-posts`、`POST /{id}/approve|reject|offline`、`POST /admin/v1/job-post-reviews` | `JobPost`、`JobPostAuditRecord` | 批量走集合资源，逐条返回 |
 | 职位管理 | `GET|PATCH|DELETE /admin/v1/job-posts/{id}` | `JobPost` | — |
 | 企业审核 | `GET /admin/v1/companies`、`/{id}`、`POST /{id}/approve|reject`、`POST /admin/v1/company-reviews` | `AdminCompanyDetail`（profile/owner/auth/job_stats/package） | 一屏看完再批 |
@@ -88,16 +88,16 @@
 | 投递记录 | `GET /admin/v1/applications`、`/{id}` | `ApplicationSummary` + 事件 | 只读排查 |
 | 面试记录 | `GET /admin/v1/interviews` | `InterviewSummary` | 只读 |
 | 订单 | `GET /admin/v1/orders`、`/{id}`、`POST /{id}/refund` | `Order` | 退款需二次确认 + 原因 |
-| 发票 | `GET /admin/v1/invoices`、`POST /{id}/issue|reject` | `Invoice` | 开票上传 PDF/OFD 后置 `issued` |
-| 套餐模板 | `GET|PATCH /admin/v1/packages` | `Package` + `quota` | 价格与配额修改只影响新订单 |
-| 招聘会 | `GET|POST /admin/v1/job-fairs`、`PATCH /{id}`、`GET /{id}/signups` | `JobFairSummary`、`JobFairSignup[]` | 报名导出写 `signup_export_log` |
+| 发票 | `GET /admin/v1/invoices`、`POST /{id}/issue|reject` | `Invoice` | `file_url` 留空由系统生成 PDF 开票凭证 |
+| 套餐与订阅 | `GET /admin/v1/packages`、`GET /admin/v1/subscriptions` | `Package` + `quota`、`AdminSubscription` | 只读：租户后台查看可售套餐与企业订阅/配额用量；写权限码保留未实现 |
+| 招聘会 | `GET|POST /admin/v1/job-fairs`、`PATCH /{id}`、`GET /{id}/signups`、`GET /{id}/signups/export` | `JobFairSummary`、`JobFairSignup[]` | 报名导出为同步 CSV，筛选与列表一致 |
 | 直播 | `GET|POST /admin/v1/live-rooms`、`PATCH /{id}` | `LiveRoomSummary` | 推流地址由后台生成 |
 | 红包 | `GET|POST /admin/v1/red-packets`、`PATCH /{id}` | `RedPacket` | 发放在活动 Tab |
 | 分销 | `GET /admin/v1/distribution/records` | `CommissionRecord[]` | 结算状态只读 |
 | 文章 | `GET|POST /admin/v1/articles`、`PATCH|DELETE /{id}`、`POST /{id}/publish|offline` | `ArticleSummary` | `published_at` 只在首次发布写 |
 | 广告位 | `GET|POST /admin/v1/banners`、`PATCH|DELETE /{id}` | `Banner` | `position` + `client` 控制投放位置 |
 | 协议 | `GET|POST /admin/v1/agreements`、`PATCH|DELETE /{id}`、`POST /{id}/publish` | `AgreementBrief` | 同 `code` 仅一个 `published` |
-| 公告 | `GET|POST /admin/v1/notifications`（公告场景） | `Broadcast` | 支持分端投放 |
+| 公告 | `GET|POST /admin/v1/announcements`、`PUT /{id}`、`POST /{id}/publish` | `Announcement` | 发布/下线切换；支持分端投放 |
 | 通知模板 | `GET /admin/v1/notification-templates`、`PUT /{code}` | `NotificationTemplate` | 改模板即时生效，灰度按渠道 |
 | 内容审核 | `GET /admin/v1/moderation/queue`、`/records`、`POST /{target_type}/{target_id}/approve|reject` | `ModerationRecord` | 与职位/企业审核并列的第二道 |
 | 敏感词 | `GET|POST /admin/v1/sensitive-words`、`POST /import|/test`、`PATCH|DELETE /{id}` | `SensitiveWord`、`SensitiveMatch` | 命中即写 `moderation_log` |
@@ -107,6 +107,7 @@
 | 字典 | `GET|PUT /admin/v1/dictionaries/{group}` | `DictionaryItem[]` | 修改即生效，C 端缓存 24h |
 | 设置 | `GET|PATCH /admin/v1/settings` | `TenantSiteSettings`、`TenantContactSettings`、`TenantRecruitSettings` | 招聘规则（审核开关、有效期）在此 |
 | 操作日志 | `GET /admin/v1/audit-logs` | `TenantAuditLog` | 含代操作标记 |
+| 文件库 | `GET /admin/v1/files`、`DELETE /admin/v1/files/{id}` | `FileObject` | 本租户文件；按用途/上传端/文件名筛选 |
 | 异步任务 | `GET /admin/v1/tasks/{id}` | `AsyncTask` | 批量导出/导入进度 |
 
 ## 4. 平台端（SaaS 运营）
@@ -114,6 +115,7 @@
 | 页面 | 主要端点 | 关键字段 | 说明 |
 | --- | --- | --- | --- |
 | 租户列表 | `GET /platform/v1/tenants` | `Tenant`（含 `user_count`/`company_count`） | 状态筛选 |
+| 平台菜单 | `GET /platform/v1/menus` | `MenuItem` | 按平台权限码过滤，前端异常时回退本地菜单 |
 | 开通租户 | `POST /platform/v1/tenants` | `Tenant` + `TenantInitialAdmin` | 返回初始密码，仅展示一次 |
 | 租户详情 | `GET|PATCH /platform/v1/tenants/{id}`、`POST /{id}/disable|enable` | `Tenant` | 停用原因必填 |
 | 域名 | `GET|POST /platform/v1/tenants/{tenant_id}/domains`、`POST /domains/{id}/verify|set-primary`、`DELETE /domains/{id}` | `Domain`、`DnsRecord` | 未校验通过不可访问 |

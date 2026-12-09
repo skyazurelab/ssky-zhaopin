@@ -1,6 +1,6 @@
 // 由 tools/sdk/gen_ts.py 生成，请勿手改。
 import type { Client } from './client';
-import type { AdminLoginRequest, CompanyLoginRequest, CompanyRegisterRequest, ImpersonationRequest, ImpersonationResult, LoginResult, LogoutRequest, MeResult, MobileLoginRequest, PasswordChangeRequest, PasswordResetRequest, PlatformLoginRequest, Profile, ProfileUpdateRequest, RefreshRequest, RegisterRequest, SmsCodeRequest, SmsCodeResult, WechatLoginRequest } from './types';
+import type { AdminLoginRequest, CompanyLoginRequest, CompanyRegisterRequest, ImpersonationRequest, ImpersonationResult, LoginResult, LogoutRequest, MeResult, MobileLoginRequest, PasswordChangeRequest, PasswordResetRequest, PlatformLoginRequest, Profile, ProfileUpdateRequest, RefreshRequest, RefreshResult, RegisterRequest, SmsCodeRequest, SmsCodeResult, WechatLoginRequest } from './types';
 
 export interface ApiLoginArgs {
   body: MobileLoginRequest;
@@ -46,7 +46,7 @@ export interface ApiRefreshArgs {
   body: RefreshRequest;
 }
 
-export function apiRefresh(client: Client, args: ApiRefreshArgs): Promise<LoginResult> {
+export function apiRefresh(client: Client, args: ApiRefreshArgs): Promise<RefreshResult> {
   return client.request("POST", `/api/v1/auth/refresh`, { body: args.body });
 }
 
@@ -85,7 +85,7 @@ export interface AdminRefreshArgs {
   body: RefreshRequest;
 }
 
-export function adminRefresh(client: Client, args: AdminRefreshArgs): Promise<LoginResult> {
+export function adminRefresh(client: Client, args: AdminRefreshArgs): Promise<RefreshResult> {
   return client.request("POST", `/admin/v1/auth/refresh`, { body: args.body });
 }
 
@@ -132,7 +132,7 @@ export interface CompanyRefreshArgs {
   body: RefreshRequest;
 }
 
-export function companyRefresh(client: Client, args: CompanyRefreshArgs): Promise<LoginResult> {
+export function companyRefresh(client: Client, args: CompanyRefreshArgs): Promise<RefreshResult> {
   return client.request("POST", `/company/v1/auth/refresh`, { body: args.body });
 }
 
@@ -160,7 +160,7 @@ export interface PlatformRefreshArgs {
   body: RefreshRequest;
 }
 
-export function platformRefresh(client: Client, args: PlatformRefreshArgs): Promise<LoginResult> {
+export function platformRefresh(client: Client, args: PlatformRefreshArgs): Promise<RefreshResult> {
   return client.request("POST", `/platform/v1/auth/refresh`, { body: args.body });
 }
 

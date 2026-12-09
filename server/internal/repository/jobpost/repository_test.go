@@ -2,11 +2,9 @@ package jobpost_test
 
 import (
 	"context"
-	"fmt"
-	"path/filepath"
+	"recruit/server/internal/testkit/dbtest"
 	"testing"
 
-	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 
@@ -18,14 +16,9 @@ import (
 // TestSoftDeleteFallsBackWhenColumnMissing 固定 DDL 尚未补 deleted_at 时的兼容行为：
 // 查询不带 deleted_at 条件，删除退化为物理删除，仍保留租户隔离。
 func TestSoftDeleteFallsBackWhenColumnMissing(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "legacy.db")
-	db, err := gdb.New(gdb.ConfigNode{Type: "sqlite", Link: fmt.Sprintf("sqlite::@file(%s)", path)})
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
+	db := dbtest.Open(t)
 	ctx := context.Background()
-	t.Cleanup(func() { _ = db.Close(ctx) })
-	if _, err = db.Exec(ctx, `CREATE TABLE job (
+	dbtest.ApplySchema(t, db, `CREATE TABLE job (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		tenant_id INTEGER NOT NULL DEFAULT 0,
 		status TEXT NOT NULL DEFAULT 'draft',
@@ -34,15 +27,14 @@ func TestSoftDeleteFallsBackWhenColumnMissing(t *testing.T) {
 		refreshed_at TEXT,
 		created_at TEXT NOT NULL DEFAULT '',
 		updated_at TEXT NOT NULL DEFAULT ''
-	)`); err != nil {
-		t.Fatalf("create table: %v", err)
-	}
+	)`)
 	tenantrepo.SetDBProvider(func() gdb.DB { return db })
 	t.Cleanup(func() { tenantrepo.SetDBProvider(nil) })
 
 	tenantCtx := tenantctx.With(ctx, tenantctx.Info{ID: 1, Code: "tenant-a"})
 	id, err := repo.Create(tenantCtx, g.Map{
 		"status":     "draft",
+		"company_id": 1,
 		"title":      "legacy",
 		"created_at": repo.NowString(),
 		"updated_at": repo.NowString(),

@@ -13,9 +13,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gogf/gf/v2/frame/g"
+
 	apio "recruit/server/api/v1/orders"
 	"recruit/server/internal/authn"
 	"recruit/server/internal/consts"
+	"recruit/server/internal/invoice"
 	"recruit/server/internal/metrics"
 	"recruit/server/internal/model"
 	"recruit/server/internal/payment"
@@ -45,18 +48,26 @@ var payChannels = map[string]bool{
 
 // Service 是交易域业务实现。
 type Service struct {
-	pay *payment.Registry
+	pay  *payment.Registry
+	docs *invoice.Store
 }
 
 // NewService 构造服务。
-func NewService() *Service { return &Service{pay: payment.NewRegistry()} }
+func NewService() *Service { return &Service{pay: payment.NewRegistry(), docs: invoice.NewStore()} }
 
 // NewServiceWithRegistry 允许对账任务与测试注入自定义渠道注册表。
 func NewServiceWithRegistry(registry *payment.Registry) *Service {
 	if registry == nil {
 		registry = payment.NewRegistry()
 	}
-	return &Service{pay: registry}
+	return &Service{pay: registry, docs: invoice.NewStore()}
+}
+
+// SetInvoiceStore 允许测试注入开票文件存储。
+func (s *Service) SetInvoiceStore(store *invoice.Store) {
+	if store != nil {
+		s.docs = store
+	}
 }
 
 var (
@@ -202,30 +213,7 @@ func (s *Service) ListPackages(ctx context.Context, includeQuota bool) (apio.Pac
 	if err != nil {
 		return apio.PackageList{}, resp.NewError(consts.CodeInternal, "套餐查询失败")
 	}
-	list := make([]apio.Package, 0, len(rows))
-	for _, row := range rows {
-		item := apio.Package{
-			ID:                row.ID,
-			Code:              row.Code,
-			Name:              row.Name,
-			Description:       row.Description,
-			DurationDays:      row.DurationDays,
-			PriceCent:         row.PriceCent,
-			OriginalPriceCent: int64PtrOrNil(row.OriginalPriceCent),
-			Features:          decodeFeatures(row.Features),
-			Recommended:       row.IsRecommended == 1,
-		}
-		if includeQuota {
-			item.Quota = apio.PackageQuota{
-				JobPostLimit:    intPtrOrNil(row.JobPostLimit),
-				ResumeViewLimit: intPtrOrNil(row.ResumeViewLimit),
-				BoostCount:      intPtrOrNil(row.BoostCount),
-				MemberLimit:     intPtrOrNil(row.MemberLimit),
-			}
-		}
-		list = append(list, item)
-	}
-	return apio.PackageList{List: list}, nil
+	return mapPackages(rows, includeQuota), nil
 }
 
 // CurrentSubscription 返回企业当前生效订阅，未购买返回 nil。
@@ -1123,6 +1111,278 @@ func (s *Service) AdminListInvoices(ctx context.Context, companyID int64, status
 	return apio.InvoicePage{List: list, Total: total, Page: page, PageSize: pageSize}, nil
 }
 
+// AdminListPackages 返回平台在售套餐（租户侧只读）。
+func (s *Service) AdminListPackages(ctx context.Context, includeQuota bool) (apio.PackageList, error) {
+	if _, err := requireAdminActor(ctx); err != nil {
+		return apio.PackageList{}, err
+	}
+	rows, err := repo.ListPackages(ctx)
+	if err != nil {
+		return apio.PackageList{}, resp.NewError(consts.CodeInternal, "套餐查询失败")
+	}
+	return mapPackages(rows, includeQuota), nil
+}
+
+// AdminListSubscriptions 返回本租户企业的套餐订阅分页。
+func (s *Service) AdminListSubscriptions(ctx context.Context, filter repo.SubscriptionFilter) (apio.AdminSubscriptionPage, error) {
+	if _, err := requireAdminActor(ctx); err != nil {
+		return apio.AdminSubscriptionPage{}, err
+	}
+	filter.Page, filter.PageSize = pageOf(filter.Page, filter.PageSize)
+	rows, total, err := repo.ListSubscriptions(ctx, filter)
+	if err != nil {
+		return apio.AdminSubscriptionPage{}, resp.NewError(consts.CodeInternal, "订阅查询失败")
+	}
+	list, err := s.mapAdminSubscriptions(ctx, rows)
+	if err != nil {
+		return apio.AdminSubscriptionPage{}, err
+	}
+	return apio.AdminSubscriptionPage{List: list, Total: total, Page: filter.Page, PageSize: filter.PageSize}, nil
+}
+
+// AdminCancelSubscription 取消生效中的企业订阅，配额立即停止扣减。
+func (s *Service) AdminCancelSubscription(ctx context.Context, id int64) (apio.AdminSubscriptionAction, error) {
+	if _, err := requireAdminActor(ctx); err != nil {
+		return apio.AdminSubscriptionAction{}, err
+	}
+	row, err := repo.GetSubscription(ctx, id)
+	if err != nil {
+		return apio.AdminSubscriptionAction{}, resp.NewError(consts.CodeInternal, "订阅查询失败")
+	}
+	if row == nil {
+		return apio.AdminSubscriptionAction{}, resp.NewError(consts.CodeNotFound, "订阅不存在")
+	}
+	now := time.Now().UTC()
+	switch {
+	case row.Status == "cancelled":
+		return apio.AdminSubscriptionAction{}, resp.NewError(consts.CodeConflict, "订阅已取消")
+	case row.Status != "active":
+		return apio.AdminSubscriptionAction{}, resp.NewError(consts.CodeConflict, "当前订阅不可取消")
+	case isPast(row.EndAt, now):
+		return apio.AdminSubscriptionAction{}, resp.NewError(consts.CodeConflict, "订阅已到期，无需取消")
+	}
+	affected, err := repo.CancelSubscription(ctx, id, now.Format(dbTimeLayout))
+	if err != nil {
+		return apio.AdminSubscriptionAction{}, resp.NewError(consts.CodeInternal, "订阅取消失败")
+	}
+	if affected == 0 {
+		return apio.AdminSubscriptionAction{}, resp.NewError(consts.CodeConflict, "订阅状态已变更，请刷新后重试")
+	}
+	if info, ok := tenantctx.From(ctx); ok {
+		for _, kind := range []string{"job_post", "job_refresh", "resume_view", "boost", "member"} {
+			metrics.DeletePackageQuotaUsage(info.Code, kind)
+		}
+	}
+	return apio.AdminSubscriptionAction{ID: id, Status: "cancelled"}, nil
+}
+
+// AdminCreatePackageOrder 由租户后台代企业购买套餐：记一笔线下已支付订单并立即开通订阅。
+// 同一幂等键重复提交返回首次结果，不会重复收款或重复顺延。
+func (s *Service) AdminCreatePackageOrder(ctx context.Context, companyID int64, req apio.AdminPackageOrderRequest, idempotencyKey string) (apio.AdminPackageOrderResult, bool, error) {
+	if _, err := requireAdminActor(ctx); err != nil {
+		return apio.AdminPackageOrderResult{}, false, err
+	}
+	fields := make([]apio.FieldError, 0, 2)
+	key := strings.TrimSpace(idempotencyKey)
+	if key == "" {
+		fields = append(fields, apio.FieldError{Field: "Idempotency-Key", Code: "required", Message: "缺少幂等键"})
+	}
+	if companyID <= 0 {
+		fields = append(fields, apio.FieldError{Field: "company_id", Code: "invalid", Message: "企业 ID 非法"})
+	}
+	if req.PackageID <= 0 {
+		fields = append(fields, apio.FieldError{Field: "package_id", Code: "required", Message: "套餐 ID 必填"})
+	}
+	if len(fields) > 0 {
+		return apio.AdminPackageOrderResult{}, false, errValidation(fields)
+	}
+
+	names, err := repo.CompanyNames(ctx, []int64{companyID})
+	if err != nil {
+		return apio.AdminPackageOrderResult{}, false, resp.NewError(consts.CodeInternal, "企业查询失败")
+	}
+	if names[companyID] == "" {
+		return apio.AdminPackageOrderResult{}, false, resp.NewError(consts.CodeNotFound, "企业不存在")
+	}
+
+	if existing, lookupErr := repo.GetOrderByKey(ctx, key); lookupErr != nil {
+		return apio.AdminPackageOrderResult{}, false, resp.NewError(consts.CodeInternal, "订单查询失败")
+	} else if existing != nil {
+		result, err := s.adminPackageOrderResult(ctx, existing)
+		return result, false, err
+	}
+
+	pkg, err := repo.GetPackage(ctx, req.PackageID)
+	if err != nil {
+		return apio.AdminPackageOrderResult{}, false, resp.NewError(consts.CodeInternal, "套餐查询失败")
+	}
+	if pkg == nil || pkg.Status != "enabled" {
+		return apio.AdminPackageOrderResult{}, false, errValidation([]apio.FieldError{{Field: "package_id", Code: "invalid", Message: "套餐不存在或已下架"}})
+	}
+
+	ownerID, err := repo.GetCompanyOwnerUserID(ctx, companyID)
+	if err != nil {
+		return apio.AdminPackageOrderResult{}, false, resp.NewError(consts.CodeInternal, "企业账号查询失败")
+	}
+
+	now := time.Now().UTC()
+	amountCent := pkg.PriceCent
+	discountCent := int64(0)
+	if pkg.OriginalPriceCent > pkg.PriceCent {
+		amountCent = pkg.OriginalPriceCent
+		discountCent = pkg.OriginalPriceCent - pkg.PriceCent
+	}
+	orderID, err := repo.CreateOrder(ctx, map[string]any{
+		"order_no":        newOrderNo(),
+		"buyer_type":      "company",
+		"buyer_id":        companyID,
+		"biz_type":        "package",
+		"biz_id":          pkg.ID,
+		"amount_cent":     amountCent,
+		"status":          "pending_payment",
+		"payable_cent":    amountCent - discountCent,
+		"discount_cent":   discountCent,
+		"title":           pkg.Name,
+		"company_user_id": ownerID,
+		"expires_at":      now.Add(orderTTL).Format(dbTimeLayout),
+		"idempotency_key": key,
+		"notify_status":   10,
+		"biz_synced_at":   nil,
+	})
+	if err != nil {
+		if isDuplicate(err) {
+			if existing, lookupErr := repo.GetOrderByKey(ctx, key); lookupErr == nil && existing != nil {
+				result, mapErr := s.adminPackageOrderResult(ctx, existing)
+				return result, false, mapErr
+			}
+		}
+		return apio.AdminPackageOrderResult{}, false, resp.NewError(consts.CodeInternal, "订单创建失败")
+	}
+
+	order, err := repo.GetOrder(ctx, orderID)
+	if err != nil || order == nil {
+		return apio.AdminPackageOrderResult{}, false, resp.NewError(consts.CodeInternal, "订单读取失败")
+	}
+	transactionNo := "OFFLINE-" + order.OrderNo
+	if err = s.settle(ctx, order, transactionNo, "offline"); err != nil {
+		_ = repo.UpdateOrder(ctx, orderID, map[string]any{"status": "cancelled"})
+		return apio.AdminPackageOrderResult{}, false, resp.NewError(consts.CodeInternal, "订阅开通失败")
+	}
+	latest, err := repo.GetOrder(ctx, orderID)
+	if err != nil || latest == nil {
+		return apio.AdminPackageOrderResult{}, false, resp.NewError(consts.CodeInternal, "订单读取失败")
+	}
+	result, err := s.adminPackageOrderResult(ctx, latest)
+	return result, true, err
+}
+
+func (s *Service) adminPackageOrderResult(ctx context.Context, order *model.PaymentOrder) (apio.AdminPackageOrderResult, error) {
+	mapped, err := s.mapOrder(ctx, *order)
+	if err != nil {
+		return apio.AdminPackageOrderResult{}, err
+	}
+	sub, err := repo.GetSubscriptionByPaymentOrder(ctx, order.ID)
+	if err != nil {
+		return apio.AdminPackageOrderResult{}, resp.NewError(consts.CodeInternal, "订阅查询失败")
+	}
+	if sub == nil {
+		return apio.AdminPackageOrderResult{}, resp.NewError(consts.CodeInternal, "订阅不存在")
+	}
+	list, err := s.mapAdminSubscriptions(ctx, []model.CompanyPackageOrder{*sub})
+	if err != nil || len(list) == 0 {
+		return apio.AdminPackageOrderResult{}, resp.NewError(consts.CodeInternal, "订阅查询失败")
+	}
+	return apio.AdminPackageOrderResult{Order: mapped, Subscription: list[0]}, nil
+}
+
+func mapPackages(rows []model.Package, includeQuota bool) apio.PackageList {
+	list := make([]apio.Package, 0, len(rows))
+	for _, row := range rows {
+		item := apio.Package{
+			ID:                row.ID,
+			Code:              row.Code,
+			Name:              row.Name,
+			Description:       row.Description,
+			DurationDays:      row.DurationDays,
+			PriceCent:         row.PriceCent,
+			OriginalPriceCent: int64PtrOrNil(row.OriginalPriceCent),
+			Features:          decodeFeatures(row.Features),
+			Recommended:       row.IsRecommended == 1,
+		}
+		if includeQuota {
+			item.Quota = apio.PackageQuota{
+				JobPostLimit:    intPtrOrNil(row.JobPostLimit),
+				ResumeViewLimit: intPtrOrNil(row.ResumeViewLimit),
+				BoostCount:      intPtrOrNil(row.BoostCount),
+				MemberLimit:     intPtrOrNil(row.MemberLimit),
+			}
+		}
+		list = append(list, item)
+	}
+	return apio.PackageList{List: list}
+}
+
+func (s *Service) mapAdminSubscriptions(ctx context.Context, rows []model.CompanyPackageOrder) ([]apio.AdminSubscription, error) {
+	if len(rows) == 0 {
+		return []apio.AdminSubscription{}, nil
+	}
+	packageIDs := make([]int64, 0, len(rows))
+	companyIDs := make([]int64, 0, len(rows))
+	for _, row := range rows {
+		packageIDs = append(packageIDs, row.PackageID)
+		companyIDs = append(companyIDs, row.CompanyID)
+	}
+	packages, err := repo.PackagesByIDs(ctx, packageIDs)
+	if err != nil {
+		return nil, resp.NewError(consts.CodeInternal, "套餐查询失败")
+	}
+	companyNames, err := repo.CompanyNames(ctx, companyIDs)
+	if err != nil {
+		return nil, resp.NewError(consts.CodeInternal, "企业名称查询失败")
+	}
+	memberCounts, err := repo.CountActiveMembersByCompanies(ctx, companyIDs)
+	if err != nil {
+		return nil, resp.NewError(consts.CodeInternal, "成员用量统计失败")
+	}
+	now := time.Now().UTC()
+	list := make([]apio.AdminSubscription, 0, len(rows))
+	for _, row := range rows {
+		pkg := packages[row.PackageID]
+		daysLeft := 0
+		if row.EndAt != nil {
+			if end, parseErr := time.ParseInLocation(dbTimeLayout, *row.EndAt, time.UTC); parseErr == nil {
+				daysLeft = int(math.Ceil(end.Sub(now).Hours() / 24))
+				if daysLeft < 0 {
+					daysLeft = 0
+				}
+			}
+		}
+		memberUsed := memberCounts[row.CompanyID]
+		status := row.Status
+		if status == "active" && isPast(row.EndAt, now) {
+			status = "expired"
+		}
+		list = append(list, apio.AdminSubscription{
+			ID:          row.ID,
+			CompanyID:   row.CompanyID,
+			CompanyName: companyNames[row.CompanyID],
+			PackageID:   row.PackageID,
+			PackageName: pkg.Name,
+			Status:      status,
+			StartAt:     formatOut(deref(row.StartAt)),
+			EndAt:       formatOut(deref(row.EndAt)),
+			DaysLeft:    daysLeft,
+			Quota: apio.SubscriptionQuota{
+				JobPost:    quotaUsage(row.JobPostLimit, row.JobPostUsed),
+				ResumeView: quotaUsage(row.ResumeViewLimit, row.ResumeViewUsed),
+				Boost:      quotaUsage(row.BoostLimit, row.BoostUsed),
+				Member:     quotaUsage(pkg.MemberLimit, memberUsed),
+			},
+		})
+	}
+	return list, nil
+}
+
 // AdminIssueInvoice 开具发票。
 func (s *Service) AdminIssueInvoice(ctx context.Context, id int64, req apio.InvoiceIssueRequest) (apio.Invoice, error) {
 	adminID, err := requireAdminActor(ctx)
@@ -1132,9 +1392,6 @@ func (s *Service) AdminIssueInvoice(ctx context.Context, id int64, req apio.Invo
 	fields := make([]apio.FieldError, 0, 2)
 	if len(strings.TrimSpace(req.InvoiceNo)) < 4 {
 		fields = append(fields, apio.FieldError{Field: "invoice_no", Code: "length", Message: "发票号至少 4 位"})
-	}
-	if strings.TrimSpace(req.FileURL) == "" {
-		fields = append(fields, apio.FieldError{Field: "file_url", Code: "required", Message: "发票文件地址必填"})
 	}
 	if len(fields) > 0 {
 		return apio.Invoice{}, errValidation(fields)
@@ -1158,10 +1415,19 @@ func (s *Service) AdminIssueInvoice(ctx context.Context, id int64, req apio.Invo
 		}
 		issuedAt = parsed.UTC().Format(dbTimeLayout)
 	}
+	invoiceNo := strings.TrimSpace(req.InvoiceNo)
+	fileURL := strings.TrimSpace(req.FileURL)
+	if fileURL == "" {
+		generated, genErr := s.renderInvoiceFile(ctx, *row, invoiceNo, issuedAt)
+		if genErr != nil {
+			return apio.Invoice{}, genErr
+		}
+		fileURL = generated
+	}
 	if err = repo.UpdateInvoice(ctx, row.ID, map[string]any{
 		"status":        "issued",
-		"invoice_no":    strings.TrimSpace(req.InvoiceNo),
-		"invoice_url":   strings.TrimSpace(req.FileURL),
+		"invoice_no":    invoiceNo,
+		"invoice_url":   fileURL,
 		"handled_at":    issuedAt,
 		"handled_by":    adminID,
 		"email_sent_at": now,
@@ -1174,6 +1440,43 @@ func (s *Service) AdminIssueInvoice(ctx context.Context, id int64, req apio.Invo
 		return apio.Invoice{}, resp.NewError(consts.CodeInternal, "发票读取失败")
 	}
 	return s.mapInvoice(ctx, *latest)
+}
+
+// renderInvoiceFile 生成系统开票凭证并返回访问地址。
+// 未配置外部服务商时由本地渲染器兜底；接入服务商后可只替换这里。
+func (s *Service) renderInvoiceFile(ctx context.Context, row model.InvoiceRequest, invoiceNo, issuedAt string) (string, error) {
+	if s.docs == nil {
+		return "", resp.NewError(consts.CodeInternal, "开票文件存储未初始化")
+	}
+	orderIDs, err := repo.InvoiceOrderIDsBatch(ctx, []int64{row.ID})
+	if err != nil {
+		return "", resp.NewError(consts.CodeInternal, "开票订单查询失败")
+	}
+	companyName, err := repo.GetCompanyName(ctx, row.CompanyID)
+	if err != nil {
+		return "", resp.NewError(consts.CodeInternal, "企业查询失败")
+	}
+	pdf, err := invoice.Render(invoice.Document{
+		InvoiceNo:   invoiceNo,
+		Title:       row.Title,
+		TaxNo:       row.TaxNo,
+		Email:       row.Email,
+		Type:        row.Type,
+		CompanyName: companyName,
+		AmountCent:  row.AmountCent,
+		OrderIDs:    orderIDs[row.ID],
+		IssuedAt:    issuedAt,
+		Remark:      row.Remark,
+	})
+	if err != nil {
+		return "", resp.NewError(consts.CodeInternal, "开票文件生成失败")
+	}
+	fileURL, err := s.docs.Save(ctx, row.ID, pdf)
+	if err != nil {
+		g.Log().Errorf(ctx, "save invoice file %d: %v", row.ID, err)
+		return "", resp.NewError(consts.CodeInternal, "开票文件保存失败")
+	}
+	return fileURL, nil
 }
 
 // AdminRejectInvoice 驳回开票申请。

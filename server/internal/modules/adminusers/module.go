@@ -22,6 +22,7 @@ func init() {
 	middleware.BindPermission("POST", "/admin/v1/roles", consts.PermRoleCreate)
 	middleware.BindPermission("GET", "/admin/v1/roles/:id", consts.PermRoleRead)
 	middleware.BindPermission("PATCH", "/admin/v1/roles/:id", consts.PermRoleUpdate)
+	middleware.BindPermission("DELETE", "/admin/v1/roles/:id", consts.PermRoleDelete)
 
 	middleware.BindPermission("GET", "/admin/v1/permissions/tree", consts.PermRoleRead)
 }
@@ -40,6 +41,7 @@ func Register(r *ghttp.RouterGroup) {
 	r.POST("/admin/v1/roles", h.createRole)
 	r.GET("/admin/v1/roles/:id", h.getRole)
 	r.PATCH("/admin/v1/roles/:id", h.updateRole)
+	r.DELETE("/admin/v1/roles/:id", h.deleteRole)
 
 	r.GET("/admin/v1/permissions/tree", h.permissionTree)
 	r.GET("/admin/v1/menus", h.menus)

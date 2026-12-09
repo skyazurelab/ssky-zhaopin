@@ -34,6 +34,7 @@ type Notice struct {
 	Content     string `orm:"content"      json:"content"`
 	TargetType  int    `orm:"target_type"  json:"target_type"`
 	Status      string `orm:"status"       json:"status"`
+	IsPinned    int    `orm:"is_pinned"    json:"is_pinned"`
 	PublishedAt string `orm:"published_at" json:"published_at"`
 	CreatedAt   string `orm:"created_at"   json:"created_at"`
 	UpdatedAt   string `orm:"updated_at"   json:"updated_at"`
@@ -52,6 +53,7 @@ type CompanyUser struct {
 type NoticeFilter struct {
 	Status      string
 	TargetType  int
+	Keyword     string
 	CreatedFrom string
 	CreatedTo   string
 	Page        int
@@ -79,6 +81,9 @@ func ListNotices(ctx context.Context, f NoticeFilter) ([]Notice, int, error) {
 	}
 	if f.TargetType > 0 {
 		base = base.Where("target_type", f.TargetType)
+	}
+	if f.Keyword != "" {
+		base = base.Where("title LIKE ?", "%"+f.Keyword+"%")
 	}
 	if f.CreatedFrom != "" {
 		base = base.Where("created_at >= ?", f.CreatedFrom)
@@ -121,6 +126,64 @@ func CreateBroadcastWithNotices(ctx context.Context, data g.Map, notices []g.Map
 		return 0, err
 	}
 	return id, nil
+}
+
+// GetNotice 按 ID 读取本租户公告。
+func GetNotice(ctx context.Context, id int64) (*Notice, error) {
+	var row Notice
+	if err := scoped(ctx, noticeTable).Where("id", id).Scan(&row); err != nil {
+		if notFound(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if row.ID == 0 {
+		return nil, nil
+	}
+	return &row, nil
+}
+
+// CreateNotice 新增公告，只写 notice 表。
+func CreateNotice(ctx context.Context, data g.Map) (int64, error) {
+	now := NowString()
+	data["created_at"] = now
+	data["updated_at"] = now
+	return scoped(ctx, noticeTable).Data(data).InsertAndGetId()
+}
+
+// UpdateNotice 更新公告内容，返回受影响行数。
+func UpdateNotice(ctx context.Context, id int64, data g.Map) (int64, error) {
+	data["updated_at"] = NowString()
+	result, err := scoped(ctx, noticeTable).Data(data).Where("id", id).Update()
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+// UpdateNoticeStatus 按当前状态条件更新公告状态，返回受影响行数。
+func UpdateNoticeStatus(ctx context.Context, id int64, fromStatus string, data g.Map) (int64, error) {
+	data["updated_at"] = NowString()
+	result, err := scoped(ctx, noticeTable).Data(data).Where("id", id).Where("status", fromStatus).Update()
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+// ExistsUserNoticeByLink 判断同一接收人是否已有相同跳转标记的通知。
+// 定时任务用它实现「同一订阅同一提醒节点只发一次」的幂等判定。
+func ExistsUserNoticeByLink(ctx context.Context, receiverType string, receiverID int64, linkType, linkValue string) (bool, error) {
+	count, err := scoped(ctx, userNoticeTable).
+		Where("receiver_type", receiverType).
+		Where("receiver_id", receiverID).
+		Where("link_type", linkType).
+		Where("link_value", linkValue).
+		Count()
+	if err != nil {
+		return false, err
+	}
+	return count > 0, nil
 }
 
 // GetCompanyUser 按 ID 读取本租户企业账号。

@@ -7,12 +7,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path/filepath"
+	"recruit/server/internal/testkit/dbtest"
 	"strings"
 	"testing"
 	"time"
 
-	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/net/ghttp"
@@ -81,12 +80,7 @@ func newEnv(t *testing.T) *testEnv {
 	t.Helper()
 	t.Setenv("RECRUIT_JWT_SECRET", testSecret)
 
-	path := filepath.Join(t.TempDir(), "moderation.db")
-	db, err := gdb.New(gdb.ConfigNode{Type: "sqlite", Link: fmt.Sprintf("sqlite::@file(%s)", path)})
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	db := dbtest.Open(t)
 	seedSchema(t, db)
 	seedFixtures(t, db)
 	testkit.SeedAdminPermission(t, db)
@@ -113,7 +107,7 @@ func newEnv(t *testing.T) *testEnv {
 		)
 		bootstrap.Build(group)
 	})
-	if err = s.Start(); err != nil {
+	if err := s.Start(); err != nil {
 		t.Fatalf("start server: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Shutdown() })
@@ -189,12 +183,7 @@ func seedSchema(t *testing.T, db gdb.DB) {
 			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 		)`,
 	}
-	ctx := context.Background()
-	for _, ddl := range statements {
-		if _, err := db.Exec(ctx, ddl); err != nil {
-			t.Fatalf("create table: %v", err)
-		}
-	}
+	dbtest.ApplySchema(t, db, statements...)
 }
 
 func seedFixtures(t *testing.T, db gdb.DB) {
@@ -205,9 +194,9 @@ func seedFixtures(t *testing.T, db gdb.DB) {
 			t.Fatalf("seed %s: %v", table, err)
 		}
 	}
-	insert("job", g.Map{"id": 1001, "tenant_id": 1, "title": "高级 Go 工程师", "status": "pending_review"})
-	insert("job", g.Map{"id": 1002, "tenant_id": 1, "title": "已下线职位", "status": "pending_review"})
-	insert("job", g.Map{"id": 4001, "tenant_id": 2, "title": "B 租户职位", "status": "pending_review"})
+	insert("job", g.Map{"id": 1001, "tenant_id": 1, "company_id": 2001, "title": "高级 Go 工程师", "status": "pending_review"})
+	insert("job", g.Map{"id": 1002, "tenant_id": 1, "company_id": 2001, "title": "已下线职位", "status": "pending_review"})
+	insert("job", g.Map{"id": 4001, "tenant_id": 2, "company_id": 2001, "title": "B 租户职位", "status": "pending_review"})
 	insert("company", g.Map{"id": 2001, "tenant_id": 1, "name": "星辰科技", "status": "pending_review"})
 
 	insert("moderation_task", g.Map{

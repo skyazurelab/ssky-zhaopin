@@ -44,7 +44,8 @@ package.list,套餐列表,action,admin,package,81,GET /admin/v1/packages
 package.update,编辑套餐,action,admin,package,82,PATCH 价格与配额
 subscription,订阅管理,menu,admin,,85,
 subscription.list,订阅列表,action,admin,subscription,86,
-subscription.cancel,取消订阅,action,admin,subscription,87,
+subscription.cancel,取消订阅,action,admin,subscription,87,POST /admin/v1/subscriptions/{id}/cancel
+subscription.renew,代企业续费,action,admin,subscription,88,POST /admin/v1/companies/{id}/package-orders
 job_fair,招聘会,menu,admin,,90,
 job_fair.list,招聘会列表,action,admin,job_fair,91,
 job_fair.update,编辑招聘会,action,admin,job_fair,92,
@@ -67,6 +68,8 @@ agreement.publish,发布协议,action,admin,agreement,112,
 notice,公告管理,menu,admin,,115,
 notice.create,新增公告,action,admin,notice,116,
 notice.publish,发布公告,action,admin,notice,117,
+notice.read,公告列表,action,admin,notice,118,GET /admin/v1/announcements
+notice.update,编辑公告,action,admin,notice,119,PUT /admin/v1/announcements/{id}
 notification,消息推送,menu,admin,,120,
 notification.send,发送通知或广播,action,admin,notification,121,POST /admin/v1/notifications
 notification.template,通知模板,action,admin,notification,122,PUT /admin/v1/notification-templates/{code}
@@ -100,6 +103,8 @@ menu.view,菜单配置,action,admin,role,163,GET /admin/v1/menus
 audit_log,操作日志,menu,admin,,165,GET /admin/v1/audit-logs
 file,文件管理,menu,admin,,168,
 file.upload,文件上传,action,admin,file,170,POST /files/v1/uploads
+file.list,文件列表,action,admin,file,172,GET /admin/v1/files
+file.delete,删除文件,action,admin,file,173,DELETE /admin/v1/files/{id}
 task,异步任务,menu,admin,,169,
 task.view,异步任务详情,action,admin,task,171,GET /admin/v1/tasks/{id}
 company_dashboard,工作台,menu,company,,10,GET /company/v1/dashboard
@@ -171,6 +176,7 @@ agreement.create,新增协议,action,admin,agreement,111,POST /admin/v1/agreemen
 agreement.delete,删除协议,action,admin,agreement,113,DELETE /admin/v1/agreements/{id}
 admin_user.read,管理员列表,action,admin,admin_user,155,GET /admin/v1/users
 role.read,角色查看,action,admin,role,160,GET /admin/v1/roles
+role.delete,删除角色,action,admin,role,164,DELETE /admin/v1/roles/{id}
 live_room.read,直播列表,action,admin,live_room,181,GET /admin/v1/live-rooms
 live_room.create,新增直播,action,admin,live_room,182,POST /admin/v1/live-rooms
 live_room.update,编辑直播,action,admin,live_room,183,PATCH /admin/v1/live-rooms/{id}
@@ -178,3 +184,5 @@ red_packet.read,红包列表,action,admin,red_packet,186,GET /admin/v1/red-packe
 red_packet.create,新增红包,action,admin,red_packet,187,POST /admin/v1/red-packets
 red_packet.update,编辑红包,action,admin,red_packet,188,PATCH /admin/v1/red-packets/{id}
 distribution.read,分销记录,action,admin,distribution,191,GET /admin/v1/distribution/records
+c_notice,消息中心,menu,company,,80,
+c_notice.read,查看消息,action,company,c_notice,81,GET /company/v1/notifications

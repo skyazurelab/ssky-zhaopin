@@ -88,6 +88,8 @@ paths:
       description: |
         `code` 换 openid；若同时传 `phone_code`，一次完成注册与登录。
         openid 按租户小程序 appid 隔离，同一微信人在不同租户是两条账号。
+        `auth.wechatMode=live` 时按租户 `tenant_wechat`（channel=mini、status=active）
+        调用微信接口；未配置或上游不可用返回 503。
       security: []
       requestBody:
         required: true
@@ -99,6 +101,7 @@ paths:
         '200': { $ref: '#/components/responses/LoginOK' }
         '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
         '429': { $ref: './components.yaml#/components/responses/TooManyRequests' }
+        '503': { $ref: './components.yaml#/components/responses/ServiceUnavailable' }
 
   /api/v1/auth/password/reset:
     post:
@@ -128,7 +131,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/RefreshRequest' }
       responses:
-        '200': { $ref: '#/components/responses/LoginOK' }
+        '200': { $ref: '#/components/responses/RefreshOK' }
         '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
 
   /api/v1/auth/logout:
@@ -211,7 +214,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/RefreshRequest' }
       responses:
-        '200': { $ref: '#/components/responses/LoginOK' }
+        '200': { $ref: '#/components/responses/RefreshOK' }
         '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
 
   /admin/v1/auth/logout:
@@ -308,7 +311,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/RefreshRequest' }
       responses:
-        '200': { $ref: '#/components/responses/LoginOK' }
+        '200': { $ref: '#/components/responses/RefreshOK' }
         '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
 
   /company/v1/auth/logout:
@@ -363,7 +366,7 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/RefreshRequest' }
       responses:
-        '200': { $ref: '#/components/responses/LoginOK' }
+        '200': { $ref: '#/components/responses/RefreshOK' }
         '401': { $ref: './components.yaml#/components/responses/Unauthorized' }
 
   /platform/v1/auth/logout:
@@ -529,7 +532,10 @@ components:
         password: { type: string, minLength: 8, maxLength: 64 }
         totp_code:
           type: string
-          description: 平台账号强制二次验证
+          description: |
+            平台账号二次验证码（6 位动态口令，30 秒刷新）。
+            已绑定 TOTP 的账号必须填写；缺失时返回 401，且 `data.totp_required=true`；
+            连续错误计入登录失败次数。绑定方式见运维命令 `hack/admin-totp`。
           minLength: 6
           maxLength: 6
 
@@ -551,9 +557,12 @@ components:
 
     ImpersonationResult:
       type: object
-      required: [access_token, token_type, expires_in, scope, tenant, user, readonly, impersonation_id, ticket_id, operator, expires_at]
+      required: [access_token, refresh_token, token_type, expires_in, scope, tenant, user, readonly, impersonation_id, ticket_id, operator, expires_at]
       properties:
         access_token: { type: string }
+        refresh_token:
+          type: string
+          description: 只读会话的刷新凭证；总时长不超过 expires_at，刷新不会延长会话
         token_type: { type: string, const: Bearer }
         expires_in: { type: integer, example: 7200 }
         scope:
@@ -593,6 +602,22 @@ components:
         tenant: { $ref: './components.yaml#/components/schemas/TenantSummary' }
         user: { $ref: './components.yaml#/components/schemas/UserSummary' }
 
+    RefreshResult:
+      allOf:
+        - $ref: '#/components/schemas/LoginResult'
+        - type: object
+          properties:
+            readonly:
+              type: boolean
+              description: 代登录只读会话为 true；普通会话为 false
+            impersonation_id:
+              type: string
+              description: 代登录记录 ULID；普通会话不返回
+            expires_at:
+              type: string
+              format: date-time
+              description: 代登录会话整体到期时间；多次刷新不会超过该时间
+
     MeResult:
       type: object
       required: [user, tenant, scope, roles, permissions]
@@ -623,6 +648,13 @@ components:
         - type: object
           properties:
             data: { $ref: '#/components/schemas/LoginResult' }
+
+    RefreshEnvelope:
+      allOf:
+        - $ref: './components.yaml#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { $ref: '#/components/schemas/RefreshResult' }
 
     MeEnvelope:
       allOf:
@@ -718,8 +750,26 @@ components:
               tenant: { id: 2, code: "acme", name: "Acme 集团" }
               user: { id: 37, nickname: "张三", mobile_masked: "138****0000" }
             trace_id: "01J8X6R5T9WQ3M2N"
+    RefreshOK:
+      description: 刷新成功；代登录只读会话额外返回 readonly / impersonation_id / expires_at
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/RefreshEnvelope' }
+          example:
+            code: 0
+            msg: ok
+            data:
+              access_token: "eyJhbGciOi..."
+              refresh_token: "demo-refresh-token"
+              token_type: Bearer
+              expires_in: 7200
+              scope: tenant_admin
+              tenant: { id: 2, code: "acme", name: "Acme 集团" }
+              user: { id: 1, nickname: "租户管理员" }
+              readonly: false
+            trace_id: "01J8X6R5T9WQ3M2N"
     ImpersonationOK:
-      description: 进入成功，返回只读会话；refresh_token 不下发，过期后需平台重新签发票据
+      description: 进入成功，返回只读会话；refresh_token 只用于同一标签页刷新，整体时长受 expires_at 限制
       content:
         application/json:
           schema:
@@ -733,6 +783,7 @@ components:
             msg: ok
             data:
               access_token: "eyJhbGciOiJIUzI1NiJ9.impersonation"
+              refresh_token: "demo-refresh-token"
               token_type: Bearer
               expires_in: 7200
               scope: tenant_admin

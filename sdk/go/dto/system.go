@@ -31,11 +31,12 @@ type TrendPoint struct {
 }
 
 type AdminDashboard struct {
-	Counts         AdminDashboardCounts `json:"counts"`
-	Todos          []AdminDashboardTodo `json:"todos"`
-	Applications7d []TrendPoint         `json:"applications_7d,omitempty"`
-	NewCompanies7d []TrendPoint         `json:"new_companies_7d,omitempty"`
-	GeneratedAt    time.Time            `json:"generated_at"`
+	Days              AdminDashboardDays   `json:"days"`
+	Counts            AdminDashboardCounts `json:"counts"`
+	Todos             []AdminDashboardTodo `json:"todos"`
+	ApplicationsTrend []TrendPoint         `json:"applications_trend"`
+	NewCompaniesTrend []TrendPoint         `json:"new_companies_trend"`
+	GeneratedAt       time.Time            `json:"generated_at"`
 }
 
 type TenantAuditLog struct {
@@ -188,6 +189,14 @@ type AdminDashboardTodoPriority string
 const (
 	AdminDashboardTodoPriorityHigh   AdminDashboardTodoPriority = "high"
 	AdminDashboardTodoPriorityNormal AdminDashboardTodoPriority = "normal"
+)
+
+type AdminDashboardDays int
+
+const (
+	AdminDashboardDays7  AdminDashboardDays = 7
+	AdminDashboardDays30 AdminDashboardDays = 30
+	AdminDashboardDays90 AdminDashboardDays = 90
 )
 
 type AppConfigDownload struct {

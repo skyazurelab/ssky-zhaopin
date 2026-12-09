@@ -212,10 +212,19 @@ func (h *handler) wechatLogin(r *ghttp.Request) {
 	}
 
 	ctx := r.Context()
-	openid, err := defaultWechatGateway.Code2Session(ctx, req.Code)
+	gateway := wechatGatewayFor(ctx)
+	var cfg WechatConfig
+	if wechatLive(ctx) {
+		resolved, resolveErr := wechatCredentials(ctx)
+		if resolveErr != nil {
+			writeWechatLoginError(r, resolveErr, "微信登录凭证无效", "微信登录暂不可用")
+			return
+		}
+		cfg = resolved
+	}
+	openid, err := gateway.Code2Session(ctx, cfg, req.Code)
 	if err != nil {
-		g.Log().Warningf(ctx, "wechat code2session: %v", err)
-		resp.Fail(r, consts.CodeUnprocessable, "微信登录凭证无效")
+		writeWechatLoginError(r, err, "微信登录凭证无效", "微信登录暂不可用")
 		return
 	}
 
@@ -231,8 +240,12 @@ func (h *handler) wechatLogin(r *ghttp.Request) {
 			resp.Fail(r, consts.CodeUnprocessable, "请先授权手机号完成注册")
 			return
 		}
-		mobile, phoneErr := defaultWechatGateway.Code2Phone(ctx, req.PhoneCode)
-		if phoneErr != nil || !mobilePattern.MatchString(mobile) {
+		mobile, phoneErr := gateway.Code2Phone(ctx, cfg, req.PhoneCode)
+		if phoneErr != nil {
+			writeWechatLoginError(r, phoneErr, "手机号授权凭证无效", "手机号授权暂不可用")
+			return
+		}
+		if !mobilePattern.MatchString(mobile) {
 			resp.Fail(r, consts.CodeUnprocessable, "手机号授权凭证无效")
 			return
 		}

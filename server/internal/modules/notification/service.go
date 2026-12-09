@@ -488,6 +488,206 @@ func (s *Service) AdminList(ctx context.Context, q AdminListQuery) (*notificatio
 	return &notifications.BroadcastListResult{List: list, Total: total}, nil
 }
 
+// AnnouncementQuery 是后台公告列表条件。
+type AnnouncementQuery struct {
+	Status     string
+	TargetType int
+	Keyword    string
+	Page       int
+	PageSize   int
+}
+
+// AdminAnnouncements 返回公告分页；公告只落 notice 表，不写个人收件箱。
+func (s *Service) AdminAnnouncements(ctx context.Context, q AnnouncementQuery) (*notifications.AnnouncementPage, error) {
+	if err := requireAdmin(ctx); err != nil {
+		return nil, err
+	}
+	status := strings.TrimSpace(q.Status)
+	if status != "" && status != statusDraft && status != statusPublished {
+		return nil, errValidation([]notifications.FieldError{
+			fieldError("status", "invalid", "status 只能是 draft/published"),
+		})
+	}
+	if q.TargetType != 0 && (q.TargetType < 1 || q.TargetType > 3) {
+		return nil, errValidation([]notifications.FieldError{
+			fieldError("target_type", "invalid", "target_type 只能是 1-3"),
+		})
+	}
+	page, pageSize := consts.NormalizePage(q.Page, q.PageSize)
+	records, total, err := repo.ListNotices(ctx, repo.NoticeFilter{
+		Status:     status,
+		TargetType: q.TargetType,
+		Keyword:    strings.TrimSpace(q.Keyword),
+		Page:       page,
+		PageSize:   pageSize,
+	})
+	if err != nil {
+		return nil, errInternal("公告查询失败")
+	}
+	list := make([]notifications.Announcement, 0, len(records))
+	for i := range records {
+		list = append(list, announcementOf(records[i]))
+	}
+	return &notifications.AnnouncementPage{List: list, Total: total, Page: page, PageSize: pageSize}, nil
+}
+
+// AdminCreateAnnouncement 新增公告；status=published 时直接记录发布时间。
+func (s *Service) AdminCreateAnnouncement(ctx context.Context, req notifications.AnnouncementCreateRequest) (*notifications.Announcement, error) {
+	if err := requireAdmin(ctx); err != nil {
+		return nil, err
+	}
+	status := strings.TrimSpace(req.Status)
+	if status == "" {
+		status = statusDraft
+	}
+	if fields := validateAnnouncement(req.Title, req.Content, req.TargetType, status, true); len(fields) > 0 {
+		return nil, errValidation(fields)
+	}
+	data := g.Map{
+		"title":       strings.TrimSpace(req.Title),
+		"content":     strings.TrimSpace(derefString(req.Content)),
+		"target_type": req.TargetType,
+		"status":      status,
+		"is_pinned":   boolToInt(req.IsPinned),
+	}
+	if status == statusPublished {
+		data["published_at"] = repo.NowString()
+	}
+	id, err := repo.CreateNotice(ctx, data)
+	if err != nil {
+		return nil, errInternal("公告创建失败")
+	}
+	return s.announcementByID(ctx, id)
+}
+
+// AdminUpdateAnnouncement 编辑公告内容；发布状态与发布时间由 publish 端点维护。
+func (s *Service) AdminUpdateAnnouncement(ctx context.Context, id int64, req notifications.AnnouncementUpdateRequest) (*notifications.Announcement, error) {
+	if err := requireAdmin(ctx); err != nil {
+		return nil, err
+	}
+	if fields := validateAnnouncement(req.Title, req.Content, req.TargetType, "", false); len(fields) > 0 {
+		return nil, errValidation(fields)
+	}
+	record, err := repo.GetNotice(ctx, id)
+	if err != nil {
+		return nil, errInternal("公告查询失败")
+	}
+	if record == nil {
+		return nil, errNotFound()
+	}
+	affected, err := repo.UpdateNotice(ctx, id, g.Map{
+		"title":       strings.TrimSpace(req.Title),
+		"content":     strings.TrimSpace(derefString(req.Content)),
+		"target_type": req.TargetType,
+		"is_pinned":   boolToInt(req.IsPinned),
+	})
+	if err != nil {
+		return nil, errInternal("公告更新失败")
+	}
+	if affected == 0 {
+		return nil, errNotFound()
+	}
+	return s.announcementByID(ctx, id)
+}
+
+// AdminPublishAnnouncement 发布或下线公告；重复动作幂等。
+func (s *Service) AdminPublishAnnouncement(ctx context.Context, id int64, action string) (*notifications.Announcement, error) {
+	if err := requireAdmin(ctx); err != nil {
+		return nil, err
+	}
+	action = strings.TrimSpace(action)
+	if action != "publish" && action != "offline" {
+		return nil, errValidation([]notifications.FieldError{
+			fieldError("action", "invalid", "action 只能是 publish/offline"),
+		})
+	}
+	record, err := repo.GetNotice(ctx, id)
+	if err != nil {
+		return nil, errInternal("公告查询失败")
+	}
+	if record == nil {
+		return nil, errNotFound()
+	}
+	if action == "publish" {
+		if record.Status != statusPublished {
+			data := g.Map{"status": statusPublished}
+			if strings.TrimSpace(record.PublishedAt) == "" {
+				data["published_at"] = repo.NowString()
+			}
+			if _, err = repo.UpdateNotice(ctx, id, data); err != nil {
+				return nil, errInternal("公告发布失败")
+			}
+		}
+	} else if record.Status != statusDraft {
+		if _, err = repo.UpdateNotice(ctx, id, g.Map{"status": statusDraft}); err != nil {
+			return nil, errInternal("公告下线失败")
+		}
+	}
+	return s.announcementByID(ctx, id)
+}
+
+func (s *Service) announcementByID(ctx context.Context, id int64) (*notifications.Announcement, error) {
+	record, err := repo.GetNotice(ctx, id)
+	if err != nil {
+		return nil, errInternal("公告查询失败")
+	}
+	if record == nil {
+		return nil, errNotFound()
+	}
+	item := announcementOf(*record)
+	return &item, nil
+}
+
+func validateAnnouncement(title string, content *string, targetType int, status string, checkStatus bool) []notifications.FieldError {
+	var fields []notifications.FieldError
+	title = strings.TrimSpace(title)
+	if count := utf8.RuneCountInString(title); count < 2 || count > 200 {
+		fields = append(fields, fieldError("title", "length", "标题需 2-200 字"))
+	}
+	if body := strings.TrimSpace(derefString(content)); utf8.RuneCountInString(body) > 5000 {
+		fields = append(fields, fieldError("content", "length", "正文最多 5000 字"))
+	}
+	if targetType < 1 || targetType > 3 {
+		fields = append(fields, fieldError("target_type", "invalid", "target_type 只能是 1-3"))
+	}
+	if checkStatus && status != statusDraft && status != statusPublished {
+		fields = append(fields, fieldError("status", "invalid", "status 只能是 draft/published"))
+	}
+	return fields
+}
+
+func announcementOf(record repo.Notice) notifications.Announcement {
+	item := notifications.Announcement{
+		ID:          record.ID,
+		Title:       record.Title,
+		TargetType:  record.TargetType,
+		Status:      record.Status,
+		IsPinned:    record.IsPinned == 1,
+		PublishedAt: optionalTime(record.PublishedAt),
+		CreatedAt:   formatTime(record.CreatedAt),
+		UpdatedAt:   formatTime(record.UpdatedAt),
+	}
+	if strings.TrimSpace(record.Content) != "" {
+		content := record.Content
+		item.Content = &content
+	}
+	return item
+}
+
+func derefString(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}
+
+func boolToInt(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
+}
+
 // Send 群发或定向发送：先写 notice，再按受众批量写 user_notice，单事务。
 //
 // audience.type=ids 超过 500、全量受众或未来定时发送时只返回 task_id 占位，

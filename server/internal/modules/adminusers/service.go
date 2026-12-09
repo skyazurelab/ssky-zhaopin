@@ -433,6 +433,32 @@ func (s *Service) UpdateRole(ctx context.Context, id int64, req apiu.RoleRequest
 	return s.GetRole(ctx, id)
 }
 
+// DeleteRole 删除自定义角色；内置角色与仍被账号使用的角色不可删除。
+func (s *Service) DeleteRole(ctx context.Context, id int64) error {
+	row, err := repo.GetRole(ctx, id)
+	if err != nil {
+		return resp.NewError(consts.CodeInternal, "角色查询失败")
+	}
+	if row == nil {
+		return resp.NewError(consts.CodeNotFound, "角色不存在")
+	}
+	if row.IsSystem == 1 {
+		return resp.NewError(consts.CodeConflict, "内置角色不可删除")
+	}
+	count, err := repo.RoleUserCount(ctx, id)
+	if err != nil {
+		return resp.NewError(consts.CodeInternal, "角色账号占用检查失败")
+	}
+	if count > 0 {
+		return resp.NewError(consts.CodeConflict, fmt.Sprintf("该角色下仍有 %d 个账号，请先调整账号角色", count))
+	}
+	if err := repo.DeleteRole(ctx, id); err != nil {
+		return resp.NewError(consts.CodeInternal, "角色删除失败")
+	}
+	permissionrepo.InvalidateCache(ctx)
+	return nil
+}
+
 // PermissionTree 返回后台权限树。
 func (s *Service) PermissionTree(ctx context.Context) (*apiu.PermissionTree, error) {
 	children := map[string][]consts.PermissionDef{}
@@ -630,16 +656,36 @@ func menuTree() []menuDef {
 			{ID: 23, Name: "投递管理", Path: "/recruit/applications", Sort: 30, Perm: consts.PermApplicationList},
 			{ID: 24, Name: "面试管理", Path: "/recruit/interviews", Sort: 40, Perm: consts.PermInterviewList},
 		}},
-		{ID: 3, Name: "企业管理", Path: "/companies", Icon: "building", Sort: 30, Perm: consts.PermCompanyList},
+		{ID: 3, Name: "企业管理", Path: "/recruit/companies", Icon: "building", Sort: 30, Perm: consts.PermCompanyList},
 		{ID: 4, Name: "内容运营", Path: "/content", Icon: "file-text", Sort: 40, Children: []menuDef{
 			{ID: 41, Name: "资讯管理", Path: "/content/articles", Sort: 10, Perm: consts.PermArticleRead},
 			{ID: 42, Name: "招聘会", Path: "/content/job-fairs", Sort: 20, Perm: consts.PermJobFairRead},
 			{ID: 43, Name: "内容审核", Path: "/content/moderation", Sort: 30, Perm: consts.PermModerationQueue},
+			{ID: 44, Name: "广告位", Path: "/content/banners", Sort: 40, Perm: consts.PermBannerList},
+			{ID: 45, Name: "直播管理", Path: "/content/live-rooms", Sort: 50, Perm: consts.PermLiveRoomRead},
+			{ID: 46, Name: "红包活动", Path: "/content/red-packets", Sort: 60, Perm: consts.PermRedPacketRead},
+			{ID: 47, Name: "公告管理", Path: "/content/announcements", Sort: 70, Perm: consts.PermNotice},
 		}},
-		{ID: 5, Name: "系统设置", Path: "/system", Icon: "settings", Sort: 50, Children: []menuDef{
+		{ID: 6, Name: "交易管理", Path: "/finance", Icon: "wallet", Sort: 50, Children: []menuDef{
+			{ID: 61, Name: "订单管理", Path: "/finance/orders", Sort: 10, Perm: consts.PermOrderList},
+			{ID: 62, Name: "发票管理", Path: "/finance/invoices", Sort: 20, Perm: consts.PermInvoiceList},
+			{ID: 63, Name: "套餐与订阅", Path: "/finance/plans", Sort: 30, Perm: consts.PermPackageList},
+		}},
+		{ID: 7, Name: "客户服务", Path: "/service", Icon: "chat-dot-round", Sort: 60, Children: []menuDef{
+			{ID: 71, Name: "意见反馈", Path: "/service/feedback", Sort: 10, Perm: consts.PermFeedbackList},
+			{ID: 72, Name: "举报投诉", Path: "/service/complaints", Sort: 20, Perm: consts.PermComplaintList},
+		}},
+		{ID: 5, Name: "系统设置", Path: "/system", Icon: "settings", Sort: 70, Children: []menuDef{
 			{ID: 51, Name: "账号管理", Path: "/system/users", Sort: 10, Perm: consts.PermAdminUserRead},
 			{ID: 52, Name: "角色权限", Path: "/system/roles", Sort: 20, Perm: consts.PermRoleRead},
-			{ID: 53, Name: "协议管理", Path: "/system/agreements", Sort: 30, Perm: consts.PermAgreementRead},
+			{ID: 53, Name: "协议管理", Path: "/content/agreements", Sort: 30, Perm: consts.PermAgreementRead},
+			{ID: 54, Name: "消息推送", Path: "/system/notifications", Sort: 40, Perm: consts.PermNotificationSend},
+			{ID: 55, Name: "通知模板", Path: "/system/notification-templates", Sort: 50, Perm: consts.PermNotificationTemplate},
+			{ID: 56, Name: "数据字典", Path: "/system/dictionaries", Sort: 60, Perm: consts.PermDictionary},
+			{ID: 57, Name: "参数设置", Path: "/system/settings", Sort: 70, Perm: consts.PermSetting},
+			{ID: 58, Name: "操作日志", Path: "/system/audit-logs", Sort: 80, Perm: consts.PermAuditLog},
+			{ID: 59, Name: "敏感词", Path: "/system/sensitive-words", Sort: 90, Perm: consts.PermSensitiveWordRead},
+			{ID: 60, Name: "文件库", Path: "/system/files", Sort: 95, Perm: consts.PermFileList},
 		}},
 	}
 }

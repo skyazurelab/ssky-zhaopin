@@ -56,7 +56,7 @@ func (h *handler) updateSettings(r *ghttp.Request) {
 
 // dashboard 处理 GET /admin/v1/dashboard。
 func (h *handler) dashboard(r *ghttp.Request) {
-	result, err := h.svc.Dashboard(r.Context())
+	result, err := h.svc.Dashboard(r.Context(), r.Get("days").Int())
 	if err != nil {
 		r.SetError(err)
 		return

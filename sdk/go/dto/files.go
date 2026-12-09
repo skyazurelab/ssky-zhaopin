@@ -63,6 +63,18 @@ type FileEnvelope struct {
 	Data *FileObject `json:"data,omitempty"`
 }
 
+type FilePage struct {
+	List     []FileObject `json:"list"`
+	Total    int          `json:"total"`
+	Page     int          `json:"page"`
+	PageSize int          `json:"page_size"`
+}
+
+type FilePageEnvelope struct {
+	Envelope
+	Data *FilePage `json:"data,omitempty"`
+}
+
 type PresignEnvelope struct {
 	Envelope
 	Data *PresignResult `json:"data,omitempty"`

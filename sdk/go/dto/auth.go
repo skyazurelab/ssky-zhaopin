@@ -74,6 +74,7 @@ type ImpersonationOperator struct {
 
 type ImpersonationResult struct {
 	AccessToken     string                   `json:"access_token"`
+	RefreshToken    string                   `json:"refresh_token"`
 	TokenType       string                   `json:"token_type"`
 	ExpiresIn       int                      `json:"expires_in"`
 	Scope           ImpersonationResultScope `json:"scope"`
@@ -104,6 +105,13 @@ type LoginResult struct {
 	User         UserSummary      `json:"user"`
 }
 
+type RefreshResult struct {
+	LoginResult
+	Readonly        bool       `json:"readonly,omitempty"`
+	ImpersonationID string     `json:"impersonation_id,omitempty"`
+	ExpiresAt       *time.Time `json:"expires_at,omitempty"`
+}
+
 type MeResult struct {
 	User        UserSummary   `json:"user"`
 	Tenant      TenantSummary `json:"tenant"`
@@ -119,6 +127,11 @@ type SmsCodeResult struct {
 type LoginEnvelope struct {
 	Envelope
 	Data *LoginResult `json:"data,omitempty"`
+}
+
+type RefreshEnvelope struct {
+	Envelope
+	Data *RefreshResult `json:"data,omitempty"`
 }
 
 type MeEnvelope struct {

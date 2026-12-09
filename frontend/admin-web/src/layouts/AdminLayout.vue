@@ -1,0 +1,323 @@
+﻿<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import {
+  ArrowDown,
+  Briefcase,
+  ChatDotRound,
+  DataBoard,
+  Document,
+  Expand,
+  Fold,
+  OfficeBuilding,
+  Setting,
+  Wallet
+} from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import { useSessionStore } from '@/stores/session'
+import { useMenuStore } from '@/stores/menu'
+import { useAppStore } from '@/stores/app'
+import { formatDateTime } from '@/utils/format'
+
+const session = useSessionStore()
+const menu = useMenuStore()
+const app = useAppStore()
+const route = useRoute()
+const router = useRouter()
+
+const state = computed(() => session.scopeState('admin'))
+const activePath = computed(() => (route.path.startsWith('/companies') ? '/recruit/companies' : route.path))
+
+const iconMap: Record<string, unknown> = {
+  dashboard: DataBoard,
+  briefcase: Briefcase,
+  building: OfficeBuilding,
+  'file-text': Document,
+  settings: Setting,
+  wallet: Wallet,
+  'chat-dot-round': ChatDotRound
+}
+
+const impersonationText = computed(() => {
+  if (!state.value.readonly) return ''
+  const expiry = state.value.impersonationExpiresAt
+  return expiry ? `平台代登录 · 只读会话，${formatDateTime(expiry)} 到期` : '平台代登录 · 只读会话'
+})
+
+const userInitial = computed(() => (state.value.user?.nickname || '未').slice(0, 1).toUpperCase())
+
+function onViewportResize() {
+  app.syncToViewport(window.innerWidth)
+}
+
+onMounted(() => {
+  menu.load()
+  app.syncToViewport(window.innerWidth)
+  window.addEventListener('resize', onViewportResize)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', onViewportResize)
+})
+
+async function logout() {
+  await session.logout('admin')
+  menu.reset()
+  ElMessage.success('已退出登录')
+  router.push({ name: 'login' })
+}
+</script>
+
+<template>
+  <el-container class="app-shell">
+    <el-aside :width="app.collapsed ? '64px' : 'var(--app-sidebar-width)'" class="sidebar">
+      <div class="brand">
+        <span class="logo">招</span>
+        <span v-if="!app.collapsed" class="brand-text">招聘运营后台</span>
+      </div>
+      <el-scrollbar>
+        <el-menu
+          :default-active="activePath"
+          :collapse="app.collapsed"
+          :collapse-transition="false"
+          router
+          background-color="transparent"
+          class="sidebar-menu"
+        >
+          <template v-for="item in menu.items" :key="item.id">
+            <el-sub-menu v-if="item.children.length" :index="item.path">
+              <template #title>
+                <el-icon v-if="item.icon"><component :is="iconMap[item.icon] || Document" /></el-icon>
+                <span>{{ item.name }}</span>
+              </template>
+              <el-menu-item v-for="child in item.children" :key="child.id" :index="child.path">
+                {{ child.name }}
+              </el-menu-item>
+            </el-sub-menu>
+            <el-menu-item v-else :index="item.path">
+              <el-icon v-if="item.icon"><component :is="iconMap[item.icon] || Document" /></el-icon>
+              <template #title>{{ item.name }}</template>
+            </el-menu-item>
+          </template>
+        </el-menu>
+        <el-empty v-if="menu.loaded && !menu.items.length" description="当前账号无可用菜单" :image-size="60" />
+      </el-scrollbar>
+    </el-aside>
+
+    <el-container>
+      <el-header class="topbar">
+        <div class="left">
+          <el-button text :icon="app.collapsed ? Expand : Fold" @click="app.toggle()" />
+          <span class="current">{{ route.meta.title || '' }}</span>
+          <el-tag v-if="state.tenant" size="small" type="info" effect="plain">{{ state.tenant.name }}</el-tag>
+          <el-tag v-if="menu.source === 'fallback'" size="small" type="warning" effect="plain">菜单降级</el-tag>
+        </div>
+        <el-dropdown trigger="click">
+          <span class="user">
+            <span class="avatar">{{ userInitial }}</span>
+            <span class="user-name">{{ state.user?.nickname || '未登录' }}</span>
+            <el-icon><ArrowDown /></el-icon>
+          </span>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item disabled>{{ state.roles.join('、') || '无角色' }}</el-dropdown-item>
+              <el-dropdown-item divided @click="logout">退出登录</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+      </el-header>
+
+      <div v-if="impersonationText" class="readonly-banner">
+        <el-icon><Document /></el-icon>
+        {{ impersonationText }}
+        <el-button size="small" text @click="logout">退出代登录</el-button>
+      </div>
+
+      <el-main class="main">
+        <RouterView v-slot="{ Component }">
+          <component :is="Component" />
+        </RouterView>
+      </el-main>
+    </el-container>
+  </el-container>
+</template>
+
+<style scoped>
+.app-shell {
+  height: 100%;
+}
+
+.sidebar {
+  background: linear-gradient(180deg, #101b2d 0%, #0d1526 100%);
+  color: #c7d2e4;
+  transition: width 0.2s ease;
+  overflow: hidden;
+  box-shadow: 2px 0 10px rgba(15, 23, 42, 0.06);
+  z-index: 10;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: var(--app-header-height);
+  padding: 0 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex: none;
+}
+
+.logo {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 9px;
+  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  box-shadow: 0 2px 5px rgba(37, 99, 235, 0.28);
+}
+
+.brand-text {
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  letter-spacing: 0.3px;
+  color: #f1f5fb;
+}
+
+.sidebar-menu {
+  border-right: none;
+  padding: 8px 0;
+  --el-menu-text-color: #aebbd1;
+  --el-menu-hover-bg-color: rgba(255, 255, 255, 0.08);
+  --el-menu-active-color: #ffffff;
+  --el-menu-bg-color: transparent;
+}
+
+.sidebar-menu :deep(.el-menu-item),
+.sidebar-menu :deep(.el-sub-menu__title) {
+  height: 42px;
+  line-height: 42px;
+  position: relative;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+/* 展开态做成圆角胶囊，折叠态保持 Element 默认居中布局 */
+.sidebar-menu:not(.el-menu--collapse) :deep(.el-menu-item),
+.sidebar-menu:not(.el-menu--collapse) :deep(.el-sub-menu__title) {
+  margin: 2px 10px;
+  border-radius: var(--app-radius);
+}
+
+/* 折叠态：内缩成圆角方块，避免整列铺满色块 */
+.sidebar-menu.el-menu--collapse :deep(.el-menu-item) {
+  margin: 2px 8px;
+  padding: 0 !important;
+  border-radius: var(--app-radius);
+  justify-content: center;
+}
+
+/* 折叠态下子菜单折叠成图标时，用底色标示其下存在激活项 */
+.sidebar-menu.el-menu--collapse :deep(.el-sub-menu.is-active > .el-sub-menu__title) {
+  background: rgba(37, 99, 235, 0.22);
+  border-radius: var(--app-radius);
+  color: #fff;
+  margin: 2px 8px;
+  padding: 0 !important;
+  justify-content: center;
+}
+
+.sidebar-menu :deep(.el-menu-item:hover),
+.sidebar-menu :deep(.el-sub-menu__title:hover) {
+  color: #fff;
+}
+
+.sidebar-menu :deep(.el-menu-item.is-active) {
+  background: linear-gradient(90deg, rgba(37, 99, 235, 0.45) 0%, rgba(37, 99, 235, 0.16) 100%);
+  color: #fff;
+  font-weight: 600;
+}
+
+.sidebar-menu :deep(.el-menu-item.is-active)::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 16px;
+  border-radius: 0 3px 3px 0;
+  background: #60a5fa;
+}
+
+.topbar {
+  height: var(--app-header-height);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #fff;
+  border-bottom: 1px solid var(--app-border);
+  padding: 0 20px;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+}
+
+.left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.current {
+  font-weight: 600;
+  font-size: 15px;
+  color: var(--app-text);
+}
+
+.user {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  color: var(--app-text-sub);
+  padding: 4px 8px 4px 4px;
+  border-radius: 999px;
+  transition: background 0.15s ease;
+  outline: none;
+}
+
+.user:hover {
+  background: #f1f5fb;
+}
+
+.avatar {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.user-name {
+  font-size: 13px;
+  font-weight: 500;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.main {
+  padding: 0;
+  overflow: auto;
+}
+</style>
+

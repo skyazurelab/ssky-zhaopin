@@ -231,6 +231,7 @@ func (s *Service) List(ctx context.Context, f ListFilter) (*jobposts.ListResult,
 		WithTotal:      f.WithTotal,
 	})
 	if err != nil {
+		g.Log().Errorf(ctx, "jobpost list: %v", err)
 		return nil, resp.NewError(consts.CodeInternal, "职位列表查询失败")
 	}
 	summaries, err := s.summaries(ctx, jobs)

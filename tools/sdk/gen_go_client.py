@@ -178,7 +178,20 @@ def response_type(types: Types, op: dict, stem: str, hint: str) -> tuple[str, st
     return "", "void"
 
 
-def query_line(field: str, key: str, go_type: str, optional: bool) -> str:
+def schema_zero(schema: dict, stem: str) -> str:
+    """可选查询参数的零值字面量：字符串（含字符串枚举）用 ""，其余用 0。"""
+    schema, _ = deref(schema, stem)
+    declared = schema.get("type")
+    names = declared if isinstance(declared, list) else ([declared] if declared else [])
+    if "string" in names:
+        return '""'
+    values = [v for v in schema.get("enum") or [] if v is not None]
+    if values and all(isinstance(v, str) for v in values):
+        return '""'
+    return "0"
+
+
+def query_line(field: str, key: str, go_type: str, optional: bool, zero: str) -> str:
     expr = f'query["{key}"] = '
     if not optional:
         return "\t" + expr + field
@@ -186,7 +199,7 @@ def query_line(field: str, key: str, go_type: str, optional: bool) -> str:
         return f"\tif {field} != nil {{\n\t\t{expr}*{field}\n\t}}"
     if go_type.startswith("[]"):
         return f"\tif len({field}) > 0 {{\n\t\t{expr}{field}\n\t}}"
-    return f'\tif {field} != "" {{\n\t\t{expr}{field}\n\t}}'
+    return f"\tif {field} != {zero} {{\n\t\t{expr}{field}\n\t}}"
 
 
 def build_op(types: Types, stem: str, route: str, method: str, op: dict, imports: set[str], skipped: list[str]) -> str:
@@ -289,7 +302,8 @@ def build_op(types: Types, stem: str, route: str, method: str, op: dict, imports
                 go_type = "*" + go_type
             elif optional and go_type == "time.Time":
                 go_type = "*time.Time"
-            body.append(query_line(receiver + field, param["name"], go_type, optional))
+            body.append(query_line(receiver + field, param["name"], go_type, optional,
+                                   schema_zero(param.get("schema") or {}, stem)))
         query_expr = "query"
     else:
         query_expr = "nil"

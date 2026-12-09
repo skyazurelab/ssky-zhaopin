@@ -21,6 +21,7 @@ import (
 	"recruit/server/internal/consts"
 	"recruit/server/internal/model"
 	authmodule "recruit/server/internal/modules/auth"
+	permissionrepo "recruit/server/internal/repository/permission"
 	repo "recruit/server/internal/repository/platform"
 	resp "recruit/server/internal/response"
 	"recruit/server/internal/secretbox"
@@ -2042,4 +2043,78 @@ func (s *Service) VerifyWechatURL(ctx context.Context, signature, timestamp, non
 // HandleWechatMessage 处理微信消息推送；当前仅验签并即时确认，业务处理异步化留待消息中心。
 func (s *Service) HandleWechatMessage(ctx context.Context, signature, timestamp, nonce string) error {
 	return s.checkWechatSignature(ctx, signature, timestamp, nonce)
+}
+
+type platformMenuDef struct {
+	ID   int64
+	Name string
+	Path string
+	Icon string
+	Perm string
+	Sort int
+}
+
+// platformMenuTree 是平台控制台菜单，与前端 PLATFORM_MENU 保持同一口径。
+func platformMenuTree() []platformMenuDef {
+	return []platformMenuDef{
+		{ID: 101, Name: "租户管理", Path: "/platform/tenants", Icon: "office-building", Perm: consts.PermPlatformTenant, Sort: 10},
+		{ID: 102, Name: "套餐模板", Path: "/platform/packages", Icon: "box", Perm: consts.PermPlatformPackage, Sort: 20},
+		{ID: 103, Name: "平台审计", Path: "/platform/audit-logs", Icon: "document", Perm: consts.PermPlatformAuditLog, Sort: 30},
+	}
+}
+
+// Menus 返回当前平台账号可见的菜单；口径与 /admin/v1/menus 一致：
+// 权限码来自角色 permission_json，平台引导账号（role_id=0）视为全部可见。
+func (s *Service) Menus(ctx context.Context) (*apip.MenuList, error) {
+	principal, ok := authn.PrincipalFrom(ctx)
+	if !ok {
+		return nil, resp.NewError(consts.CodeUnauthorized, "unauthorized")
+	}
+	allowed := map[string]bool{}
+	if principal.Scope == consts.ScopePlatform {
+		if id, parseErr := strconv.ParseInt(strings.TrimSpace(principal.Subject), 10, 64); parseErr == nil && id > 0 {
+			codes, resolved, err := permissionrepo.CodesForPrincipal(ctx, id, true)
+			if err != nil {
+				return nil, resp.NewError(consts.CodeInternal, "权限解析失败")
+			}
+			if !resolved {
+				bootstrap, bootstrapErr := permissionrepo.IsBootstrapRole(ctx, id)
+				if bootstrapErr != nil {
+					return nil, resp.NewError(consts.CodeInternal, "权限解析失败")
+				}
+				if !bootstrap {
+					return &apip.MenuList{List: []apip.MenuItem{}}, nil
+				}
+				codes = []string{"*"}
+			}
+			for _, code := range codes {
+				allowed[code] = true
+			}
+		}
+	}
+	if allowed["*"] {
+		for _, def := range consts.PermissionCatalog {
+			if def.Scope == consts.ScopePlatform {
+				allowed[def.Code] = true
+			}
+		}
+	}
+	list := make([]apip.MenuItem, 0, len(platformMenuTree()))
+	for _, def := range platformMenuTree() {
+		if def.Perm != "" && !allowed[def.Perm] {
+			continue
+		}
+		icon := def.Icon
+		permission := def.Perm
+		list = append(list, apip.MenuItem{
+			ID:         def.ID,
+			Name:       def.Name,
+			Path:       def.Path,
+			Icon:       &icon,
+			Sort:       def.Sort,
+			Permission: &permission,
+			Children:   []apip.MenuItem{},
+		})
+	}
+	return &apip.MenuList{List: list}, nil
 }

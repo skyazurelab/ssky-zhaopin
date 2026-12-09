@@ -43,14 +43,33 @@ func main() {
 
 	// 未命中路由也返回统一信封与 trace_id。
 	s.BindStatusHandler(http.StatusNotFound, func(r *ghttp.Request) {
+		// handler 已写出业务信封时（如资源不存在）不再追加，否则响应体会出现两段 JSON。
+		if r.Response.BufferLength() > 0 {
+			return
+		}
 		resp.Fail(r, consts.CodeNotFound, "not found")
 	})
 	s.BindStatusHandler(http.StatusMethodNotAllowed, func(r *ghttp.Request) {
+		if r.Response.BufferLength() > 0 {
+			return
+		}
 		resp.Write(r, http.StatusMethodNotAllowed, consts.CodeBadRequest, "method not allowed", nil)
 	})
 
 	if err := jobs.RegisterTenantLifecycle(context.Background()); err != nil {
 		g.Log().Fatalf(context.Background(), "register tenant lifecycle jobs: %v", err)
+	}
+	if err := jobs.RegisterSubscriptionReminder(context.Background()); err != nil {
+		g.Log().Fatalf(context.Background(), "register subscription reminder job: %v", err)
+	}
+	if err := jobs.RegisterQuotaUsageCollector(context.Background()); err != nil {
+		g.Log().Fatalf(context.Background(), "register package quota usage job: %v", err)
+	}
+	if err := jobs.RegisterPurgeJob(context.Background()); err != nil {
+		g.Log().Fatalf(context.Background(), "register job post purge job: %v", err)
+	}
+	if err := jobs.RegisterSubscriptionExpiry(context.Background()); err != nil {
+		g.Log().Fatalf(context.Background(), "register subscription expiry job: %v", err)
 	}
 
 	s.Run()

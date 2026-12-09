@@ -1,6 +1,6 @@
 // 由 tools/sdk/gen_ts.py 生成，请勿手改。
 import type { Client } from './client';
-import type { Broadcast, Notification, NotificationChannel, NotificationListResult, NotificationSendRequest, NotificationTemplate, NotificationTemplateUpdateRequest, NotificationType } from './types';
+import type { Announcement, AnnouncementCreateRequest, AnnouncementPublishRequest, AnnouncementStatus, AnnouncementTargetType, AnnouncementUpdateRequest, Broadcast, Notification, NotificationChannel, NotificationListResult, NotificationSendRequest, NotificationTemplate, NotificationTemplateUpdateRequest, NotificationType } from './types';
 
 export interface ApiListNotificationsArgs {
   query?: {
@@ -141,4 +141,49 @@ export interface AdminSaveNotificationTemplateArgs {
 
 export function adminSaveNotificationTemplate(client: Client, args: AdminSaveNotificationTemplateArgs): Promise<NotificationTemplate> {
   return client.request("PUT", `/admin/v1/notification-templates/${args.code}`, { body: args.body });
+}
+
+export interface AdminListAnnouncementsArgs {
+  query?: {
+    status?: AnnouncementStatus;
+    target_type?: AnnouncementTargetType;
+    keyword?: string;
+    page?: number;
+    page_size?: number;
+  };
+}
+
+export function adminListAnnouncements(client: Client, args: AdminListAnnouncementsArgs = {}): Promise<{
+  list: Announcement[];
+  total: number;
+  page: number;
+  page_size: number;
+}> {
+  return client.request("GET", `/admin/v1/announcements`, { query: args.query });
+}
+
+export interface AdminCreateAnnouncementArgs {
+  body: AnnouncementCreateRequest;
+}
+
+export function adminCreateAnnouncement(client: Client, args: AdminCreateAnnouncementArgs): Promise<Announcement> {
+  return client.request("POST", `/admin/v1/announcements`, { body: args.body });
+}
+
+export interface AdminUpdateAnnouncementArgs {
+  id: number;
+  body: AnnouncementUpdateRequest;
+}
+
+export function adminUpdateAnnouncement(client: Client, args: AdminUpdateAnnouncementArgs): Promise<Announcement> {
+  return client.request("PUT", `/admin/v1/announcements/${args.id}`, { body: args.body });
+}
+
+export interface AdminPublishAnnouncementArgs {
+  id: number;
+  body: AnnouncementPublishRequest;
+}
+
+export function adminPublishAnnouncement(client: Client, args: AdminPublishAnnouncementArgs): Promise<Announcement> {
+  return client.request("POST", `/admin/v1/announcements/${args.id}/publish`, { body: args.body });
 }

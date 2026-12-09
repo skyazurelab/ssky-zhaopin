@@ -50,6 +50,7 @@ const (
 	PermSubscription                = "subscription"
 	PermSubscriptionList            = "subscription.list"
 	PermSubscriptionCancel          = "subscription.cancel"
+	PermSubscriptionRenew           = "subscription.renew"
 	PermJobFair                     = "job_fair"
 	PermJobFairList                 = "job_fair.list"
 	PermJobFairUpdate               = "job_fair.update"
@@ -72,6 +73,8 @@ const (
 	PermNotice                      = "notice"
 	PermNoticeCreate                = "notice.create"
 	PermNoticePublish               = "notice.publish"
+	PermNoticeRead                  = "notice.read"
+	PermNoticeUpdate                = "notice.update"
 	PermNotification                = "notification"
 	PermNotificationSend            = "notification.send"
 	PermNotificationTemplate        = "notification.template"
@@ -105,6 +108,8 @@ const (
 	PermAuditLog                    = "audit_log"
 	PermFile                        = "file"
 	PermFileUpload                  = "file.upload"
+	PermFileList                    = "file.list"
+	PermFileDelete                  = "file.delete"
 	PermTask                        = "task"
 	PermTaskView                    = "task.view"
 	PermCompanyDashboard            = "company_dashboard"
@@ -176,6 +181,7 @@ const (
 	PermAgreementDelete             = "agreement.delete"
 	PermAdminUserRead               = "admin_user.read"
 	PermRoleRead                    = "role.read"
+	PermRoleDelete                  = "role.delete"
 	PermLiveRoomRead                = "live_room.read"
 	PermLiveRoomCreate              = "live_room.create"
 	PermLiveRoomUpdate              = "live_room.update"
@@ -183,6 +189,8 @@ const (
 	PermRedPacketCreate             = "red_packet.create"
 	PermRedPacketUpdate             = "red_packet.update"
 	PermDistributionRead            = "distribution.read"
+	PermCNotice                     = "c_notice"
+	PermCNoticeRead                 = "c_notice.read"
 )
 
 // PermissionScopes 记录每个权限码所属端：admin / company / platform。
@@ -233,6 +241,7 @@ var PermissionScopes = map[string]string{
 	PermSubscription:                "admin",
 	PermSubscriptionList:            "admin",
 	PermSubscriptionCancel:          "admin",
+	PermSubscriptionRenew:           "admin",
 	PermJobFair:                     "admin",
 	PermJobFairList:                 "admin",
 	PermJobFairUpdate:               "admin",
@@ -255,6 +264,8 @@ var PermissionScopes = map[string]string{
 	PermNotice:                      "admin",
 	PermNoticeCreate:                "admin",
 	PermNoticePublish:               "admin",
+	PermNoticeRead:                  "admin",
+	PermNoticeUpdate:                "admin",
 	PermNotification:                "admin",
 	PermNotificationSend:            "admin",
 	PermNotificationTemplate:        "admin",
@@ -288,6 +299,8 @@ var PermissionScopes = map[string]string{
 	PermAuditLog:                    "admin",
 	PermFile:                        "admin",
 	PermFileUpload:                  "admin",
+	PermFileList:                    "admin",
+	PermFileDelete:                  "admin",
 	PermTask:                        "admin",
 	PermTaskView:                    "admin",
 	PermCompanyDashboard:            "company",
@@ -359,6 +372,7 @@ var PermissionScopes = map[string]string{
 	PermAgreementDelete:             "admin",
 	PermAdminUserRead:               "admin",
 	PermRoleRead:                    "admin",
+	PermRoleDelete:                  "admin",
 	PermLiveRoomRead:                "admin",
 	PermLiveRoomCreate:              "admin",
 	PermLiveRoomUpdate:              "admin",
@@ -366,6 +380,8 @@ var PermissionScopes = map[string]string{
 	PermRedPacketCreate:             "admin",
 	PermRedPacketUpdate:             "admin",
 	PermDistributionRead:            "admin",
+	PermCNotice:                     "company",
+	PermCNoticeRead:                 "company",
 }
 
 // PermissionCodes 是全部合法权限码，按字典序排列。
@@ -415,6 +431,8 @@ var PermissionCodes = []string{
 	"c_job_post.refresh",
 	"c_job_post.submit",
 	"c_job_post.update",
+	"c_notice",
+	"c_notice.read",
 	"c_order",
 	"c_order.cancel",
 	"c_order.create",
@@ -451,6 +469,8 @@ var PermissionCodes = []string{
 	"feedback.list",
 	"feedback.reply",
 	"file",
+	"file.delete",
+	"file.list",
 	"file.upload",
 	"interview",
 	"interview.list",
@@ -488,6 +508,8 @@ var PermissionCodes = []string{
 	"notice",
 	"notice.create",
 	"notice.publish",
+	"notice.read",
+	"notice.update",
 	"notification",
 	"notification.send",
 	"notification.template",
@@ -529,6 +551,7 @@ var PermissionCodes = []string{
 	"resume.view",
 	"role",
 	"role.create",
+	"role.delete",
 	"role.read",
 	"role.update",
 	"sensitive_word",
@@ -542,6 +565,7 @@ var PermissionCodes = []string{
 	"subscription",
 	"subscription.cancel",
 	"subscription.list",
+	"subscription.renew",
 	"task",
 	"task.view",
 	"user",
@@ -591,6 +615,7 @@ var PermissionCatalog = []PermissionDef{
 	{Code: "order", Name: "订单管理", Type: "menu", Parent: "", Scope: "admin", Sort: 70},
 	{Code: "c_invoice", Name: "发票", Type: "menu", Parent: "", Scope: "company", Sort: 75},
 	{Code: "invoice", Name: "发票管理", Type: "menu", Parent: "", Scope: "admin", Sort: 75},
+	{Code: "c_notice", Name: "消息中心", Type: "menu", Parent: "", Scope: "company", Sort: 80},
 	{Code: "package", Name: "套餐管理", Type: "menu", Parent: "", Scope: "admin", Sort: 80},
 	{Code: "subscription", Name: "订阅管理", Type: "menu", Parent: "", Scope: "admin", Sort: 85},
 	{Code: "job_fair", Name: "招聘会", Type: "menu", Parent: "", Scope: "admin", Sort: 90},
@@ -647,6 +672,7 @@ var PermissionCatalog = []PermissionDef{
 	{Code: "c_job_post.close", Name: "关闭职位", Type: "action", Parent: "c_job_post", Scope: "company", Sort: 44},
 	{Code: "c_job_post.refresh", Name: "刷新职位", Type: "action", Parent: "c_job_post", Scope: "company", Sort: 45},
 	{Code: "c_job_post.delete", Name: "删除职位", Type: "action", Parent: "c_job_post", Scope: "company", Sort: 46},
+	{Code: "c_notice.read", Name: "查看消息", Type: "action", Parent: "c_notice", Scope: "company", Sort: 81},
 	{Code: "c_order.create", Name: "下单", Type: "action", Parent: "c_order", Scope: "company", Sort: 71},
 	{Code: "c_order.pay", Name: "支付", Type: "action", Parent: "c_order", Scope: "company", Sort: 72},
 	{Code: "c_order.cancel", Name: "取消订单", Type: "action", Parent: "c_order", Scope: "company", Sort: 73},
@@ -671,6 +697,8 @@ var PermissionCatalog = []PermissionDef{
 	{Code: "feedback.list", Name: "反馈列表", Type: "action", Parent: "feedback", Scope: "admin", Sort: 136},
 	{Code: "feedback.reply", Name: "回复反馈", Type: "action", Parent: "feedback", Scope: "admin", Sort: 137},
 	{Code: "file.upload", Name: "文件上传", Type: "action", Parent: "file", Scope: "admin", Sort: 170},
+	{Code: "file.list", Name: "文件列表", Type: "action", Parent: "file", Scope: "admin", Sort: 172},
+	{Code: "file.delete", Name: "删除文件", Type: "action", Parent: "file", Scope: "admin", Sort: 173},
 	{Code: "interview.list", Name: "面试列表", Type: "action", Parent: "interview", Scope: "admin", Sort: 66},
 	{Code: "invoice.list", Name: "发票列表", Type: "action", Parent: "invoice", Scope: "admin", Sort: 76},
 	{Code: "invoice.issue", Name: "开票", Type: "action", Parent: "invoice", Scope: "admin", Sort: 77},
@@ -699,6 +727,8 @@ var PermissionCatalog = []PermissionDef{
 	{Code: "moderation.read", Name: "审核记录查看", Type: "action", Parent: "moderation", Scope: "admin", Sort: 129},
 	{Code: "notice.create", Name: "新增公告", Type: "action", Parent: "notice", Scope: "admin", Sort: 116},
 	{Code: "notice.publish", Name: "发布公告", Type: "action", Parent: "notice", Scope: "admin", Sort: 117},
+	{Code: "notice.read", Name: "公告列表", Type: "action", Parent: "notice", Scope: "admin", Sort: 118},
+	{Code: "notice.update", Name: "编辑公告", Type: "action", Parent: "notice", Scope: "admin", Sort: 119},
 	{Code: "notification.send", Name: "发送通知或广播", Type: "action", Parent: "notification", Scope: "admin", Sort: 121},
 	{Code: "notification.template", Name: "通知模板", Type: "action", Parent: "notification", Scope: "admin", Sort: 122},
 	{Code: "order.list", Name: "订单列表", Type: "action", Parent: "order", Scope: "admin", Sort: 71},
@@ -729,6 +759,7 @@ var PermissionCatalog = []PermissionDef{
 	{Code: "role.create", Name: "新增角色", Type: "action", Parent: "role", Scope: "admin", Sort: 161},
 	{Code: "role.update", Name: "编辑角色", Type: "action", Parent: "role", Scope: "admin", Sort: 162},
 	{Code: "menu.view", Name: "菜单配置", Type: "action", Parent: "role", Scope: "admin", Sort: 163},
+	{Code: "role.delete", Name: "删除角色", Type: "action", Parent: "role", Scope: "admin", Sort: 164},
 	{Code: "sensitive_word.read", Name: "敏感词列表", Type: "action", Parent: "sensitive_word", Scope: "admin", Sort: 130},
 	{Code: "sensitive_word.create", Name: "新增敏感词", Type: "action", Parent: "sensitive_word", Scope: "admin", Sort: 131},
 	{Code: "sensitive_word.update", Name: "编辑敏感词", Type: "action", Parent: "sensitive_word", Scope: "admin", Sort: 132},
@@ -737,6 +768,7 @@ var PermissionCatalog = []PermissionDef{
 	{Code: "setting.update", Name: "修改设置", Type: "action", Parent: "setting", Scope: "admin", Sort: 151},
 	{Code: "subscription.list", Name: "订阅列表", Type: "action", Parent: "subscription", Scope: "admin", Sort: 86},
 	{Code: "subscription.cancel", Name: "取消订阅", Type: "action", Parent: "subscription", Scope: "admin", Sort: 87},
+	{Code: "subscription.renew", Name: "代企业续费", Type: "action", Parent: "subscription", Scope: "admin", Sort: 88},
 	{Code: "task.view", Name: "异步任务详情", Type: "action", Parent: "task", Scope: "admin", Sort: 171},
 	{Code: "user.list", Name: "求职者列表", Type: "action", Parent: "user", Scope: "admin", Sort: 41},
 	{Code: "user.view", Name: "求职者详情", Type: "action", Parent: "user", Scope: "admin", Sort: 42},

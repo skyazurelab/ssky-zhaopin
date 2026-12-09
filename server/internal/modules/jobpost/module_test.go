@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +25,7 @@ import (
 	tenantrepo "recruit/server/internal/repository/tenant"
 	tenantctx "recruit/server/internal/tenant"
 	"recruit/server/internal/testkit"
+	"recruit/server/internal/testkit/dbtest"
 	"recruit/server/internal/trace"
 )
 
@@ -76,12 +76,8 @@ func newEnv(t *testing.T) *testEnv {
 	t.Helper()
 	t.Setenv("RECRUIT_JWT_SECRET", testSecret)
 
-	path := filepath.Join(t.TempDir(), "jobpost.db")
-	db, err := gdb.New(gdb.ConfigNode{Type: "sqlite", Link: fmt.Sprintf("sqlite::@file(%s)", path)})
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	db := dbtest.Open(t)
+
 	seedSchema(t, db)
 	seedFixtures(t, db)
 	testkit.SeedAdminPermission(t, db)
@@ -105,7 +101,7 @@ func newEnv(t *testing.T) *testEnv {
 		)
 		bootstrap.Build(group)
 	})
-	if err = s.Start(); err != nil {
+	if err := s.Start(); err != nil {
 		t.Fatalf("start server: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Shutdown() })
@@ -256,12 +252,8 @@ func seedSchema(t *testing.T, db gdb.DB) {
 			updated_at TEXT NOT NULL DEFAULT ''
 		)`,
 	}
-	ctx := context.Background()
-	for _, statement := range statements {
-		if _, err := db.Exec(ctx, statement); err != nil {
-			t.Fatalf("create table: %v\n%s", err, statement)
-		}
-	}
+	dbtest.ApplySchema(t, db, statements...)
+
 }
 
 func seedFixtures(t *testing.T, db gdb.DB) {
@@ -274,8 +266,8 @@ func seedFixtures(t *testing.T, db gdb.DB) {
 		{"company", g.Map{"id": 10, "tenant_id": 1, "status": "active", "name": "Acme 科技", "short_name": "Acme", "industry_id": 5, "scale": "100-499 人", "province_code": "310000", "city_code": "310100", "district_code": "310115"}},
 		{"company", g.Map{"id": 20, "tenant_id": 2, "status": "active", "name": "Beta 科技", "short_name": "Beta", "city_code": "310100"}},
 		{"company", g.Map{"id": 30, "tenant_id": 1, "status": "disabled", "name": "停用企业", "short_name": "停用", "city_code": "310100"}},
-		{"company_user", g.Map{"id": 100, "tenant_id": 1, "company_id": 10, "username": "acme", "realname": "张招聘", "mobile": "13800001111", "status": "active"}},
-		{"company_user", g.Map{"id": 200, "tenant_id": 2, "company_id": 20, "username": "beta", "realname": "李招聘", "mobile": "13900002222", "status": "active"}},
+		{"company_user", g.Map{"id": 100, "tenant_id": 1, "company_id": 10, "username": "acme", "password_hash": "", "realname": "张招聘", "mobile": "13800001111", "status": "active"}},
+		{"company_user", g.Map{"id": 200, "tenant_id": 2, "company_id": 20, "username": "beta", "password_hash": "", "realname": "李招聘", "mobile": "13900002222", "status": "active"}},
 		{"company_auth", g.Map{"tenant_id": 1, "company_id": 10, "status": "approved"}},
 		{"job_category", g.Map{"id": 33, "parent_id": 30, "name": "后端开发"}},
 		{"industry", g.Map{"id": 5, "name": "互联网"}},
@@ -478,13 +470,13 @@ func TestPublicListAndDetailAreAnonymous(t *testing.T) {
 		t.Fatalf("seed favorite: %v", err)
 	}
 	if _, err := env.db.Model("job_apply").Ctx(context.Background()).Data(g.Map{
-		"tenant_id": 1, "job_id": published, "user_id": 501, "status": "submitted",
+		"tenant_id": 1, "job_id": published, "company_id": 10, "user_id": 501, "resume_id": 900, "status": "submitted",
 		"created_at": now, "updated_at": now,
 	}).Insert(); err != nil {
 		t.Fatalf("seed application: %v", err)
 	}
 	if _, err := env.db.Model("job_apply").Ctx(context.Background()).Data(g.Map{
-		"tenant_id": 1, "job_id": published, "user_id": 501, "status": "viewed",
+		"tenant_id": 1, "job_id": published, "company_id": 10, "user_id": 501, "resume_id": 901, "status": "viewed",
 		"created_at": "2099-01-01 00:00:00", "updated_at": "2099-01-01 00:00:00",
 	}).Insert(); err != nil {
 		t.Fatalf("seed latest application: %v", err)
@@ -750,7 +742,7 @@ func TestRefreshIdempotency(t *testing.T) {
 	companyToken := env.token(1, "100", consts.ScopeCompany)
 
 	jobID := env.insertJob(1, 10, "published", "需要刷新的职位")
-	old := time.Now().UTC().Add(-48 * time.Hour).Format("2006-01-02 15:04:05")
+	old := dbtest.TimeValue(t, time.Now().UTC().Add(-48*time.Hour).Format("2006-01-02 15:04:05"))
 	if _, err := env.db.Model("job").Unscoped().Ctx(context.Background()).Data(g.Map{
 		"refreshed_at": old,
 		"published_at": old,
@@ -938,7 +930,7 @@ func TestJobRefreshQuotaEnforced(t *testing.T) {
 	}
 	first := env.insertJob(1, 10, "published", "刷新额度职位 1")
 	second := env.insertJob(1, 10, "published", "刷新额度职位 2")
-	old := time.Now().UTC().Add(-48 * time.Hour).Format("2006-01-02 15:04:05")
+	old := dbtest.TimeValue(t, time.Now().UTC().Add(-48*time.Hour).Format("2006-01-02 15:04:05"))
 	if _, err := env.db.Model("job").Unscoped().Ctx(context.Background()).Data(g.Map{
 		"refreshed_at": old,
 		"updated_at":   old,

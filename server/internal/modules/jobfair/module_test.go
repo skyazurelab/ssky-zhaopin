@@ -3,15 +3,16 @@ package jobfair_test
 import (
 	"bytes"
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
-	"path/filepath"
+	"recruit/server/internal/testkit/dbtest"
+	"strings"
 	"testing"
 	"time"
 
-	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/net/ghttp"
@@ -66,12 +67,7 @@ func newEnv(t *testing.T) *testEnv {
 	t.Helper()
 	t.Setenv("RECRUIT_JWT_SECRET", testSecret)
 
-	path := filepath.Join(t.TempDir(), "jobfair.db")
-	db, err := gdb.New(gdb.ConfigNode{Type: "sqlite", Link: fmt.Sprintf("sqlite::@file(%s)", path)})
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	db := dbtest.Open(t)
 	seedSchema(t, db)
 	seedFixtures(t, db)
 	testkit.SeedAdminPermission(t, db)
@@ -95,7 +91,7 @@ func newEnv(t *testing.T) *testEnv {
 		)
 		bootstrap.Build(group)
 	})
-	if err = s.Start(); err != nil {
+	if err := s.Start(); err != nil {
 		t.Fatalf("start server: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Shutdown() })
@@ -171,11 +167,7 @@ func seedSchema(t *testing.T, db gdb.DB) {
 			title TEXT NOT NULL DEFAULT ''
 		)`,
 	}
-	for _, ddl := range ddls {
-		if _, err := db.Exec(context.Background(), ddl); err != nil {
-			t.Fatalf("create schema: %v", err)
-		}
-	}
+	dbtest.ApplySchema(t, db, ddls...)
 }
 
 func seedFixtures(t *testing.T, db gdb.DB) {
@@ -262,6 +254,31 @@ func (e *testEnv) do(method, path, tenant, token string, body any) (*http.Respon
 		}
 	}
 	return response, env
+}
+
+func (e *testEnv) raw(method, path, tenant, token string) (*http.Response, []byte) {
+	e.t.Helper()
+	req, err := http.NewRequest(method, e.base+path, nil)
+	if err != nil {
+		e.t.Fatalf("new raw request: %v", err)
+	}
+	if tenant != "" {
+		req.Header.Set("X-Tenant", tenant)
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	client := &http.Client{Timeout: 15 * time.Second}
+	response, err := client.Do(req)
+	if err != nil {
+		e.t.Fatalf("do raw request: %v", err)
+	}
+	defer response.Body.Close()
+	payload, err := io.ReadAll(response.Body)
+	if err != nil {
+		e.t.Fatalf("read raw body: %v", err)
+	}
+	return response, payload
 }
 
 func decodeData[T any](t *testing.T, env envelope) T {
@@ -526,5 +543,96 @@ func TestAdminCRUDAndSignups(t *testing.T) {
 	res, _ = env.do("GET", "/admin/v1/job-fairs", "tenant-a", "", nil)
 	if res.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("missing token should be 401, got %d", res.StatusCode)
+	}
+}
+
+func TestExportSignupsCSVMatchesList(t *testing.T) {
+	env := newEnv(t)
+	admin := env.token(1, "1", consts.ScopeAdmin)
+	ctx := context.Background()
+	for _, row := range []g.Map{
+		{"id": 20, "tenant_id": 1, "target_type": "job_fair", "target_id": 1, "user_id": 0, "name": "李雷", "phone": "13600136000", "status": "pending", "source": "app", "created_at": "2026-11-12 02:00:00", "updated_at": "2026-11-12 02:00:00"},
+		{"id": 21, "tenant_id": 1, "target_type": "job_fair", "target_id": 1, "user_id": 0, "name": "韩梅梅", "phone": "13500135000", "status": "checked_in", "source": "app", "created_at": "2026-11-12 03:00:00", "updated_at": "2026-11-12 03:00:00"},
+	} {
+		if _, err := env.db.Model("event_signup").Ctx(ctx).Unscoped().Data(row).Insert(); err != nil {
+			t.Fatalf("seed export signup: %v", err)
+		}
+	}
+
+	_, body := env.do("GET", "/admin/v1/job-fairs/1/signups", "tenant-a", admin, nil)
+	page := decodeData[apijf.SignupPage](t, body)
+	if page.Total != 3 {
+		t.Fatalf("list total before export = %d, want 3", page.Total)
+	}
+
+	res, payload := env.raw("GET", "/admin/v1/job-fairs/1/signups/export", "tenant-a", admin)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("export status = %d, body = %s", res.StatusCode, payload)
+	}
+	if contentType := res.Header.Get("Content-Type"); !strings.HasPrefix(contentType, "text/csv") {
+		t.Fatalf("export content type = %q, want text/csv", contentType)
+	}
+	disposition := res.Header.Get("Content-Disposition")
+	if !strings.Contains(disposition, "attachment;") || !strings.Contains(disposition, ".csv") {
+		t.Fatalf("export content disposition = %q", disposition)
+	}
+
+	trimmed := bytes.TrimPrefix(payload, []byte("\xEF\xBB\xBF"))
+	records, err := csv.NewReader(bytes.NewReader(trimmed)).ReadAll()
+	if err != nil {
+		t.Fatalf("parse csv: %v\n%s", err, payload)
+	}
+	wantHeader := []string{"报名ID", "姓名", "手机号", "状态", "来源", "简历ID", "公司", "意向岗位", "备注", "报名时间"}
+	if len(records) == 0 || strings.Join(records[0], ",") != strings.Join(wantHeader, ",") {
+		t.Fatalf("csv header = %v, want %v", records[0], wantHeader)
+	}
+	if got := len(records) - 1; got != page.Total {
+		t.Fatalf("csv rows = %d, list total = %d", got, page.Total)
+	}
+	if records[1][1] != "韩梅梅" || records[1][3] != "checked_in" || records[1][4] != "user" {
+		t.Fatalf("csv first row = %v, want newest signup", records[1])
+	}
+	if records[1][9] != "2026-11-12 11:00:00" {
+		t.Fatalf("csv created_at = %q, want CST formatted", records[1][9])
+	}
+
+	_, body = env.do("GET", "/admin/v1/job-fairs/6/signups?source=admin", "tenant-a", admin, nil)
+	sourcePage := decodeData[apijf.SignupPage](t, body)
+	_, payload = env.raw("GET", "/admin/v1/job-fairs/6/signups/export?source=admin", "tenant-a", admin)
+	records, err = csv.NewReader(bytes.NewReader(bytes.TrimPrefix(payload, []byte("\xEF\xBB\xBF")))).ReadAll()
+	if err != nil {
+		t.Fatalf("parse filtered csv: %v", err)
+	}
+	if got := len(records) - 1; got != sourcePage.Total || got != 1 {
+		t.Fatalf("filtered csv rows = %d, list total = %d", got, sourcePage.Total)
+	}
+	if records[1][4] != "admin" || records[1][1] != "占位者" {
+		t.Fatalf("filtered csv row = %v", records[1])
+	}
+
+	res, payload = env.raw("GET", "/admin/v1/job-fairs/2/signups/export", "tenant-a", admin)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("empty export status = %d", res.StatusCode)
+	}
+	records, err = csv.NewReader(bytes.NewReader(bytes.TrimPrefix(payload, []byte("\xEF\xBB\xBF")))).ReadAll()
+	if err != nil {
+		t.Fatalf("parse empty csv: %v", err)
+	}
+	if len(records) != 1 {
+		t.Fatalf("empty export should only have header, got %v", records)
+	}
+
+	res, body = env.do("GET", "/admin/v1/job-fairs/1/signups/export?status=bogus", "tenant-a", admin, nil)
+	if res.StatusCode != http.StatusUnprocessableEntity || !fieldSet(t, body)["status"] {
+		t.Fatalf("invalid status export = %d %+v, want 422 status", res.StatusCode, body)
+	}
+	res, _ = env.raw("GET", "/admin/v1/job-fairs/9999/signups/export", "tenant-a", admin)
+	if res.StatusCode != http.StatusNotFound {
+		t.Fatalf("missing fair export = %d, want 404", res.StatusCode)
+	}
+	app := env.token(1, "501", consts.ScopeApp)
+	res, _ = env.raw("GET", "/admin/v1/job-fairs/1/signups/export", "tenant-a", app)
+	if res.StatusCode != http.StatusForbidden {
+		t.Fatalf("app scope export = %d, want 403", res.StatusCode)
 	}
 }

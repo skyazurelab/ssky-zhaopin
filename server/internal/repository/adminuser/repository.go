@@ -12,6 +12,7 @@ import (
 
 	"recruit/server/internal/model"
 	tenantrepo "recruit/server/internal/repository/tenant"
+	tenantctx "recruit/server/internal/tenant"
 )
 
 const timeLayout = "2006-01-02 15:04:05"
@@ -277,6 +278,33 @@ func UpdateRole(ctx context.Context, id int64, data map[string]any) error {
 	data["updated_at"] = time.Now().UTC().Format(timeLayout)
 	_, err := tenantrepo.Update(ctx, "admin_role", data, "id", id)
 	return err
+}
+
+// RoleUserCount 统计仍绑定该角色的账号数（主角色 role_id 或关联表任一命中）。
+func RoleUserCount(ctx context.Context, roleID int64) (int, error) {
+	clause := "(role_id = ? OR id IN (SELECT admin_user_id FROM admin_user_role WHERE role_id = ?))"
+	count, err := tenantrepo.Model(ctx, "admin_user").Unscoped().Where(clause, roleID, roleID).Count()
+	if err != nil {
+		if missingTable(err) || missingColumn(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	return count, nil
+}
+
+// DeleteRole 在同一事务里删除角色与其账号关联记录。
+func DeleteRole(ctx context.Context, id int64) error {
+	tenantID := tenantctx.ID(ctx)
+	return tenantrepo.DB().Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
+		if _, err := tx.Model("admin_user_role").Ctx(ctx).
+			Where("tenant_id", tenantID).Where("role_id", id).Delete(); err != nil && !missingTable(err) {
+			return err
+		}
+		_, err := tx.Model("admin_role").Ctx(ctx).
+			Where("tenant_id", tenantID).Where("id", id).Delete()
+		return err
+	})
 }
 
 // RoleUserCounts 统计每个角色的账号数（含 role_id 主角色回落）。

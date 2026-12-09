@@ -41,6 +41,12 @@ type refreshPayload struct {
 	// RVer 是签发时的 refresh 世代。改密只需递增世代即可让旧 token 全部失效，
 	// 不必扫描并删除全部 refresh key（Redis 下 KEYS 代价极高）。
 	RVer int `json:"rver"`
+	// 以下字段仅代登录只读会话使用：刷新时必须沿用同样的只读声明，
+	// 且总时长受 Deadline（Unix 秒）限制，刷新不会延长会话。
+	ActBy    int64  `json:"act_by,omitempty"`
+	Imp      string `json:"imp,omitempty"`
+	Readonly bool   `json:"readonly,omitempty"`
+	Deadline int64  `json:"deadline,omitempty"`
 }
 
 // issuedTokens 是一次签发的结果。
@@ -138,14 +144,22 @@ func (s *tokenStore) IssuePair(ctx context.Context, scope string, subject int64,
 	}, nil
 }
 
-// IssueImpersonation 签发代登录会话的 access token。
-// 代登录不下发 refresh token：票据一次性，过期后由平台重新签发，避免只读会话被刷新成长期凭证。
-func (s *tokenStore) IssueImpersonation(ctx context.Context, scope string, subject int64, ver int, permVer int64, actBy int64, imp string) (*issuedTokens, error) {
+// IssueImpersonation 签发代登录只读会话的 access + refresh token。
+// refresh 只允许在 deadline 前轮换，且每次签发的 access 不超过剩余时长，
+// 因此刷新能让标签页重载后继续使用，但不会把只读会话变成长期凭证。
+func (s *tokenStore) IssueImpersonation(ctx context.Context, scope string, subject int64, ver int, permVer int64, actBy int64, imp string, deadline time.Time) (*issuedTokens, error) {
 	tenantID := tenantctx.ID(ctx)
 	if tenantID <= 0 {
 		return nil, errors.New("tenant context missing")
 	}
 	ttl := accessTTL(ctx)
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		return nil, ErrInvalidRefreshToken
+	}
+	if remaining < ttl {
+		ttl = remaining
+	}
 	expiresAt := time.Now().Add(ttl)
 	jti, err := randomHex(16)
 	if err != nil {
@@ -156,8 +170,35 @@ func (s *tokenStore) IssueImpersonation(ctx context.Context, scope string, subje
 	if err != nil {
 		return nil, err
 	}
+
+	refresh, err := randomToken(refreshTokenBytes)
+	if err != nil {
+		return nil, err
+	}
+	rver, err := s.state.RefreshVersion(ctx, scope, subject)
+	if err != nil {
+		return nil, err
+	}
+	payload, err := json.Marshal(refreshPayload{
+		TenantID: tenantID,
+		Scope:    scope,
+		Subject:  subject,
+		Ver:      ver,
+		RVer:     rver,
+		ActBy:    actBy,
+		Imp:      imp,
+		Readonly: true,
+		Deadline: deadline.Unix(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err = s.cache.Set(ctx, refreshKey(ctx, refresh), payload, remaining); err != nil {
+		return nil, fmt.Errorf("%w: store refresh token: %v", session.ErrStateUnavailable, err)
+	}
 	return &issuedTokens{
 		Access:    access,
+		Refresh:   refresh,
 		ExpiresIn: int(ttl.Seconds()),
 		JTI:       jti,
 		ExpiresAt: expiresAt,

@@ -129,3 +129,8 @@ type BrowseHistoryListResult struct {
 type BrowseHistoryClearResult struct {
 	Deleted int `json:"deleted"`
 }
+
+// BrowseHistoryRecordRequest 是记录浏览的请求体，对应 BrowseHistoryRecordRequest schema。
+type BrowseHistoryRecordRequest struct {
+	JobID int64 `json:"job_id"`
+}

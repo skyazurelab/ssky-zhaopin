@@ -7,12 +7,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path/filepath"
+	"recruit/server/internal/testkit/dbtest"
 	"strings"
 	"testing"
 	"time"
 
-	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/net/ghttp"
@@ -171,12 +170,7 @@ func newEnv(t *testing.T) *testEnv {
 	t.Helper()
 	t.Setenv("RECRUIT_JWT_SECRET", testSecret)
 
-	path := filepath.Join(t.TempDir(), "activity.db")
-	db, err := gdb.New(gdb.ConfigNode{Type: "sqlite", Link: fmt.Sprintf("sqlite::@file(%s)", path)})
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	db := dbtest.Open(t)
 	seedSchema(t, db)
 	seedFixtures(t, db)
 	testkit.SeedAdminPermission(t, db)
@@ -200,7 +194,7 @@ func newEnv(t *testing.T) *testEnv {
 		)
 		bootstrap.Build(group)
 	})
-	if err = s.Start(); err != nil {
+	if err := s.Start(); err != nil {
 		t.Fatalf("start server: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Shutdown() })
@@ -390,11 +384,7 @@ func seedSchema(t *testing.T, db gdb.DB) {
 			mobile TEXT NOT NULL DEFAULT ''
 		)`,
 	}
-	for _, ddl := range ddls {
-		if _, err := db.Exec(context.Background(), ddl); err != nil {
-			t.Fatalf("create table: %v\n%s", err, ddl)
-		}
-	}
+	dbtest.ApplySchema(t, db, ddls...)
 }
 func seedFixtures(t *testing.T, db gdb.DB) {
 	t.Helper()
@@ -408,11 +398,11 @@ func seedFixtures(t *testing.T, db gdb.DB) {
 	}
 
 	insert("live_room",
-		g.Map{"id": 11, "tenant_id": 1, "title": "大厂技术岗专场", "host_name": "招聘运营", "cover_url": "https://cdn.example.com/live/11.jpg", "content": "技术岗专场", "stream_name": "s-11", "start_at": "2026-12-05 11:00:00", "end_at": "2026-12-05 13:00:00", "live_status": "scheduled", "status": "enabled"},
-		g.Map{"id": 12, "tenant_id": 1, "title": "正在进行", "host_name": "主播A", "stream_name": "s-12", "start_at": "2026-12-09 11:00:00", "end_at": "2026-12-09 13:00:00", "live_status": "live", "status": "enabled", "view_count": 120},
-		g.Map{"id": 13, "tenant_id": 1, "title": "已结束回放", "host_name": "主播B", "stream_name": "s-13", "start_at": "2026-11-01 11:00:00", "end_at": "2026-11-01 13:00:00", "live_status": "ended", "status": "enabled", "playback_url": "https://cdn.example.com/live/13.m3u8"},
-		g.Map{"id": 14, "tenant_id": 1, "title": "已取消", "stream_name": "s-14", "live_status": "cancelled", "status": "enabled"},
-		g.Map{"id": 15, "tenant_id": 2, "title": "B 租户直播", "stream_name": "s-15", "live_status": "scheduled", "status": "enabled", "start_at": "2026-12-06 11:00:00", "end_at": "2026-12-06 13:00:00"},
+		g.Map{"id": 11, "tenant_id": 1, "host_user_id": 1001, "title": "大厂技术岗专场", "host_name": "招聘运营", "cover_url": "https://cdn.example.com/live/11.jpg", "content": "技术岗专场", "stream_name": "s-11", "start_at": "2026-12-05 11:00:00", "end_at": "2026-12-05 13:00:00", "live_status": "scheduled", "status": "enabled"},
+		g.Map{"id": 12, "tenant_id": 1, "host_user_id": 1001, "title": "正在进行", "host_name": "主播A", "stream_name": "s-12", "start_at": "2026-12-09 11:00:00", "end_at": "2026-12-09 13:00:00", "live_status": "live", "status": "enabled", "view_count": 120},
+		g.Map{"id": 13, "tenant_id": 1, "host_user_id": 1001, "title": "已结束回放", "host_name": "主播B", "stream_name": "s-13", "start_at": "2026-11-01 11:00:00", "end_at": "2026-11-01 13:00:00", "live_status": "ended", "status": "enabled", "playback_url": "https://cdn.example.com/live/13.m3u8"},
+		g.Map{"id": 14, "tenant_id": 1, "host_user_id": 1001, "title": "已取消", "stream_name": "s-14", "live_status": "cancelled", "status": "enabled"},
+		g.Map{"id": 15, "tenant_id": 2, "host_user_id": 1001, "title": "B 租户直播", "stream_name": "s-15", "live_status": "scheduled", "status": "enabled", "start_at": "2026-12-06 11:00:00", "end_at": "2026-12-06 13:00:00"},
 	)
 	insert("live_room_job",
 		g.Map{"tenant_id": 1, "live_room_id": 11, "job_id": 9001, "sort": 0},

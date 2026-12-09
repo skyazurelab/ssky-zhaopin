@@ -7,12 +7,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path/filepath"
+	"recruit/server/internal/testkit/dbtest"
 	"strings"
 	"testing"
 	"time"
 
-	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/net/ghttp"
@@ -69,12 +68,7 @@ func newEnv(t *testing.T) *testEnv {
 	t.Helper()
 	t.Setenv("RECRUIT_JWT_SECRET", testSecret)
 
-	path := filepath.Join(t.TempDir(), "company.db")
-	db, err := gdb.New(gdb.ConfigNode{Type: "sqlite", Link: fmt.Sprintf("sqlite::@file(%s)", path)})
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	db := dbtest.Open(t)
 	seedSchema(t, db)
 	seedFixtures(t, db)
 	testkit.SeedAdminPermission(t, db)
@@ -98,7 +92,7 @@ func newEnv(t *testing.T) *testEnv {
 		)
 		bootstrap.Build(group)
 	})
-	if err = s.Start(); err != nil {
+	if err := s.Start(); err != nil {
 		t.Fatalf("start server: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Shutdown() })
@@ -343,12 +337,7 @@ func seedSchema(t *testing.T, db gdb.DB) {
 			updated_at TEXT NOT NULL
 		)`,
 	}
-	ctx := context.Background()
-	for _, statement := range statements {
-		if _, err := db.Exec(ctx, statement); err != nil {
-			t.Fatalf("create company table: %v\n%s", err, statement)
-		}
-	}
+	dbtest.ApplySchema(t, db, statements...)
 }
 
 func seedFixtures(t *testing.T, db gdb.DB) {
@@ -366,9 +355,9 @@ func seedFixtures(t *testing.T, db gdb.DB) {
 	insert("industry", g.Map{"id": 2, "name": "智能制造", "sort": 2, "status": "enabled"})
 	insert("region", g.Map{"code": "310100", "name": "上海", "level": 2, "province_code": "310000", "city_code": "310100", "status": "enabled"})
 
-	insert("file", g.Map{"id": 501, "tenant_id": 1, "purpose": "logo", "url": "https://cdn.example.com/501.jpg", "created_at": seededAt, "updated_at": seededAt})
-	insert("file", g.Map{"id": 502, "tenant_id": 1, "purpose": "job_image", "url": "https://cdn.example.com/502.jpg", "created_at": seededAt, "updated_at": seededAt})
-	insert("file", g.Map{"id": 503, "tenant_id": 1, "purpose": "job_image", "url": "https://cdn.example.com/503.jpg", "created_at": seededAt, "updated_at": seededAt})
+	insert("file", g.Map{"id": 501, "tenant_id": 1, "object_key": "test/501.jpg", "purpose": "logo", "url": "https://cdn.example.com/501.jpg", "created_at": seededAt, "updated_at": seededAt})
+	insert("file", g.Map{"id": 502, "tenant_id": 1, "object_key": "test/502.jpg", "purpose": "job_image", "url": "https://cdn.example.com/502.jpg", "created_at": seededAt, "updated_at": seededAt})
+	insert("file", g.Map{"id": 503, "tenant_id": 1, "object_key": "test/503.jpg", "purpose": "job_image", "url": "https://cdn.example.com/503.jpg", "created_at": seededAt, "updated_at": seededAt})
 
 	companyRows := []g.Map{
 		{"id": 10, "tenant_id": 1, "status": "active", "owner_user_id": 1101, "name": "Acme 科技", "short_name": "Acme", "industry_id": 1, "scale": "100_499", "financing_stage": "series_b", "province_code": "310000", "city_code": "310100", "district_code": "310115", "address": "张江路 88 号", "longitude": 121.5, "latitude": 31.2, "description": "专注招聘数字化", "benefit_tags": `["五险一金","弹性工作"]`, "created_at": seededAt, "updated_at": seededAt},
@@ -381,11 +370,11 @@ func seedFixtures(t *testing.T, db gdb.DB) {
 	}
 
 	userRows := []g.Map{
-		{"id": 1101, "tenant_id": 1, "company_id": 10, "username": "owner_a", "mobile": "13800000001", "realname": "主账号A", "is_owner": 1, "status": "active", "token_version": 1, "created_at": seededAt, "updated_at": seededAt},
-		{"id": 1102, "tenant_id": 1, "company_id": 10, "username": "staff_a", "mobile": "13800000002", "realname": "员工A", "is_owner": 0, "status": "active", "token_version": 1, "created_at": seededAt, "updated_at": seededAt},
-		{"id": 1103, "tenant_id": 1, "company_id": 11, "username": "owner_b", "mobile": "13800000003", "realname": "主账号B", "is_owner": 1, "status": "active", "token_version": 1, "created_at": seededAt, "updated_at": seededAt},
-		{"id": 1104, "tenant_id": 1, "company_id": 12, "username": "owner_d", "mobile": "13800000004", "realname": "主账号D", "is_owner": 1, "status": "active", "token_version": 1, "created_at": seededAt, "updated_at": seededAt},
-		{"id": 2101, "tenant_id": 2, "company_id": 20, "username": "owner_c", "mobile": "13900000001", "realname": "主账号C", "is_owner": 1, "status": "active", "token_version": 1, "created_at": seededAt, "updated_at": seededAt},
+		{"id": 1101, "password_hash": "", "tenant_id": 1, "company_id": 10, "username": "owner_a", "mobile": "13800000001", "realname": "主账号A", "is_owner": 1, "status": "active", "token_version": 1, "created_at": seededAt, "updated_at": seededAt},
+		{"id": 1102, "password_hash": "", "tenant_id": 1, "company_id": 10, "username": "staff_a", "mobile": "13800000002", "realname": "员工A", "is_owner": 0, "status": "active", "token_version": 1, "created_at": seededAt, "updated_at": seededAt},
+		{"id": 1103, "password_hash": "", "tenant_id": 1, "company_id": 11, "username": "owner_b", "mobile": "13800000003", "realname": "主账号B", "is_owner": 1, "status": "active", "token_version": 1, "created_at": seededAt, "updated_at": seededAt},
+		{"id": 1104, "password_hash": "", "tenant_id": 1, "company_id": 12, "username": "owner_d", "mobile": "13800000004", "realname": "主账号D", "is_owner": 1, "status": "active", "token_version": 1, "created_at": seededAt, "updated_at": seededAt},
+		{"id": 2101, "password_hash": "", "tenant_id": 2, "company_id": 20, "username": "owner_c", "mobile": "13900000001", "realname": "主账号C", "is_owner": 1, "status": "active", "token_version": 1, "created_at": seededAt, "updated_at": seededAt},
 	}
 	for _, row := range userRows {
 		insert("company_user", row)

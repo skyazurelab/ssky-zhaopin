@@ -198,7 +198,7 @@ paths:
       tags: [租户后台招聘会]
       operationId: adminListJobFairSignups
       summary: 报名名单
-      description: 按报名时间倒序；可导出为任务，不在本接口直接返回文件。
+      description: 按报名时间倒序；导出全部名单走 `GET /admin/v1/job-fairs/{id}/signups/export`，筛选条件一致。
       parameters:
         - $ref: './components.yaml#/components/parameters/IdPath'
         - name: status
@@ -218,6 +218,41 @@ paths:
         '403': { $ref: './components.yaml#/components/responses/Forbidden' }
         '404': { $ref: './components.yaml#/components/responses/NotFound' }
       x-permission: job_fair.read
+
+  /admin/v1/job-fairs/{id}/signups/export:
+    get:
+      tags: [租户后台招聘会]
+      operationId: adminExportJobFairSignups
+      summary: 导出报名名单（CSV）
+      description: |
+        按列表相同的 `status` / `source` / `keyword` 条件导出全部报名记录，不分页。
+        响应为 UTF-8（含 BOM）编码的 CSV，`Content-Disposition` 声明下载文件名。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/JobFairSignupStatus' }
+        - name: source
+          in: query
+          schema: { type: string, enum: [user, admin] }
+        - name: keyword
+          in: query
+          description: 姓名或手机号
+          schema: { type: string, maxLength: 30 }
+      responses:
+        '200':
+          description: CSV 文件流
+          headers:
+            Content-Disposition:
+              schema: { type: string }
+              description: attachment; filename="job-fair-{id}-signups-{yyyymmdd}.csv"
+          content:
+            text/csv:
+              schema: { type: string }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
+      x-permission: job_fair.export
 components:
   schemas:
     JobFairType:

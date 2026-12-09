@@ -10,12 +10,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
+	"recruit/server/internal/testkit/dbtest"
 	"strings"
 	"testing"
 	"time"
 
-	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/net/ghttp"
@@ -80,6 +81,39 @@ type subscription struct {
 	} `json:"quota"`
 }
 
+type adminSubscription struct {
+	ID          int64  `json:"id"`
+	CompanyID   int64  `json:"company_id"`
+	CompanyName string `json:"company_name"`
+	PackageID   int64  `json:"package_id"`
+	PackageName string `json:"package_name"`
+	Status      string `json:"status"`
+	StartAt     string `json:"start_at"`
+	EndAt       string `json:"end_at"`
+	DaysLeft    int    `json:"days_left"`
+	Quota       struct {
+		JobPost    quotaUsage `json:"job_post"`
+		ResumeView quotaUsage `json:"resume_view"`
+		Boost      quotaUsage `json:"boost"`
+		Member     quotaUsage `json:"member"`
+	} `json:"quota"`
+}
+
+type adminSubscriptionPage struct {
+	List  []adminSubscription `json:"list"`
+	Total int                 `json:"total"`
+}
+
+type adminSubscriptionAction struct {
+	ID     int64  `json:"id"`
+	Status string `json:"status"`
+}
+
+type adminPackageOrderResult struct {
+	Order        orderItem         `json:"order"`
+	Subscription adminSubscription `json:"subscription"`
+}
+
 type orderItem struct {
 	ID           int64   `json:"id"`
 	OrderNo      string  `json:"order_no"`
@@ -91,6 +125,7 @@ type orderItem struct {
 	PayableCent  int64   `json:"payable_cent"`
 	PaidCent     *int64  `json:"paid_cent"`
 	Channel      *string `json:"channel"`
+	CompanyID    int64   `json:"company_id"`
 	ExpiresAt    *string `json:"expires_at"`
 	Package      *struct {
 		PackageID int64 `json:"package_id"`
@@ -159,12 +194,7 @@ func newEnv(t *testing.T) *testEnv {
 	t.Setenv("RECRUIT_JWT_SECRET", testSecret)
 	t.Setenv("RECRUIT_PAY_SECRET", paySecret)
 
-	path := filepath.Join(t.TempDir(), "order.db")
-	db, err := gdb.New(gdb.ConfigNode{Type: "sqlite", Link: fmt.Sprintf("sqlite::@file(%s)", path)})
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	db := dbtest.Open(t)
 	seedSchema(t, db)
 	seedFixtures(t, db)
 	testkit.SeedAdminPermission(t, db)
@@ -188,7 +218,7 @@ func newEnv(t *testing.T) *testEnv {
 		)
 		bootstrap.Build(group)
 	})
-	if err = s.Start(); err != nil {
+	if err := s.Start(); err != nil {
 		t.Fatalf("start server: %v", err)
 	}
 	t.Cleanup(func() { _ = s.Shutdown() })
@@ -376,11 +406,7 @@ func seedSchema(t *testing.T, db gdb.DB) {
 		)`,
 		`CREATE UNIQUE INDEX uk_invoice_order ON invoice_order (tenant_id, payment_order_id)`,
 	}
-	for _, ddl := range ddls {
-		if _, err := db.Exec(context.Background(), ddl); err != nil {
-			t.Fatalf("create schema: %v\n%s", err, ddl)
-		}
-	}
+	dbtest.ApplySchema(t, db, ddls...)
 }
 
 func seedFixtures(t *testing.T, db gdb.DB) {
@@ -394,10 +420,10 @@ func seedFixtures(t *testing.T, db gdb.DB) {
 		{"package", g.Map{"id": 4, "name": "专业版 90 天", "code": "pro_90", "price_cent": 25900, "duration_days": 90, "job_post_limit": 60, "resume_view_limit": 800, "boost_count": 12, "member_limit": 15, "status": "enabled"}},
 		{"company", g.Map{"id": 12, "tenant_id": 1, "name": "星辰科技有限公司", "status": "active"}},
 		{"company", g.Map{"id": 22, "tenant_id": 2, "name": "远山贸易有限公司", "status": "active"}},
-		{"company_user", g.Map{"id": 900, "tenant_id": 1, "company_id": 12, "username": "hr", "is_owner": 1, "status": "active"}},
-		{"company_user", g.Map{"id": 902, "tenant_id": 1, "company_id": 12, "username": "hr-sub", "is_owner": 0, "status": "active"}},
-		{"company_user", g.Map{"id": 903, "tenant_id": 1, "company_id": 12, "username": "hr-off", "is_owner": 0, "status": "disabled"}},
-		{"company_user", g.Map{"id": 901, "tenant_id": 2, "company_id": 22, "username": "hr2", "is_owner": 1, "status": "active"}},
+		{"company_user", g.Map{"id": 900, "password_hash": "", "mobile": "139000000900", "tenant_id": 1, "company_id": 12, "username": "hr", "is_owner": 1, "status": "active"}},
+		{"company_user", g.Map{"id": 902, "password_hash": "", "mobile": "139000000902", "tenant_id": 1, "company_id": 12, "username": "hr-sub", "is_owner": 0, "status": "active"}},
+		{"company_user", g.Map{"id": 903, "password_hash": "", "mobile": "139000000903", "tenant_id": 1, "company_id": 12, "username": "hr-off", "is_owner": 0, "status": "disabled"}},
+		{"company_user", g.Map{"id": 901, "password_hash": "", "mobile": "139000000901", "tenant_id": 2, "company_id": 22, "username": "hr2", "is_owner": 1, "status": "active"}},
 		{"job", g.Map{"id": 9001, "tenant_id": 1, "company_id": 12, "title": "Go 后端工程师", "status": "published"}},
 		{"job", g.Map{"id": 9002, "tenant_id": 2, "company_id": 22, "title": "外贸业务员", "status": "published"}},
 	}
@@ -578,6 +604,271 @@ func TestPackagesAndSubscription(t *testing.T) {
 	res, _ = e.do(http.MethodGet, "/company/v1/packages", "tenant-a", appToken, nil)
 	if res.StatusCode != http.StatusForbidden {
 		t.Fatalf("app scope should be 403, got %d", res.StatusCode)
+	}
+}
+
+func TestAdminListPackagesAndSubscriptions(t *testing.T) {
+	e := newEnv(t)
+	adminToken := e.token(1, "1", consts.ScopeAdmin)
+
+	res, env := e.do(http.MethodGet, "/admin/v1/packages", "tenant-a", adminToken, nil)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("admin packages status=%d msg=%s", res.StatusCode, env.Msg)
+	}
+	list := decodeData[packageList](t, env)
+	if len(list.List) != 2 || list.List[0].ID != 3 {
+		t.Fatalf("unexpected admin packages %+v", list.List)
+	}
+	if list.List[0].Quota.JobPostLimit == nil || *list.List[0].Quota.JobPostLimit != 20 {
+		t.Fatalf("admin package quota = %+v", list.List[0].Quota)
+	}
+
+	if _, err := e.db.Model("company_package_order").Unscoped().Ctx(context.Background()).Data(g.Map{
+		"tenant_id":         1,
+		"company_id":        12,
+		"package_id":        3,
+		"status":            "active",
+		"start_at":          "2026-01-01 00:00:00",
+		"end_at":            "2026-12-31 23:59:59",
+		"job_post_limit":    20,
+		"job_post_used":     5,
+		"resume_view_limit": 100,
+		"resume_view_used":  30,
+		"boost_limit":       3,
+		"boost_used":        1,
+	}).Insert(); err != nil {
+		t.Fatalf("seed subscription: %v", err)
+	}
+
+	res, env = e.do(http.MethodGet, "/admin/v1/subscriptions", "tenant-a", adminToken, nil)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("admin subscriptions status=%d msg=%s", res.StatusCode, env.Msg)
+	}
+	subs := decodeData[adminSubscriptionPage](t, env)
+	if subs.Total != 1 || len(subs.List) != 1 {
+		t.Fatalf("unexpected subscriptions total=%d list=%+v", subs.Total, subs.List)
+	}
+	sub := subs.List[0]
+	if sub.CompanyID != 12 || sub.PackageID != 3 || sub.Status != "active" {
+		t.Fatalf("unexpected subscription %+v", sub)
+	}
+	if sub.CompanyName == "" {
+		t.Fatalf("subscription missing company_name %+v", sub)
+	}
+	if sub.Quota.JobPost.Used != 5 || sub.Quota.ResumeView.Used != 30 {
+		t.Fatalf("subscription quota usage %+v", sub.Quota)
+	}
+
+	companyToken := e.token(1, "900", consts.ScopeCompany)
+	res, _ = e.do(http.MethodGet, "/admin/v1/packages", "tenant-a", companyToken, nil)
+	if res.StatusCode != http.StatusForbidden {
+		t.Fatalf("company scope should be 403, got %d", res.StatusCode)
+	}
+}
+
+func TestAdminSubscriptionsDeriveExpiredFromEndAt(t *testing.T) {
+	e := newEnv(t)
+	adminToken := e.token(1, "1", consts.ScopeAdmin)
+
+	insert := func(endAt string) int64 {
+		id, err := e.db.Model("company_package_order").Unscoped().Ctx(context.Background()).Data(g.Map{
+			"tenant_id":      1,
+			"company_id":     12,
+			"package_id":     3,
+			"status":         "active",
+			"start_at":       "2025-01-01 00:00:00",
+			"end_at":         endAt,
+			"job_post_limit": 20,
+		}).InsertAndGetId()
+		if err != nil {
+			t.Fatalf("seed subscription: %v", err)
+		}
+		return id
+	}
+	expiredID := insert("2020-01-01 00:00:00")
+	activeID := insert("2099-01-01 00:00:00")
+
+	res, env := e.do(http.MethodGet, "/admin/v1/subscriptions", "tenant-a", adminToken, nil)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("admin subscriptions status=%d msg=%s", res.StatusCode, env.Msg)
+	}
+	subs := decodeData[adminSubscriptionPage](t, env)
+	if subs.Total != 2 {
+		t.Fatalf("unexpected subscriptions total=%d list=%+v", subs.Total, subs.List)
+	}
+	statuses := map[int64]string{}
+	for _, sub := range subs.List {
+		statuses[sub.ID] = sub.Status
+	}
+	if statuses[expiredID] != "expired" {
+		t.Fatalf("expired-by-end_at subscription status=%q, want expired", statuses[expiredID])
+	}
+	if statuses[activeID] != "active" {
+		t.Fatalf("running subscription status=%q, want active", statuses[activeID])
+	}
+
+	res, env = e.do(http.MethodGet, "/admin/v1/subscriptions?status=expired", "tenant-a", adminToken, nil)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("expired filter status=%d msg=%s", res.StatusCode, env.Msg)
+	}
+	expiredPage := decodeData[adminSubscriptionPage](t, env)
+	if expiredPage.Total != 1 || len(expiredPage.List) != 1 || expiredPage.List[0].ID != expiredID {
+		t.Fatalf("status=expired total=%d list=%+v", expiredPage.Total, expiredPage.List)
+	}
+
+	res, env = e.do(http.MethodGet, "/admin/v1/subscriptions?status=active", "tenant-a", adminToken, nil)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("active filter status=%d msg=%s", res.StatusCode, env.Msg)
+	}
+	activePage := decodeData[adminSubscriptionPage](t, env)
+	if activePage.Total != 1 || len(activePage.List) != 1 || activePage.List[0].ID != activeID {
+		t.Fatalf("status=active total=%d list=%+v", activePage.Total, activePage.List)
+	}
+}
+
+func TestAdminCancelSubscription(t *testing.T) {
+	e := newEnv(t)
+	adminToken := e.token(1, "1", consts.ScopeAdmin)
+	companyToken := e.token(1, "900", consts.ScopeCompany)
+
+	id, err := e.db.Model("company_package_order").Unscoped().Ctx(context.Background()).Data(g.Map{
+		"tenant_id":      1,
+		"company_id":     12,
+		"package_id":     3,
+		"status":         "active",
+		"start_at":       "2025-01-01 00:00:00",
+		"end_at":         "2099-01-01 00:00:00",
+		"job_post_limit": 20,
+	}).InsertAndGetId()
+	if err != nil {
+		t.Fatalf("seed subscription: %v", err)
+	}
+
+	res, env := e.do(http.MethodGet, "/company/v1/subscriptions/current", "tenant-a", companyToken, nil)
+	if res.StatusCode != http.StatusOK || string(env.Data) == "null" {
+		t.Fatalf("company current subscription status=%d data=%s", res.StatusCode, env.Data)
+	}
+
+	path := fmt.Sprintf("/admin/v1/subscriptions/%d/cancel", id)
+	res, _ = e.do(http.MethodPost, path, "tenant-a", companyToken, nil)
+	if res.StatusCode != http.StatusForbidden {
+		t.Fatalf("company scope cancel should be 403, got %d", res.StatusCode)
+	}
+
+	res, env = e.do(http.MethodPost, path, "tenant-a", adminToken, nil)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("admin cancel status=%d msg=%s", res.StatusCode, env.Msg)
+	}
+	action := decodeData[adminSubscriptionAction](t, env)
+	if action.ID != id || action.Status != "cancelled" {
+		t.Fatalf("unexpected cancel result %+v", action)
+	}
+
+	res, _ = e.do(http.MethodPost, path, "tenant-a", adminToken, nil)
+	if res.StatusCode != http.StatusConflict {
+		t.Fatalf("repeat cancel should be 409, got %d", res.StatusCode)
+	}
+
+	res, env = e.do(http.MethodGet, "/company/v1/subscriptions/current", "tenant-a", companyToken, nil)
+	if res.StatusCode != http.StatusOK || string(env.Data) != "null" {
+		t.Fatalf("current after cancel status=%d data=%s", res.StatusCode, env.Data)
+	}
+
+	res, env = e.do(http.MethodGet, "/admin/v1/subscriptions?status=cancelled", "tenant-a", adminToken, nil)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("cancelled filter status=%d msg=%s", res.StatusCode, env.Msg)
+	}
+	page := decodeData[adminSubscriptionPage](t, env)
+	if page.Total != 1 || len(page.List) != 1 || page.List[0].ID != id || page.List[0].Status != "cancelled" {
+		t.Fatalf("cancelled page total=%d list=%+v", page.Total, page.List)
+	}
+
+	res, _ = e.do(http.MethodPost, "/admin/v1/subscriptions/999999/cancel", "tenant-a", adminToken, nil)
+	if res.StatusCode != http.StatusNotFound {
+		t.Fatalf("missing subscription cancel should be 404, got %d", res.StatusCode)
+	}
+}
+
+func TestAdminCreatePackageOrder(t *testing.T) {
+	e := newEnv(t)
+	adminToken := e.token(1, "1", consts.ScopeAdmin)
+	companyToken := e.token(1, "900", consts.ScopeCompany)
+
+	path := "/admin/v1/companies/12/package-orders"
+	body := map[string]any{"package_id": 3, "remark": "对公转账 20261207"}
+
+	res, _ := e.doH(http.MethodPost, path, "tenant-a", companyToken, body, map[string]string{"Idempotency-Key": "admin-renew-1"})
+	if res.StatusCode != http.StatusForbidden {
+		t.Fatalf("company scope renew should be 403, got %d", res.StatusCode)
+	}
+
+	res, _ = e.do(http.MethodPost, path, "tenant-a", adminToken, body)
+	if res.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("missing idempotency key should be 422, got %d", res.StatusCode)
+	}
+
+	res, env := e.doH(http.MethodPost, path, "tenant-a", adminToken, body, map[string]string{"Idempotency-Key": "admin-renew-1"})
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("admin renew status=%d code=%d msg=%s", res.StatusCode, env.Code, env.Msg)
+	}
+	result := decodeData[adminPackageOrderResult](t, env)
+	if result.Order.Status != "paid" || result.Order.Type != "package" || result.Order.CompanyID != 12 {
+		t.Fatalf("unexpected order %+v", result.Order)
+	}
+	if result.Order.PaidCent == nil || *result.Order.PaidCent != result.Order.PayableCent {
+		t.Fatalf("paid_cent = %v payable = %d", result.Order.PaidCent, result.Order.PayableCent)
+	}
+	if result.Subscription.CompanyID != 12 || result.Subscription.PackageID != 3 || result.Subscription.Status != "active" {
+		t.Fatalf("unexpected subscription %+v", result.Subscription)
+	}
+	if result.Subscription.Quota.JobPost.Used != 0 || result.Subscription.Quota.JobPost.Limit == nil || *result.Subscription.Quota.JobPost.Limit != 20 {
+		t.Fatalf("subscription quota should be reset, got %+v", result.Subscription.Quota.JobPost)
+	}
+
+	// 同一幂等键重放：返回同一订单与订阅，库中只新增一条订阅。
+	res, env = e.doH(http.MethodPost, path, "tenant-a", adminToken, body, map[string]string{"Idempotency-Key": "admin-renew-1"})
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("replay status=%d msg=%s", res.StatusCode, env.Msg)
+	}
+	replay := decodeData[adminPackageOrderResult](t, env)
+	if replay.Order.ID != result.Order.ID || replay.Subscription.ID != result.Subscription.ID {
+		t.Fatalf("replay returned different result: %+v vs %+v", replay, result)
+	}
+	count, err := e.db.Model("company_package_order").Unscoped().Ctx(context.Background()).Where("company_id", 12).Count()
+	if err != nil {
+		t.Fatalf("count subscriptions: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("subscription rows = %d, want 1", count)
+	}
+
+	// 企业侧当前订阅立即生效。
+	res, env = e.do(http.MethodGet, "/company/v1/subscriptions/current", "tenant-a", companyToken, nil)
+	if res.StatusCode != http.StatusOK || string(env.Data) == "null" {
+		t.Fatalf("company current subscription status=%d data=%s", res.StatusCode, env.Data)
+	}
+	current := decodeData[subscription](t, env)
+	if current.PackageID != 3 {
+		t.Fatalf("current subscription package=%d", current.PackageID)
+	}
+
+	// 再买一个套餐：新一期从上一期结束时间顺延。
+	res, env = e.doH(http.MethodPost, path, "tenant-a", adminToken, map[string]any{"package_id": 4}, map[string]string{"Idempotency-Key": "admin-renew-2"})
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("second renew status=%d msg=%s", res.StatusCode, env.Msg)
+	}
+	next := decodeData[adminPackageOrderResult](t, env)
+	if next.Subscription.StartAt != result.Subscription.EndAt {
+		t.Fatalf("renewal start=%s, previous end=%s", next.Subscription.StartAt, result.Subscription.EndAt)
+	}
+
+	res, _ = e.doH(http.MethodPost, "/admin/v1/companies/999/package-orders", "tenant-a", adminToken, body, map[string]string{"Idempotency-Key": "admin-renew-3"})
+	if res.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown company should be 404, got %d", res.StatusCode)
+	}
+	res, _ = e.doH(http.MethodPost, path, "tenant-a", adminToken, map[string]any{"package_id": 999}, map[string]string{"Idempotency-Key": "admin-renew-4"})
+	if res.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("unknown package should be 422, got %d", res.StatusCode)
 	}
 }
 
@@ -870,6 +1161,57 @@ func TestInvoiceMergeIssueAndReject(t *testing.T) {
 	res, _ = e.do(http.MethodGet, fmt.Sprintf("/company/v1/invoices/%d", invoice.ID), "tenant-b", otherToken, nil)
 	if res.StatusCode != http.StatusNotFound {
 		t.Fatalf("cross-company invoice should be 404, got %d", res.StatusCode)
+	}
+}
+
+func TestAdminIssueInvoiceGeneratesFile(t *testing.T) {
+	uploadRoot := t.TempDir()
+	t.Setenv("UPLOAD_ROOT", uploadRoot)
+	e := newEnv(t)
+	companyToken := e.token(1, "900", consts.ScopeCompany)
+	adminToken := e.token(1, "1", consts.ScopeAdmin)
+	paid := e.createPaidPackageOrder("tenant-a", companyToken, "inv-gen-1")
+
+	body := map[string]any{
+		"order_ids": []int64{paid.ID},
+		"type":      "company",
+		"title":     "星辰科技有限公司",
+		"tax_no":    "91330100MA2XXXXXXX",
+		"email":     "finance@example.com",
+	}
+	res, env := e.doH(http.MethodPost, "/company/v1/invoices", "tenant-a", companyToken, body, map[string]string{"Idempotency-Key": "invoice-gen-1"})
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("invoice status=%d msg=%s", res.StatusCode, env.Msg)
+	}
+	invoice := decodeData[invoiceItem](t, env)
+
+	// 不传 file_url：由服务端生成 PDF 并回填访问地址。
+	res, env = e.do(http.MethodPost, fmt.Sprintf("/admin/v1/invoices/%d/issue", invoice.ID), "tenant-a", adminToken,
+		map[string]any{"invoice_no": "26330100000999999999"})
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("issue status=%d msg=%s", res.StatusCode, env.Msg)
+	}
+	issued := decodeData[invoiceItem](t, env)
+	if issued.Status != "issued" || issued.FileURL == nil {
+		t.Fatalf("issued = %+v", issued)
+	}
+	if !strings.HasPrefix(*issued.FileURL, "/files/v1/content/invoices/") {
+		t.Fatalf("file_url = %q", *issued.FileURL)
+	}
+	if !strings.HasSuffix(*issued.FileURL, ".pdf") {
+		t.Fatalf("file_url should point to a pdf: %q", *issued.FileURL)
+	}
+
+	files, err := filepath.Glob(filepath.Join(uploadRoot, "invoices", "*", "*.pdf"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("generated files = %v, err=%v", files, err)
+	}
+	raw, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatalf("read generated pdf: %v", err)
+	}
+	if !bytes.HasPrefix(raw, []byte("%PDF-1.4")) {
+		t.Fatalf("generated file is not a pdf")
 	}
 }
 

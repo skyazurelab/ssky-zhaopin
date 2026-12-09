@@ -49,6 +49,10 @@ type AdminUpdateRoleArgs struct {
 	Body *dto.RoleUpsertRequest
 }
 
+type AdminDeleteRoleArgs struct {
+	ID int64
+}
+
 type AdminGetPermissionTreeResult struct {
 	List []dto.PermissionNode `json:"list"`
 }
@@ -161,6 +165,12 @@ func (c *Client) AdminUpdateRole(ctx context.Context, args AdminUpdateRoleArgs) 
 		return nil, err
 	}
 	return &out, nil
+}
+
+// AdminDeleteRole DELETE /admin/v1/roles/{id} — 删除角色
+func (c *Client) AdminDeleteRole(ctx context.Context, args AdminDeleteRoleArgs) error {
+	path := "/admin/v1/roles/" + pathValue(args.ID)
+	return c.Delete(ctx, path, nil, nil)
 }
 
 // AdminGetPermissionTree GET /admin/v1/permissions/tree — 权限树

@@ -182,11 +182,12 @@ type TrendPoint struct {
 
 // AdminDashboard 是工作台聚合结果。
 type AdminDashboard struct {
-	Counts         DashboardCounts `json:"counts"`
-	Todos          []DashboardTodo `json:"todos"`
-	Applications7d []TrendPoint    `json:"applications_7d"`
-	NewCompanies7d []TrendPoint    `json:"new_companies_7d"`
-	GeneratedAt    string          `json:"generated_at"`
+	Days              int             `json:"days"`
+	Counts            DashboardCounts `json:"counts"`
+	Todos             []DashboardTodo `json:"todos"`
+	ApplicationsTrend []TrendPoint    `json:"applications_trend"`
+	NewCompaniesTrend []TrendPoint    `json:"new_companies_trend"`
+	GeneratedAt       string          `json:"generated_at"`
 }
 
 // TenantAuditLog 是租户审计日志条目。

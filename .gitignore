@@ -1,5 +1,6 @@
 node_modules/
 dist/
+.npm-cache/
 __pycache__/
 *.pyc
 .venv/
@@ -23,6 +24,7 @@ data/
 tmp_*
 .claude/
 .idea/
+.openidea/
 .vscode/
 .DS_Store
 

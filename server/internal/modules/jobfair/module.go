@@ -20,9 +20,10 @@ func init() {
 	middleware.BindPermission("GET", "/admin/v1/job-fairs/:id", consts.PermJobFairRead)
 	middleware.BindPermission("PATCH", "/admin/v1/job-fairs/:id", consts.PermJobFairUpdate)
 	middleware.BindPermission("GET", "/admin/v1/job-fairs/:id/signups", consts.PermJobFairRead)
+	middleware.BindPermission("GET", "/admin/v1/job-fairs/:id/signups/export", consts.PermJobFairExport)
 }
 
-// Register 装配招聘会 9 个端点。
+// Register 装配招聘会 10 个端点。
 func Register(r *ghttp.RouterGroup) {
 	h := newHandler()
 
@@ -36,4 +37,5 @@ func Register(r *ghttp.RouterGroup) {
 	r.GET("/admin/v1/job-fairs/:id", h.adminGet)
 	r.PATCH("/admin/v1/job-fairs/:id", h.adminUpdate)
 	r.GET("/admin/v1/job-fairs/:id/signups", h.adminSignups)
+	r.GET("/admin/v1/job-fairs/:id/signups/export", h.adminExportSignups)
 }

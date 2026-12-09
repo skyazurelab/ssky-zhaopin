@@ -608,6 +608,7 @@ export interface ImpersonationOperator {
 
 export interface ImpersonationResult {
   access_token: string;
+  refresh_token: string;
   token_type: string;
   expires_in: number;
   scope: "tenant_admin" | "company";
@@ -638,6 +639,12 @@ export interface LoginResult {
   user: UserSummary;
 }
 
+export type RefreshResult = LoginResult & {
+  readonly?: boolean;
+  impersonation_id?: string;
+  expires_at?: string;
+};
+
 export interface MeResult {
   user: UserSummary;
   tenant: TenantSummary;
@@ -652,6 +659,10 @@ export interface SmsCodeResult {
 
 export type LoginEnvelope = Envelope & {
   data?: LoginResult;
+};
+
+export type RefreshEnvelope = Envelope & {
+  data?: RefreshResult;
 };
 
 export type MeEnvelope = Envelope & {
@@ -837,6 +848,10 @@ export interface BrowseHistoryItem {
 
 export interface BrowseHistoryClearResult {
   deleted: number;
+}
+
+export interface BrowseHistoryRecordRequest {
+  job_id: number;
 }
 
 export type DictionaryEnvelope = Envelope & {
@@ -1526,6 +1541,17 @@ export type FileEnvelope = Envelope & {
   data?: FileObject;
 };
 
+export interface FilePage {
+  list: FileObject[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export type FilePageEnvelope = Envelope & {
+  data?: FilePage;
+};
+
 export type PresignEnvelope = Envelope & {
   data?: PresignResult;
 };
@@ -2173,12 +2199,62 @@ export type NotificationTemplateListEnvelope = Envelope & {
 };
 };
 
+export type AnnouncementTargetType = 1 | 2 | 3;
+
+export type AnnouncementStatus = "draft" | "published";
+
+export interface Announcement {
+  id: number;
+  title: string;
+  content?: string | null;
+  target_type: AnnouncementTargetType;
+  status: AnnouncementStatus;
+  is_pinned: boolean;
+  published_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AnnouncementCreateRequest {
+  title: string;
+  content?: string | null;
+  target_type: AnnouncementTargetType;
+  status?: AnnouncementStatus;
+  is_pinned?: boolean;
+}
+
+export interface AnnouncementUpdateRequest {
+  title: string;
+  content?: string | null;
+  target_type: AnnouncementTargetType;
+  is_pinned: boolean;
+}
+
+export interface AnnouncementPublishRequest {
+  action: "publish" | "offline";
+}
+
+export type AnnouncementEnvelope = Envelope & {
+  data?: Announcement;
+};
+
+export type AnnouncementPageEnvelope = Envelope & {
+  data?: {
+  list: Announcement[];
+  total: number;
+  page: number;
+  page_size: number;
+};
+};
+
 // ---- orders.yaml ----
 export type OrderType = "package" | "boost";
 
 export type OrderStatus = "pending_payment" | "paid" | "cancelled" | "expired" | "refunding" | "refunded";
 
 export type PayChannel = "wechat_jsapi" | "wechat_native" | "wechat_h5" | "alipay_page" | "alipay_wap";
+
+export type OrderChannel = "wechat_jsapi" | "wechat_native" | "wechat_h5" | "alipay_page" | "alipay_wap" | "offline";
 
 export type InvoiceType = "personal" | "company";
 
@@ -2227,6 +2303,24 @@ export interface Subscription {
 };
 }
 
+export interface AdminSubscription {
+  id: number;
+  company_id: number;
+  company_name?: string;
+  package_id: number;
+  package_name: string;
+  status: "active" | "expired" | "cancelled";
+  start_at: string;
+  end_at: string;
+  days_left?: number;
+  quota: {
+  job_post?: QuotaUsage;
+  resume_view?: QuotaUsage;
+  boost?: QuotaUsage;
+  member?: QuotaUsage;
+};
+}
+
 export interface OrderBoostInfo {
   job_post_id: number;
   job_title?: string | null;
@@ -2249,7 +2343,7 @@ export interface Order {
   discount_cent?: number;
   payable_cent: number;
   paid_cent?: number | null;
-  channel?: PayChannel | null;
+  channel?: OrderChannel | null;
   package?: OrderPackageInfo | null;
   boost?: OrderBoostInfo | null;
   company_id?: number;
@@ -2268,6 +2362,20 @@ export interface OrderCreateRequest {
   job_post_id?: number;
   boost_days?: 7 | 15 | 30;
 }
+
+export interface AdminPackageOrderRequest {
+  package_id: number;
+  remark?: string | null;
+}
+
+export interface AdminPackageOrderResult {
+  order: Order;
+  subscription: AdminSubscription;
+}
+
+export type AdminPackageOrderResultEnvelope = Envelope & {
+  data?: AdminPackageOrderResult;
+};
 
 export interface PayParams {
   channel: PayChannel;
@@ -2335,6 +2443,28 @@ export type PackageListEnvelope = Envelope & {
 export type SubscriptionEnvelope = Envelope & ({
   data?: Subscription | null;
 });
+
+export type AdminSubscriptionPageEnvelope = Envelope & {
+  data?: {
+  list: AdminSubscription[];
+  total?: number;
+  page: number;
+  page_size: number;
+};
+};
+
+export type AdminSubscriptionActionEnvelope = Envelope & ({
+  data?: {
+  id: number;
+  status: "active" | "expired" | "cancelled";
+};
+});
+
+export type AdminPackageListEnvelope = Envelope & {
+  data?: {
+  list: Package[];
+};
+};
 
 export type PayParamsEnvelope = Envelope & {
   data?: PayParams;
@@ -2580,6 +2710,22 @@ export interface PlatformAuditLog {
   user_agent?: string | null;
   created_at: string;
 }
+
+export interface PlatformMenuItem {
+  id: number;
+  name: string;
+  path: string;
+  icon?: string | null;
+  sort: number;
+  permission?: string | null;
+  children: PlatformMenuItem[];
+}
+
+export type PlatformMenuListEnvelope = Envelope & {
+  data?: {
+  list: PlatformMenuItem[];
+};
+};
 
 export type TenantPageEnvelope = Envelope & {
   data?: {
@@ -2880,10 +3026,11 @@ export interface TrendPoint {
 }
 
 export interface AdminDashboard {
+  days: 7 | 30 | 90;
   counts: AdminDashboardCounts;
   todos: AdminDashboardTodo[];
-  applications_7d?: TrendPoint[];
-  new_companies_7d?: TrendPoint[];
+  applications_trend: TrendPoint[];
+  new_companies_trend: TrendPoint[];
   generated_at: string;
 }
 

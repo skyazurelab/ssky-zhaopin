@@ -46,6 +46,14 @@ type InvoiceFilter struct {
 	PageSize  int
 }
 
+// SubscriptionFilter 是订阅查询条件。
+type SubscriptionFilter struct {
+	CompanyID int64
+	Status    string
+	Page      int
+	PageSize  int
+}
+
 // JobRow 是置顶业务需要的职位字段。
 type JobRow struct {
 	ID          int64   `orm:"id"`
@@ -267,6 +275,242 @@ func CountActiveMembers(ctx context.Context, companyID int64) (int, error) {
 		Where("is_owner", 0).
 		Where("status", "active").
 		Count()
+}
+
+// CountActiveMembersByCompanies 批量统计企业在用子账号数，返回 company_id → 数量。
+func CountActiveMembersByCompanies(ctx context.Context, companyIDs []int64) (map[int64]int, error) {
+	result := make(map[int64]int, len(companyIDs))
+	if len(companyIDs) == 0 {
+		return result, nil
+	}
+	type row struct {
+		CompanyID int64 `orm:"company_id"`
+		Cnt       int   `orm:"cnt"`
+	}
+	rows := make([]row, 0, len(companyIDs))
+	err := tenantrepo.Model(ctx, "company_user").Unscoped().
+		Fields("company_id", "COUNT(*) AS cnt").
+		WhereIn("company_id", companyIDs).
+		Where("is_owner", 0).
+		Where("status", "active").
+		Group("company_id").
+		Scan(&rows)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		result[r.CompanyID] = r.Cnt
+	}
+	return result, nil
+}
+
+// ListSubscriptions 返回本租户企业的套餐订阅分页。
+func ListSubscriptions(ctx context.Context, f SubscriptionFilter) ([]model.CompanyPackageOrder, int, error) {
+	m := tenantrepo.Model(ctx, "company_package_order").Unscoped()
+	if f.CompanyID > 0 {
+		m = m.Where("company_id", f.CompanyID)
+	}
+	if f.Status != "" {
+		// 过期状态由 expiry 任务落库；任务未开启或刚到期时这里仍按 end_at 兜底，
+		// 筛选口径与配额判定保持一致。
+		switch f.Status {
+		case "active":
+			m = m.Where("status", "active").Where("(end_at IS NULL OR end_at > ?)", time.Now().UTC().Format(timeLayout))
+		case "expired":
+			now := time.Now().UTC().Format(timeLayout)
+			m = m.Where("(status = ? OR (status = ? AND end_at IS NOT NULL AND end_at <= ?))", "expired", "active", now)
+		default:
+			m = m.Where("status", f.Status)
+		}
+	}
+	total, err := m.Count()
+	if err != nil {
+		return nil, 0, err
+	}
+	if total == 0 {
+		return []model.CompanyPackageOrder{}, 0, nil
+	}
+	rows := make([]model.CompanyPackageOrder, 0)
+	if err = m.OrderDesc("id").Page(f.Page, f.PageSize).Scan(&rows); err != nil {
+		if isNotFound(err) {
+			return []model.CompanyPackageOrder{}, total, nil
+		}
+		return nil, 0, err
+	}
+	return rows, total, nil
+}
+
+// GetSubscription 取本租户的订阅记录。
+func GetSubscription(ctx context.Context, id int64) (*model.CompanyPackageOrder, error) {
+	var row model.CompanyPackageOrder
+	err := tenantrepo.Model(ctx, "company_package_order").Unscoped().
+		Where("id", id).
+		Scan(&row)
+	if err != nil {
+		if isNotFound(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if row.ID == 0 {
+		return nil, nil
+	}
+	return &row, nil
+}
+
+// SubscriptionQuotaUsage 是一个企业当前生效订阅的配额快照。
+type SubscriptionQuotaUsage struct {
+	CompanyID       int64
+	JobPostLimit    int
+	JobPostUsed     int
+	JobRefreshLimit int
+	JobRefreshUsed  int
+	ResumeViewLimit int
+	ResumeViewUsed  int
+	BoostLimit      int
+	BoostUsed       int
+	MemberLimit     int
+}
+
+// ListActiveSubscriptionUsage 返回每个企业最新一条生效订阅的配额快照（end_at 未过）。
+// 同一企业续费后可能同时存在多条未到期记录，配额判定始终取 id 最大的一条。
+func ListActiveSubscriptionUsage(ctx context.Context, now string) ([]SubscriptionQuotaUsage, error) {
+	rows := make([]model.CompanyPackageOrder, 0)
+	err := tenantrepo.Model(ctx, "company_package_order").Unscoped().
+		Where("status", "active").
+		Where("(end_at IS NULL OR end_at > ?)", now).
+		OrderDesc("company_id").
+		OrderDesc("id").
+		Scan(&rows)
+	if err != nil {
+		if isNotFound(err) {
+			return []SubscriptionQuotaUsage{}, nil
+		}
+		return nil, err
+	}
+	result := make([]SubscriptionQuotaUsage, 0, len(rows))
+	seen := make(map[int64]bool, len(rows))
+	packageIDs := make([]int64, 0, len(rows))
+	for _, row := range rows {
+		if seen[row.CompanyID] {
+			continue
+		}
+		seen[row.CompanyID] = true
+		packageIDs = append(packageIDs, row.PackageID)
+		result = append(result, SubscriptionQuotaUsage{
+			CompanyID:       row.CompanyID,
+			JobPostLimit:    row.JobPostLimit,
+			JobPostUsed:     row.JobPostUsed,
+			JobRefreshLimit: row.JobRefreshLimit,
+			JobRefreshUsed:  row.JobRefreshUsed,
+			ResumeViewLimit: row.ResumeViewLimit,
+			ResumeViewUsed:  row.ResumeViewUsed,
+			BoostLimit:      row.BoostLimit,
+			BoostUsed:       row.BoostUsed,
+		})
+	}
+	packages, err := PackagesByIDs(ctx, packageIDs)
+	if err != nil {
+		return nil, err
+	}
+	for i := range result {
+		if pkg, ok := packages[packageIDs[i]]; ok {
+			result[i].MemberLimit = pkg.MemberLimit
+		}
+	}
+	return result, nil
+}
+
+// GetSubscriptionByPaymentOrder 取由某笔支付订单开通的订阅。
+func GetSubscriptionByPaymentOrder(ctx context.Context, paymentOrderID int64) (*model.CompanyPackageOrder, error) {
+	var row model.CompanyPackageOrder
+	err := tenantrepo.Model(ctx, "company_package_order").Unscoped().
+		Where("payment_order_id", paymentOrderID).
+		OrderDesc("id").
+		Limit(1).
+		Scan(&row)
+	if err != nil {
+		if isNotFound(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if row.ID == 0 {
+		return nil, nil
+	}
+	return &row, nil
+}
+
+// GetCompanyOwnerUserID 取企业在用主账号 ID，供后台代下单记录操作人与接收提醒。
+func GetCompanyOwnerUserID(ctx context.Context, companyID int64) (int64, error) {
+	var row struct {
+		ID int64 `orm:"id"`
+	}
+	err := tenantrepo.Model(ctx, "company_user").Unscoped().
+		Fields("id").
+		Where("company_id", companyID).
+		Where("is_owner", 1).
+		Where("status", "active").
+		Order("id ASC").
+		Limit(1).
+		Scan(&row)
+	if err != nil {
+		if isNotFound(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	return row.ID, nil
+}
+
+// CancelSubscription 把生效中且未到期的订阅置为已取消，返回受影响行数。
+func CancelSubscription(ctx context.Context, id int64, now string) (int64, error) {
+	result, err := tenantrepo.Model(ctx, "company_package_order").Unscoped().
+		Data(g.Map{"status": "cancelled"}).
+		Where("id", id).
+		Where("status", "active").
+		Where("(end_at IS NULL OR end_at > ?)", now).
+		Update()
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+// ExpiringSubscription 是到期提醒需要的最小订阅信息。
+type ExpiringSubscription struct {
+	ID        int64
+	CompanyID int64
+	PackageID int64
+	EndAt     string
+}
+
+// ListSubscriptionsEndingOn 返回 end_at 落在指定日期（UTC）的生效中订阅。
+// end_at 为空的订阅不参与到期提醒。
+func ListSubscriptionsEndingOn(ctx context.Context, day string) ([]ExpiringSubscription, error) {
+	rows, err := tenantrepo.Model(ctx, "company_package_order").Unscoped().
+		Fields("id", "company_id", "package_id", "end_at").
+		Where("status", "active").
+		Where("end_at IS NOT NULL").
+		Where("DATE(end_at) = ?", day).
+		Order("id ASC").
+		All()
+	if err != nil {
+		if isNotFound(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	list := make([]ExpiringSubscription, 0, len(rows))
+	for _, row := range rows {
+		list = append(list, ExpiringSubscription{
+			ID:        row["id"].Int64(),
+			CompanyID: row["company_id"].Int64(),
+			PackageID: row["package_id"].Int64(),
+			EndAt:     row["end_at"].String(),
+		})
+	}
+	return list, nil
 }
 
 // GetJob 取本租户未删除的职位。

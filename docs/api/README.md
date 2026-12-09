@@ -20,7 +20,7 @@
 | `openapi/articles.yaml` | 资讯：C 端列表与详情、后台发布与下线 | 9 |
 | `openapi/banners.yaml` | 广告位：按位置投放、生效窗口、曝光点击统计 | 6 |
 | `openapi/agreements.yaml` | 协议：版本化、预约生效、发布即归档旧版 | 8 |
-| `openapi/orders.yaml` | 交易：套餐订阅、置顶订单、支付参数、发票与退款 | 18 |
+| `openapi/orders.yaml` | 交易：套餐订阅、置顶订单、支付参数、发票与退款；含租户后台套餐/订阅只读查询 | 20 |
 | `openapi/platform.yaml` | 平台：租户、域名、套餐、配额、订阅、微信配置与回调、代登录、审计 | 29 |
 | `openapi/feedback.yaml` | 反馈与投诉：C 端提交、进度查询、后台回复与处置 | 12 |
 | `openapi/moderation.yaml` | 内容审核：待审队列、通过/驳回、敏感词库与匹配预览 | 10 |
@@ -39,13 +39,13 @@
 
 ## 实现状态
 
-23 个契约文件（含 `components.yaml`）对应的 **272 个端点已全部实现**（M1~M8）。逐条比对以脚本为准：
+23 个契约文件（含 `components.yaml`）对应的 **276 个端点已全部实现**（M1~M13）。逐条比对以脚本为准：
 
 ```bash
 python tools/exec/check_routes.py
 ```
 
-当前结果：契约 272 / 实现 272 / **缺失 0** / **契约外 0**。`files` 域两条 `local` 驱动内部路由已收编进契约（标记 `x-internal: true`），切 OSS 后一并下线。新增或调整域时先改契约，再实现，并同步本清单与规划 §6.7。
+当前结果：契约 276 / 实现 276 / **缺失 0** / **契约外 0**。`files` 域两条 `local` 驱动内部路由已收编进契约（标记 `x-internal: true`），切 OSS 后一并下线。新增或调整域时先改契约，再实现，并同步本清单与规划 §6.7。
 ## 校验
 
 ```bash
@@ -76,7 +76,7 @@ npx oasdiff breaking base.yaml docs/api/openapi/job-posts.yaml
 
 ## 下一步
 
-契约已覆盖 272 个端点，作为后端实现与 SDK 生成的基线。后续动作：
+契约已覆盖 276 个端点，作为后端实现与 SDK 生成的基线。后续动作：
 
 1. 用 Spectral 跑规范 lint，修复命名与示例问题；
 2. TypeScript SDK、Go SDK 与 Mock 已生成（见 `sdk/README.md`）；契约变更后重跑 `python tools/sdk/gen_ts.py`、`python tools/sdk/gen_go.py`、`python tools/sdk/gen_go_client.py`，再跑 `tsc` 与 `go build ./...`；

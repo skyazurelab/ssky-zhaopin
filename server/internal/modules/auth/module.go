@@ -29,6 +29,7 @@ var authCache = cachex.Memory()
 func SetCache(cache *gcache.Cache) {
 	if cache != nil {
 		authCache = cache
+		liveWechatGateway = newLiveWechatGateway()
 	}
 }
 

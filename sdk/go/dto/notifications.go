@@ -129,6 +129,62 @@ type NotificationTemplateListEnvelope struct {
 	Data *NotificationTemplateListEnvelopeData `json:"data,omitempty"`
 }
 
+type AnnouncementTargetType int
+
+const (
+	AnnouncementTargetType1 AnnouncementTargetType = 1
+	AnnouncementTargetType2 AnnouncementTargetType = 2
+	AnnouncementTargetType3 AnnouncementTargetType = 3
+)
+
+type AnnouncementStatus string
+
+const (
+	AnnouncementStatusDraft     AnnouncementStatus = "draft"
+	AnnouncementStatusPublished AnnouncementStatus = "published"
+)
+
+type Announcement struct {
+	ID          int64                  `json:"id"`
+	Title       string                 `json:"title"`
+	Content     *string                `json:"content,omitempty"`
+	TargetType  AnnouncementTargetType `json:"target_type"`
+	Status      AnnouncementStatus     `json:"status"`
+	IsPinned    bool                   `json:"is_pinned"`
+	PublishedAt *time.Time             `json:"published_at,omitempty"`
+	CreatedAt   time.Time              `json:"created_at"`
+	UpdatedAt   time.Time              `json:"updated_at"`
+}
+
+type AnnouncementCreateRequest struct {
+	Title      string                 `json:"title"`
+	Content    *string                `json:"content,omitempty"`
+	TargetType AnnouncementTargetType `json:"target_type"`
+	Status     *AnnouncementStatus    `json:"status,omitempty"`
+	IsPinned   bool                   `json:"is_pinned,omitempty"`
+}
+
+type AnnouncementUpdateRequest struct {
+	Title      string                 `json:"title"`
+	Content    *string                `json:"content,omitempty"`
+	TargetType AnnouncementTargetType `json:"target_type"`
+	IsPinned   bool                   `json:"is_pinned"`
+}
+
+type AnnouncementPublishRequest struct {
+	Action AnnouncementPublishRequestAction `json:"action"`
+}
+
+type AnnouncementEnvelope struct {
+	Envelope
+	Data *Announcement `json:"data,omitempty"`
+}
+
+type AnnouncementPageEnvelope struct {
+	Envelope
+	Data *AnnouncementPageEnvelopeData `json:"data,omitempty"`
+}
+
 type NotificationLinkType string
 
 const (
@@ -170,4 +226,18 @@ type BroadcastListEnvelopeData struct {
 
 type NotificationTemplateListEnvelopeData struct {
 	List []NotificationTemplate `json:"list"`
+}
+
+type AnnouncementPublishRequestAction string
+
+const (
+	AnnouncementPublishRequestActionPublish AnnouncementPublishRequestAction = "publish"
+	AnnouncementPublishRequestActionOffline AnnouncementPublishRequestAction = "offline"
+)
+
+type AnnouncementPageEnvelopeData struct {
+	List     []Announcement `json:"list"`
+	Total    int            `json:"total"`
+	Page     int            `json:"page"`
+	PageSize int            `json:"page_size"`
 }

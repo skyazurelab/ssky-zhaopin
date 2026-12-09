@@ -20,9 +20,10 @@ type Body struct {
 
 // Error 是可携带业务错误码的 error，供 handler 通过 r.SetError 返回。
 type Error struct {
-	Code int
-	Msg  string
-	Data any
+	Code    int
+	Msg     string
+	Data    any
+	Headers map[string]string
 }
 
 // Error 实现 error 接口。
@@ -39,6 +40,15 @@ func NewError(code int, msg string) *Error {
 // NewErrorData 构造带附加数据（如字段校验明细）的业务错误。
 func NewErrorData(code int, msg string, data any) *Error {
 	return &Error{Code: code, Msg: msg, Data: data}
+}
+
+// Header 给错误响应附加一个响应头（如 429 的 Retry-After）。
+func (e *Error) Header(key, value string) *Error {
+	if e.Headers == nil {
+		e.Headers = make(map[string]string, 1)
+	}
+	e.Headers[key] = value
+	return e
 }
 
 // Success 写 200 + code=0。

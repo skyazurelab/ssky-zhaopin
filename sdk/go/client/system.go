@@ -8,6 +8,10 @@ import (
 	"time"
 )
 
+type AdminGetDashboardArgs struct {
+	Days *int
+}
+
 type AdminListAuditLogsArgs struct {
 	Action      string
 	TargetType  string
@@ -51,10 +55,14 @@ func (c *Client) AdminUpdateSettings(ctx context.Context, body *dto.TenantSettin
 }
 
 // AdminGetDashboard GET /admin/v1/dashboard — 工作台
-func (c *Client) AdminGetDashboard(ctx context.Context) (*dto.AdminDashboard, error) {
+func (c *Client) AdminGetDashboard(ctx context.Context, args AdminGetDashboardArgs) (*dto.AdminDashboard, error) {
 	path := "/admin/v1/dashboard"
+	query := Query{}
+	if args.Days != nil {
+		query["days"] = *args.Days
+	}
 	var out dto.AdminDashboard
-	if err := c.Get(ctx, path, nil, &out); err != nil {
+	if err := c.Get(ctx, path, query, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

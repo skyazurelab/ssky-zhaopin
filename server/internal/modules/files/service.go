@@ -284,6 +284,78 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 	return nil
 }
 
+// AdminList 返回后台文件库分页；仅后台账号可调用。
+func (s *Service) AdminList(ctx context.Context, purpose, keyword, ownerType string, page, pageSize int) (*apifiles.FilePage, error) {
+	if err := requireAdmin(ctx); err != nil {
+		return nil, err
+	}
+	purpose = strings.TrimSpace(purpose)
+	if purpose != "" && !validPurpose(purpose) {
+		return nil, errValidation("purpose 不合法")
+	}
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 || pageSize > 100 {
+		pageSize = 20
+	}
+	rows, total, err := filerepo.List(ctx, filerepo.Filter{
+		Purpose:   purpose,
+		Keyword:   keyword,
+		OwnerType: strings.TrimSpace(ownerType),
+		Page:      page,
+		PageSize:  pageSize,
+	})
+	if err != nil {
+		return nil, errInternal("文件查询失败")
+	}
+	list := make([]apifiles.FileObject, 0, len(rows))
+	for index := range rows {
+		list = append(list, *toObject(&rows[index]))
+	}
+	return &apifiles.FilePage{List: list, Total: total, Page: page, PageSize: pageSize}, nil
+}
+
+// AdminDelete 删除任意本租户文件；被简历附件引用时仍返回 409。
+func (s *Service) AdminDelete(ctx context.Context, id int64) error {
+	if err := requireAdmin(ctx); err != nil {
+		return err
+	}
+	row, err := filerepo.Get(ctx, id)
+	if err != nil {
+		return errInternal("读取文件失败")
+	}
+	if row == nil {
+		return errNotFound()
+	}
+	referenced, err := filerepo.IsReferenced(ctx, id)
+	if err != nil {
+		return errInternal("检查文件引用失败")
+	}
+	if referenced {
+		return errConflict("文件已被引用，请先解除引用")
+	}
+	if _, err = filerepo.Delete(ctx, id); err != nil {
+		return errInternal("删除文件失败")
+	}
+	if err = s.driver.Delete(ctx, row.ObjectKey); err != nil {
+		g.Log().Warningf(ctx, "delete file object %s failed: %v", row.ObjectKey, err)
+	}
+	s.syncStorageUsage(ctx)
+	return nil
+}
+
+func requireAdmin(ctx context.Context) error {
+	principal, ok := authn.PrincipalFrom(ctx)
+	if !ok {
+		return errUnauthorized()
+	}
+	if principal.Scope != consts.ScopeAdmin {
+		return errForbidden("需要后台账号")
+	}
+	return nil
+}
+
 // LocalPut 接收 local 预签名后的真实字节，校验大小与 MIME 后仍保持 pending。
 func (s *Service) LocalPut(ctx context.Context, id int64, contentType string, body io.Reader, contentLength int64) error {
 	row, err := s.visible(ctx, id)

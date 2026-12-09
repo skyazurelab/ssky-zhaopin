@@ -63,6 +63,46 @@ type Subscription struct {
 	Quota       SubscriptionQuota `json:"quota"`
 }
 
+// AdminSubscription 是租户后台可见的企业订阅。
+type AdminSubscription struct {
+	ID          int64             `json:"id"`
+	CompanyID   int64             `json:"company_id"`
+	CompanyName string            `json:"company_name"`
+	PackageID   int64             `json:"package_id"`
+	PackageName string            `json:"package_name"`
+	Status      string            `json:"status"`
+	StartAt     string            `json:"start_at"`
+	EndAt       string            `json:"end_at"`
+	DaysLeft    int               `json:"days_left"`
+	Quota       SubscriptionQuota `json:"quota"`
+}
+
+// AdminSubscriptionPage 是订阅分页。
+type AdminSubscriptionPage struct {
+	List     []AdminSubscription `json:"list"`
+	Total    int                 `json:"total"`
+	Page     int                 `json:"page"`
+	PageSize int                 `json:"page_size"`
+}
+
+// AdminSubscriptionAction 是租户后台取消订阅的返回。
+type AdminSubscriptionAction struct {
+	ID     int64  `json:"id"`
+	Status string `json:"status"`
+}
+
+// AdminPackageOrderRequest 是后台代企业下套餐订单的请求。
+type AdminPackageOrderRequest struct {
+	PackageID int64   `json:"package_id"`
+	Remark    *string `json:"remark"`
+}
+
+// AdminPackageOrderResult 是代企业下单后返回的订单与订阅。
+type AdminPackageOrderResult struct {
+	Order        Order             `json:"order"`
+	Subscription AdminSubscription `json:"subscription"`
+}
+
 // OrderPackageInfo 是订单关联的套餐快照。
 type OrderPackageInfo struct {
 	PackageID    int64  `json:"package_id"`

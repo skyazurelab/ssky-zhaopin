@@ -2,11 +2,9 @@ package region
 
 import (
 	"context"
-	"fmt"
-	"path/filepath"
+	"recruit/server/internal/testkit/dbtest"
 	"testing"
 
-	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 
 	tenantstore "recruit/server/internal/repository/tenant"
@@ -14,17 +12,11 @@ import (
 
 func setup(t *testing.T) gdb.DB {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "region.db")
-	db, err := gdb.New(gdb.ConfigNode{Type: "sqlite", Link: fmt.Sprintf("sqlite::@file(%s)", path)})
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	ctx := context.Background()
-	t.Cleanup(func() { _ = db.Close(ctx) })
+	db := dbtest.Open(t)
 	tenantstore.SetDBProvider(func() gdb.DB { return db })
 	t.Cleanup(func() { tenantstore.SetDBProvider(nil) })
 
-	if _, err = db.Exec(ctx, `CREATE TABLE region (
+	dbtest.ApplySchema(t, db, `CREATE TABLE region (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		code TEXT NOT NULL,
 		name TEXT NOT NULL,
@@ -34,9 +26,7 @@ func setup(t *testing.T) gdb.DB {
 		city_code TEXT NOT NULL DEFAULT '',
 		sort INTEGER NOT NULL DEFAULT 0,
 		status TEXT NOT NULL DEFAULT 'enabled'
-	)`); err != nil {
-		t.Fatalf("create region: %v", err)
-	}
+	)`)
 	for _, row := range []gdb.Map{
 		{"code": "310000", "name": "上海", "level": 1, "parent_code": "", "province_code": "310000", "city_code": "310000", "sort": 1},
 		{"code": "310100", "name": "上海市", "level": 2, "parent_code": "310000", "province_code": "310000", "city_code": "310100", "sort": 1},
@@ -44,7 +34,7 @@ func setup(t *testing.T) gdb.DB {
 		{"code": "310116", "name": "金山区", "level": 3, "parent_code": "310100", "province_code": "310000", "city_code": "310100", "sort": 2},
 		{"code": "999999", "name": "停用区", "level": 3, "parent_code": "310100", "province_code": "310000", "city_code": "310100", "status": "disabled"},
 	} {
-		if _, err = db.Model("region").Data(row).Insert(); err != nil {
+		if _, err := db.Model("region").Data(row).Insert(); err != nil {
 			t.Fatalf("seed region: %v", err)
 		}
 	}

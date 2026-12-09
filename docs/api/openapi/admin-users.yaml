@@ -204,6 +204,22 @@ paths:
         '409': { $ref: './components.yaml#/components/responses/Conflict' }
         '422': { $ref: './components.yaml#/components/responses/ValidationFailed' }
       x-permission: role.update
+    delete:
+      tags: [角色与权限]
+      operationId: adminDeleteRole
+      summary: 删除角色
+      description: |
+        物理删除自定义角色，并清理 `admin_user_role` 关联记录。
+        系统内置角色（`is_system=1`）不可删除；角色下仍有账号时返回 `409`，
+        需先把这些账号调整到其他角色。
+      parameters:
+        - $ref: './components.yaml#/components/parameters/IdPath'
+      responses:
+        '204': { description: 已删除 }
+        '403': { $ref: './components.yaml#/components/responses/Forbidden' }
+        '404': { $ref: './components.yaml#/components/responses/NotFound' }
+        '409': { $ref: './components.yaml#/components/responses/Conflict' }
+      x-permission: role.delete
 
   /admin/v1/permissions/tree:
     get:
