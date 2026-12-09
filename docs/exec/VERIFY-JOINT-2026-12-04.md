@@ -73,7 +73,7 @@ H5 运行态（登录用户 `13900001234`，验证码 `123456`）：
 
 ## 6. 未完成 / 建议
 
-- Docker 镜像仍是旧代码：`docker compose up -d --build` 受 registry 网络限制失败，修复只在源码与本地进程中生效。
+- ~~Docker 镜像仍是旧代码~~ 已补（见 §19）：2026-12-09 经国内镜像站拉取基础镜像后重建 `recruit-server:local`，容器已启动并通过健康检查。
 - 主包 1.16 MB 未分包；小程序未配置正式 appid；短信与支付仍为开发态替身。
 - ~~后端仍缺代登录 refresh~~ 已补（见 §10）；`DELETE /admin/v1/roles/{id}` 已补（见 §9）。
 - ~~未登录访问「我的投递/收藏/通知」等受限页仍是「先 401 再跳登录」~~ 已补（见 §8）：`requireLogin` 前置拦截，游客页面零 401。
@@ -271,3 +271,15 @@ Kettu 浏览器实测（5174 → 8123）：工作台默认「近 7 日」，切�
 全量回归：`gofmt -l` 无输出；`go vet ./...` 通过；`go test ./... -count=1` **46 个包全绿**；`check_routes.py --all` 契约 286 = 实现 286；后台 `npm run typecheck` / `npm run build` 通过；后台 Playwright 全量最终一轮 **28 通过、1 跳过、0 失败**（新增文件库上传→筛选→删除用例，平台用例断言 `/platform/v1/menus` 返回）。
 
 统一门禁（2026-12-09）：`scripts/check.ps1` 全部通过；DDL 68 表 / 953 列 / 307 键，`schema.md` 已同步（68 建表 / 980 列 / 312 键）；权限码 187（菜单 51、后台 129、企业 37、平台 21）；Go SDK `build`/`vet` 与 TS SDK 示例编译通过；小程序 `build:h5` 与 `build:mp-weixin` 均通过。
+
+## 19. 补充：Docker 镜像更新与容器验收（2026-12-09）
+
+此前容器一直运行修复前的旧镜像，`docker compose build` 因 Docker Hub 直连超时失败。本轮完成镜像重建与容器验收。
+
+| 步骤 | 操作 | 结果 |
+| --- | --- | --- |
+| 基础镜像 | 经 `docker.m.daocloud.io` 拉取 `golang:1.25-alpine`、`alpine:3.21`、`docker/dockerfile:1`，打回本地标准标签 | 拉取成功，未修改 `Dockerfile` |
+| 构建 | `docker compose build app` | `recruit-server:local` 重建成功 |
+| 启动 | `docker compose up -d app`；migrate 容器先执行 | migrate 正常退出，app 容器启动 |
+| 健康检查 | `docker inspect recruit-app-1` + `GET http://127.0.0.1:8000/healthz` | `healthy`；返回 `code:0`、`status:ok` |
+| 新端点抽查 | 管理员登录后 `GET /admin/v1/files`；匿名 `GET /platform/v1/menus` | 文件库 200；平台菜单 401（符合鉴权预期） |
