@@ -96,7 +96,7 @@ var defaultDictionaries = map[string][]defaultDictionaryItem{
 
 // buildDefaultDictionaryRows 将默认字典转为 dict_item 入库行。
 // tenant_id 由调用方在事务内填充。
-func buildDefaultDictionaryRows() []map[string]any {
+func BuildDefaultDictionaryRows() []map[string]any {
 	rows := make([]map[string]any, 0, 80)
 	for group, items := range defaultDictionaries {
 		for _, item := range items {

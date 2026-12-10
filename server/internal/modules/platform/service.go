@@ -520,7 +520,7 @@ func (s *Service) CreateTenant(ctx context.Context, req apip.TenantCreateRequest
 			"status":          "verified",
 			"last_error":      "",
 		},
-		Dictionaries: buildDefaultDictionaryRows(),
+		Dictionaries: BuildDefaultDictionaryRows(),
 	}
 
 	tenantID, err := repo.CreateTenantBundle(ctx, bundle)
