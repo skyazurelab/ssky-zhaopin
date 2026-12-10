@@ -283,3 +283,16 @@ Kettu 浏览器实测（5174 → 8123）：工作台默认「近 7 日」，切�
 | 启动 | `docker compose up -d app`；migrate 容器先执行 | migrate 正常退出，app 容器启动 |
 | 健康检查 | `docker inspect recruit-app-1` + `GET http://127.0.0.1:8000/healthz` | `healthy`；返回 `code:0`、`status:ok` |
 | 新端点抽查 | 管理员登录后 `GET /admin/v1/files`；匿名 `GET /platform/v1/menus` | 文件库 200；平台菜单 401（符合鉴权预期） |
+
+## 20. 补充：新租户默认数据字典（2026-12-10）
+
+此前开通租户后 `dict_item` 为空，C 端与后台字典下拉无选项、`GET /api/v1/dictionaries/{group}` 对空组返回 404。
+
+| 层 | 改动 | 验证 |
+| --- | --- | --- |
+| 默认字典 | 新增 `server/internal/modules/platform/default_dictionaries.go`：12 个分组（gender/education/experience/company_scale/financing_stage/salary_unit/job_status/application_status/interview_status/invoice_type/feedback_type/complaint_reason）共 66 条，码值对齐小程序 `format.js` | `gofmt -l` 无输出 |
+| 开通事务 | `TenantBundle` 新增 `Dictionaries []g.Map`；`CreateTenantBundle` 在同一事务内逐条插入 `dict_item`（自动补 `tenant_id`），失败整体回滚 | `go build ./internal/...` 通过 |
+| 服务层 | `CreateTenant` 构建 bundle 时调用 `buildDefaultDictionaryRows()` | 开通后 `dict_item` 非空 |
+| 测试 | `seedSchema` 补 `dict_item` 表与唯一键；`TestTenantLifecycle` 断言新租户至少 10 条字典 | 平台 9 个用例全绿 |
+
+全量回归（2026-12-10）：`go test ./... -count=1` 46 个包全绿（含 platforms 18.1s、catalog 36.7s）。

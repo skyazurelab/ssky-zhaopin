@@ -462,6 +462,22 @@ func seedSchema(t *testing.T, db gdb.DB) {
 			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 		)`,
 		`CREATE UNIQUE INDEX uk_package_code ON package (code)`,
+		`CREATE TABLE dict_item (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			tenant_id INTEGER NOT NULL DEFAULT 0,
+			dict_key TEXT NOT NULL DEFAULT '',
+			code TEXT NOT NULL DEFAULT '',
+			label TEXT NOT NULL DEFAULT '',
+			sort INTEGER NOT NULL DEFAULT 0,
+			status TEXT NOT NULL DEFAULT 'enabled',
+			value_type TEXT NOT NULL DEFAULT 'string',
+			extra_json TEXT NULL,
+			is_system INTEGER NOT NULL DEFAULT 1,
+			remark TEXT NOT NULL DEFAULT '',
+			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE UNIQUE INDEX uk_dict_item ON dict_item (tenant_id, dict_key, code)`,
 	}
 	dbtest.ApplySchema(t, db, ddls...)
 }
@@ -647,6 +663,16 @@ func TestTenantLifecycle(t *testing.T) {
 	}
 	if created.PrimaryDomain == nil || *created.PrimaryDomain != "tenant-c.example.com" {
 		t.Fatalf("primary domain = %+v", created.PrimaryDomain)
+	}
+
+	dictCount, err := e.db.Model("dict_item").Ctx(context.Background()).
+		Where("tenant_id", created.ID).
+		Count()
+	if err != nil {
+		t.Fatalf("count dict_item: %v", err)
+	}
+	if dictCount < 10 {
+		t.Fatalf("expected at least 10 default dict items, got %d", dictCount)
 	}
 
 	res, _ = e.do(http.MethodPost, "/platform/v1/tenants", token, map[string]any{

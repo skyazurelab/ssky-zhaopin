@@ -808,9 +808,10 @@ type TenantBundle struct {
 	Subscription g.Map
 	Quotas       []g.Map
 	Domain       g.Map
+	Dictionaries []g.Map
 }
 
-// CreateTenantBundle 在同一事务内创建租户、默认角色、管理员、订阅、配额与默认域名。
+// CreateTenantBundle 在同一事务内创建租户、默认角色、管理员、订阅、配额、默认域名与默认字典。
 func CreateTenantBundle(ctx context.Context, b TenantBundle) (int64, error) {
 	var tenantID int64
 	err := tenantstore.DB().Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
@@ -847,6 +848,13 @@ func CreateTenantBundle(ctx context.Context, b TenantBundle) (int64, error) {
 		if b.Domain != nil {
 			b.Domain["tenant_id"] = id
 			if _, err = tx.Model("tenant_domain").Ctx(ctx).Data(b.Domain).Insert(); err != nil {
+				return err
+			}
+		}
+
+		for _, dict := range b.Dictionaries {
+			dict["tenant_id"] = id
+			if _, err = tx.Model("dict_item").Ctx(ctx).Data(dict).Insert(); err != nil {
 				return err
 			}
 		}
