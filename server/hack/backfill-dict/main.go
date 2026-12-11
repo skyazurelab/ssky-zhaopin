@@ -5,8 +5,18 @@
 //	go run ./hack/backfill-dict -dry-run
 //	go run ./hack/backfill-dict -tenant 1
 //	go run ./hack/backfill-dict -tenant 1 -dry-run
+//	go run ./hack/backfill-dict -tenant 1 -prune-custom -dry-run
+//	go run ./hack/backfill-dict -tenant 1 -prune-custom -force
 //
 // 幂等：已存在的 (tenant_id, dict_key, code) 组合会被跳过，不会重复插入。
+//
+// -prune-custom 会删除该租户 is_system=0 的自定义字典项，只保留系统内置字典，
+// 用于清理历史上手工录入、与内置字典语义重复的项。该操作不可逆，因此：
+//   - 必须同时指定 -tenant（不允许在全部租户上批量执行）；
+//   - 非 -dry-run 时必须加 -force 才会真正删除；
+//   - 删除前把待删数据写成 INSERT 脚本备份（-backup 指定路径，默认当前目录）。
+//
+// 删除后会在同一次运行中补齐缺失的系统字典项，因此不需要再跑一次。
 package main
 
 import (
@@ -14,9 +24,13 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
+	"time"
 
 	_ "github.com/gogf/gf/contrib/drivers/mysql/v2"
 	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
+	"github.com/gogf/gf/v2/container/gvar"
+	"github.com/gogf/gf/v2/database/gdb"
 
 	"recruit/server/internal/modules/platform"
 	tenantstore "recruit/server/internal/repository/tenant"
@@ -28,27 +42,46 @@ type tenantRow struct {
 	Name string
 }
 
-type dictRow struct {
-	DictKey string
-	Code    string
+var dictColumns = []string{
+	"id", "tenant_id", "dict_key", "code", "label", "sort", "status",
+	"value_type", "extra_json", "is_system", "remark", "created_at", "updated_at",
+}
+
+// dictFields 返回 Fields() 需要的可变参数形式。
+func dictFields() []any {
+	out := make([]any, 0, len(dictColumns))
+	for _, column := range dictColumns {
+		out = append(out, column)
+	}
+	return out
 }
 
 func main() {
-	tenantID := flag.Int64("tenant", 0, "只回填指定租户，0 表示全部")
-	dryRun := flag.Bool("dry-run", false, "只报告缺失，不实际写入")
+	tenantID := flag.Int64("tenant", 0, "只处理指定租户，0 表示全部")
+	dryRun := flag.Bool("dry-run", false, "只报告缺失与待清理项，不实际写入")
+	pruneCustom := flag.Bool("prune-custom", false, "删除 is_system=0 的自定义字典项，只保留系统字典")
+	force := flag.Bool("force", false, "与 -prune-custom 搭配，确认执行删除")
+	backup := flag.String("backup", "", "自定义字典备份文件路径，默认当前目录下自动命名")
 	flag.Parse()
+
+	if *pruneCustom {
+		if *tenantID <= 0 {
+			fatal("-prune-custom 必须同时指定 -tenant，禁止在全部租户上批量删除")
+		}
+		if !*dryRun && !*force {
+			fatal("-prune-custom 会删除数据，确认执行请加 -force（或先加 -dry-run 预览）")
+		}
+	}
 
 	ctx := context.Background()
 
-	// 查询所有租户（平台级查询，无租户作用域）
 	m := tenantstore.ModelWithoutScope(ctx, "tenant").Fields("id", "code", "name")
 	if *tenantID > 0 {
 		m = m.Where("id", *tenantID)
 	}
 	var tenants []tenantRow
 	if err := m.Scan(&tenants); err != nil {
-		fmt.Fprintf(os.Stderr, "查询租户失败: %v\n", err)
-		os.Exit(1)
+		fatal("查询租户失败: %v", err)
 	}
 	if len(tenants) == 0 {
 		fmt.Println("未找到租户")
@@ -59,30 +92,81 @@ func main() {
 	if *dryRun {
 		fmt.Println("[dry-run 模式]")
 	}
+	if *pruneCustom {
+		fmt.Println("[prune-custom：将删除 is_system=0 的自定义字典项]")
+	}
 
 	defaultRows := platform.BuildDefaultDictionaryRows()
-	totalInserted := 0
+	totalInserted, totalPruned := 0, 0
 
 	for _, t := range tenants {
 		fmt.Printf("\n租户 %d (%s - %s)\n", t.ID, t.Code, t.Name)
 
-		// 查询该租户已有的字典（平台级查询，无租户作用域）
-		var existing []dictRow
-		if err := tenantstore.ModelWithoutScope(ctx, "dict_item").
-			Fields("dict_key", "code").
+		records, err := tenantstore.ModelWithoutScope(ctx, "dict_item").
+			Fields(dictFields()...).
 			Where("tenant_id", t.ID).
-			Scan(&existing); err != nil {
+			Order("dict_key ASC, sort ASC, id ASC").
+			All()
+		if err != nil {
 			fmt.Fprintf(os.Stderr, "  查询字典失败: %v\n", err)
 			continue
 		}
 
-		existMap := make(map[string]bool)
-		for _, e := range existing {
-			key := e.DictKey + "|" + e.Code
-			existMap[key] = true
+		custom := make([]gdb.Record, 0)
+		for _, r := range records {
+			if r["is_system"].Int() == 0 {
+				custom = append(custom, r)
+			}
 		}
 
-		// 计算需要插入的行
+		kept := records
+		if len(custom) > 0 {
+			fmt.Printf("  自定义字典 %d 条（is_system=0）\n", len(custom))
+			for _, r := range custom {
+				fmt.Printf("    %s / %s = %s\n", r["dict_key"], r["code"], r["label"])
+			}
+			if *pruneCustom {
+				kept = make([]gdb.Record, 0, len(records)-len(custom))
+				for _, r := range records {
+					if r["is_system"].Int() != 0 {
+						kept = append(kept, r)
+					}
+				}
+				if *dryRun {
+					fmt.Printf("    [dry-run] 将删除以上 %d 条\n", len(custom))
+				} else {
+					path := *backup
+					if path == "" {
+						path = fmt.Sprintf("dict_custom_backup_tenant%d_%s.sql", t.ID, time.Now().Format("20060102_150405"))
+					}
+					if err = writeBackup(path, custom); err != nil {
+						fmt.Fprintf(os.Stderr, "  备份失败，跳过删除: %v\n", err)
+						kept = records
+					} else {
+						ids := make([]int64, 0, len(custom))
+						for _, r := range custom {
+							ids = append(ids, r["id"].Int64())
+						}
+						if _, err = tenantstore.DB().Model("dict_item").Ctx(ctx).
+							Where("tenant_id", t.ID).
+							WhereIn("id", ids).
+							Delete(); err != nil {
+							fmt.Fprintf(os.Stderr, "  删除失败: %v\n", err)
+							kept = records
+						} else {
+							totalPruned += len(custom)
+							fmt.Printf("    ✓ 已删除 %d 条，备份在 %s\n", len(custom), path)
+						}
+					}
+				}
+			}
+		}
+
+		existMap := make(map[string]bool, len(kept))
+		for _, r := range kept {
+			existMap[r["dict_key"].String()+"|"+r["code"].String()] = true
+		}
+
 		toInsert := make([]map[string]any, 0)
 		for _, row := range defaultRows {
 			key := row["dict_key"].(string) + "|" + row["code"].(string)
@@ -93,12 +177,11 @@ func main() {
 		}
 
 		if len(toInsert) == 0 {
-			fmt.Printf("  已有 %d 条字典，无需回填\n", len(existing))
+			fmt.Printf("  已有 %d 条系统字典，无需回填\n", len(kept))
 			continue
 		}
 
-		fmt.Printf("  已有 %d 条，需补充 %d 条\n", len(existing), len(toInsert))
-
+		fmt.Printf("  现有 %d 条，需补充 %d 条系统字典\n", len(kept), len(toInsert))
 		if *dryRun {
 			for _, row := range toInsert {
 				fmt.Printf("    [skip] %s / %s = %s\n", row["dict_key"], row["code"], row["label"])
@@ -106,8 +189,7 @@ func main() {
 			continue
 		}
 
-		// 批量插入（直接操作数据库，绕过租户作用域）
-		if _, err := tenantstore.DB().Model("dict_item").Ctx(ctx).Data(toInsert).Insert(); err != nil {
+		if _, err = tenantstore.DB().Model("dict_item").Ctx(ctx).Data(toInsert).Insert(); err != nil {
 			fmt.Fprintf(os.Stderr, "  插入失败: %v\n", err)
 			continue
 		}
@@ -116,6 +198,46 @@ func main() {
 	}
 
 	if !*dryRun {
-		fmt.Printf("\n总计插入 %d 条字典\n", totalInserted)
+		fmt.Printf("\n总计插入 %d 条，删除自定义 %d 条\n", totalInserted, totalPruned)
 	}
+}
+
+// writeBackup 把待删除的自定义字典写成可回放的 INSERT 脚本。
+func writeBackup(path string, records []gdb.Record) error {
+	var b strings.Builder
+	b.WriteString("-- dict_item 自定义字典备份（由 hack/backfill-dict 生成）\n")
+	b.WriteString("-- 恢复：逐条执行下列 INSERT 即可\n")
+	for _, r := range records {
+		values := make([]string, 0, len(dictColumns))
+		for _, col := range dictColumns {
+			values = append(values, sqlLiteral(col, r[col]))
+		}
+		fmt.Fprintf(&b, "INSERT INTO dict_item (%s) VALUES (%s);\n",
+			strings.Join(dictColumns, ", "), strings.Join(values, ", "))
+	}
+	return os.WriteFile(path, []byte(b.String()), 0o600)
+}
+
+// numericColumns 是 dict_item 的整数列，备份时按裸数字输出，避免回放时类型隐患。
+var numericColumns = map[string]bool{
+	"id": true, "tenant_id": true, "sort": true, "is_system": true,
+}
+
+// sqlLiteral 把列值转成 SQL 字面量：空值输出 NULL，整数列输出裸数字，其余输出转义后的字符串。
+func sqlLiteral(column string, v *gvar.Var) string {
+	if v == nil || v.IsNil() {
+		return "NULL"
+	}
+	if numericColumns[column] {
+		return v.String()
+	}
+	raw := v.String()
+	escaped := strings.ReplaceAll(raw, "\\", "\\\\")
+	escaped = strings.ReplaceAll(escaped, "'", "''")
+	return "'" + escaped + "'"
+}
+
+func fatal(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, format+"\n", args...)
+	os.Exit(1)
 }
