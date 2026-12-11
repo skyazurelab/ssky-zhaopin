@@ -1,0 +1,209 @@
+// Package jobseeker 实现后台求职者（C 端 user）管理。
+package jobseeker
+
+import (
+	"context"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/gogf/gf/v2/util/gconv"
+
+	apijs "recruit/server/api/v1/jobseeker"
+	"recruit/server/internal/authn"
+	"recruit/server/internal/consts"
+	repo "recruit/server/internal/repository/jobseeker"
+	resp "recruit/server/internal/response"
+)
+
+const (
+	statusActive   = "active"
+	statusDisabled = "disabled"
+)
+
+// ListQuery 是列表查询参数。
+type ListQuery struct {
+	Keyword   string
+	Status    string
+	HasResume string
+	Page      int
+	PageSize  int
+}
+
+// Service 承载求职者管理的查询与状态变更。
+type Service struct{}
+
+// NewService 创建服务。
+func NewService() *Service { return &Service{} }
+
+// List 返回求职者分页。
+func (s *Service) List(ctx context.Context, q ListQuery) (*apijs.Page, error) {
+	if err := requireTenantAdmin(ctx); err != nil {
+		return nil, err
+	}
+	if q.Status != "" && q.Status != statusActive && q.Status != statusDisabled {
+		return nil, errValidation([]apijs.FieldError{{Field: "status", Code: "invalid", Message: "status 只能是 active 或 disabled"}})
+	}
+	var hasResume *bool
+	switch strings.TrimSpace(q.HasResume) {
+	case "":
+	case "true", "1":
+		value := true
+		hasResume = &value
+	case "false", "0":
+		value := false
+		hasResume = &value
+	default:
+		return nil, errValidation([]apijs.FieldError{{Field: "has_resume", Code: "invalid", Message: "has_resume 只能是 true 或 false"}})
+	}
+
+	page, pageSize := consts.NormalizePage(q.Page, q.PageSize)
+	rows, total, counts, err := repo.List(ctx, repo.Filter{
+		Keyword:   strings.TrimSpace(q.Keyword),
+		Status:    q.Status,
+		HasResume: hasResume,
+		Page:      page,
+		PageSize:  pageSize,
+	})
+	if err != nil {
+		return nil, resp.NewError(consts.CodeInternal, "求职者查询失败")
+	}
+	list := make([]apijs.JobSeeker, 0, len(rows))
+	for i := range rows {
+		list = append(list, toJobSeeker(rows[i]))
+	}
+	return &apijs.Page{
+		List:     list,
+		Total:    total,
+		Page:     page,
+		PageSize: pageSize,
+		Counts: apijs.Ticket{
+			Total:      counts.Total,
+			Active:     counts.Active,
+			Disabled:   counts.Disabled,
+			WithResume: counts.WithResume,
+		},
+	}, nil
+}
+
+// Detail 返回求职者详情与简历数量。
+func (s *Service) Detail(ctx context.Context, id int64) (*apijs.Detail, error) {
+	if err := requireTenantAdmin(ctx); err != nil {
+		return nil, err
+	}
+	if id <= 0 {
+		return nil, errNotFound()
+	}
+	row, err := repo.Get(ctx, id)
+	if err != nil {
+		return nil, resp.NewError(consts.CodeInternal, "求职者查询失败")
+	}
+	if row == nil {
+		return nil, errNotFound()
+	}
+	count, err := repo.ResumeCount(ctx, id)
+	if err != nil {
+		count = 0
+	}
+	return &apijs.Detail{JobSeeker: toJobSeeker(*row), ResumeCount: count}, nil
+}
+
+// SetStatus 封禁或解封求职者账号；封禁时 reason 必填。
+func (s *Service) SetStatus(ctx context.Context, id int64, req apijs.StatusRequest) (*apijs.JobSeeker, error) {
+	if err := requireTenantAdmin(ctx); err != nil {
+		return nil, err
+	}
+	if id <= 0 {
+		return nil, errNotFound()
+	}
+	status := strings.TrimSpace(req.Status)
+	if status != statusActive && status != statusDisabled {
+		return nil, errValidation([]apijs.FieldError{{Field: "status", Code: "invalid", Message: "status 只能是 active 或 disabled"}})
+	}
+	if status == statusDisabled {
+		reason := ""
+		if req.Reason != nil {
+			reason = strings.TrimSpace(*req.Reason)
+		}
+		if count := utf8.RuneCountInString(reason); count < 2 || count > 200 {
+			return nil, errValidation([]apijs.FieldError{{Field: "reason", Code: "invalid", Message: "封禁时 reason 需为 2-200 个字符"}})
+		}
+	}
+
+	row, err := repo.Get(ctx, id)
+	if err != nil {
+		return nil, resp.NewError(consts.CodeInternal, "求职者查询失败")
+	}
+	if row == nil {
+		return nil, errNotFound()
+	}
+	if row.Status == status {
+		return nil, resp.NewError(consts.CodeConflict, "账号已是该状态")
+	}
+	if err = repo.UpdateStatus(ctx, id, status); err != nil {
+		return nil, resp.NewError(consts.CodeInternal, "状态更新失败")
+	}
+	row.Status = status
+	out := toJobSeeker(*row)
+	return &out, nil
+}
+
+func requireTenantAdmin(ctx context.Context) error {
+	principal, ok := authn.PrincipalFrom(ctx)
+	if !ok {
+		return resp.NewError(consts.CodeUnauthorized, "请先登录")
+	}
+	if principal.Scope != consts.ScopeAdmin {
+		return resp.NewError(consts.CodeForbidden, "仅租户后台可访问")
+	}
+	return nil
+}
+
+func toJobSeeker(row repo.Row) apijs.JobSeeker {
+	out := apijs.JobSeeker{
+		ID:          row.ID,
+		Mobile:      row.Mobile,
+		Nickname:    row.Nickname,
+		Gender:      row.Gender,
+		Status:      row.Status,
+		LastLoginAt: trimPtr(row.LastLoginAt),
+		CreatedAt:   trimString(row.CreatedAt),
+	}
+	if avatar := trimString(row.Avatar); avatar != "" {
+		out.Avatar = &avatar
+	}
+	out.Email = trimPtr(row.Email)
+	out.ResumeID = row.ResumeID
+	out.ResumeName = trimPtr(row.ResumeTitle)
+	out.EducationLevel = row.EducationLevel
+	out.JobStatus = row.JobStatus
+	out.ExpectCityCode = row.ExpectCityCode
+	out.ResumeStatus = row.ResumeStatus
+	out.ResumeUpdatedAt = trimPtr(row.ResumeUpdatedAt)
+	if row.WorkYears != nil {
+		years := gconv.Int(*row.WorkYears)
+		out.WorkYears = &years
+	}
+	return out
+}
+
+func trimString(value string) string {
+	return strings.TrimSpace(value)
+}
+
+// trimPtr 把空字符串指针折叠为 nil，避免前端渲染空值。
+func trimPtr(value *string) *string {
+	if value == nil {
+		return nil
+	}
+	trimmed := strings.TrimSpace(*value)
+	if trimmed == "" {
+		return nil
+	}
+	return &trimmed
+}
+
+func errValidation(fields []apijs.FieldError) error {
+	return resp.NewErrorData(consts.CodeUnprocessable, "参数校验失败", map[string]any{"errors": fields})
+}
+
+func errNotFound() error { return resp.NewError(consts.CodeNotFound, "求职者不存在") }

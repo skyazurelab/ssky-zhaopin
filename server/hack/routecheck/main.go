@@ -32,6 +32,7 @@ import (
 	_ "recruit/server/internal/modules/interview"
 	_ "recruit/server/internal/modules/jobfair"
 	_ "recruit/server/internal/modules/jobpost"
+	_ "recruit/server/internal/modules/jobseeker"
 	_ "recruit/server/internal/modules/moderation"
 	_ "recruit/server/internal/modules/notification"
 	_ "recruit/server/internal/modules/order"

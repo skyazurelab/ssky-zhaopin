@@ -655,6 +655,7 @@ func menuTree() []menuDef {
 			{ID: 22, Name: "简历管理", Path: "/recruit/resumes", Sort: 20, Perm: consts.PermResumeList},
 			{ID: 23, Name: "投递管理", Path: "/recruit/applications", Sort: 30, Perm: consts.PermApplicationList},
 			{ID: 24, Name: "面试管理", Path: "/recruit/interviews", Sort: 40, Perm: consts.PermInterviewList},
+			{ID: 25, Name: "求职者管理", Path: "/recruit/job-seekers", Sort: 50, Perm: consts.PermUserList},
 		}},
 		{ID: 3, Name: "企业管理", Path: "/recruit/companies", Icon: "building", Sort: 30, Perm: consts.PermCompanyList},
 		{ID: 4, Name: "内容运营", Path: "/content", Icon: "file-text", Sort: 40, Children: []menuDef{

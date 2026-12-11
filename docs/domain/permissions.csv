@@ -18,10 +18,10 @@ company.reject,企业审核驳回,action,admin,company,35,POST /admin/v1/compani
 company.disable,停用或恢复企业,action,admin,company,36,PATCH status 切换 active/disabled
 company.close,企业注销,action,admin,company,37,转 closed 并下架全部职位
 user,求职者,menu,admin,,40,
-user.list,求职者列表,action,admin,user,41,GET /admin/v1/users
-user.view,求职者详情,action,admin,user,42,
+user.list,求职者列表,action,admin,user,41,GET /admin/v1/job-seekers
+user.view,求职者详情,action,admin,user,42,GET /admin/v1/job-seekers/{id}
 user.update,编辑求职者,action,admin,user,43,
-user.status,封禁或解封,action,admin,user,44,POST /admin/v1/users/{id}/status
+user.status,封禁或解封,action,admin,user,44,POST /admin/v1/job-seekers/{id}/status
 resume,简历库,menu,admin,,50,
 resume.list,简历列表,action,admin,resume,51,GET /admin/v1/resumes
 resume.view,简历详情,action,admin,resume,52,
