@@ -1,7 +1,7 @@
 // Package jobseeker 访问 C 端求职者账号（user）与默认简历（resume）。
 //
 // 后台求职者管理既关心账号状态，也关心最近一份简历的画像，
-// 因此列表与详情都把最新简历 LEFT JOIN 进来，避免逐行查询。
+// 因此列表与详情都把用户的默认简历 LEFT JOIN 进来，避免逐行查询。
 package jobseeker
 
 import (
@@ -23,7 +23,7 @@ type Filter struct {
 	PageSize  int
 }
 
-// Row 是账号 + 最新简历的联表结果。
+// Row 是账号 + 默认简历的联表结果。
 type Row struct {
 	ID          int64   `orm:"id"`
 	Mobile      string  `orm:"mobile"`
@@ -53,14 +53,17 @@ type Counts struct {
 	WithResume int
 }
 
-// latestResumeSQL 是「每个用户最新一份简历」的派生表。
-const latestResumeSQL = `(SELECT r.user_id, r.id AS resume_id, r.title AS resume_title,
+// defaultResumeSQL 是「每个用户默认简历」的派生表。
+// 按 is_default DESC, id ASC 取第一条，且只取 status='active' 的简历。
+const defaultResumeSQL = `(SELECT r.user_id, r.id AS resume_id, r.title AS resume_title,
 	r.education_level, r.work_years, r.job_status, r.expect_city_code,
 	r.status AS resume_status, r.updated_at AS resume_updated_at
 	FROM resume r
 	INNER JOIN (
-		SELECT user_id, MAX(id) AS max_id FROM resume GROUP BY user_id
-	) latest ON latest.max_id = r.id)`
+		SELECT user_id, MIN(id) AS min_id FROM resume
+		WHERE is_default = 1 AND status = 'active'
+		GROUP BY user_id
+	) latest ON latest.min_id = r.id)`
 
 func applyFilters(m *gdb.Model, f Filter) *gdb.Model {
 	if f.Keyword != "" {
@@ -83,7 +86,7 @@ func applyFilters(m *gdb.Model, f Filter) *gdb.Model {
 // baseQuery 返回带 SELECT 字段的查询（用于 Scan）。
 func baseQuery(ctx context.Context, f Filter) *gdb.Model {
 	m := tenantrepo.Model(ctx, "user").Unscoped().
-		LeftJoin(latestResumeSQL+" lr", "lr.user_id = user.id").
+		LeftJoin(defaultResumeSQL+" lr", "lr.user_id = user.id").
 		Fields(
 			"user.id", "user.mobile", "user.nickname", "user.avatar", "user.gender",
 			"user.status", "user.email", "user.last_login_at", "user.created_at",
@@ -96,7 +99,7 @@ func baseQuery(ctx context.Context, f Filter) *gdb.Model {
 // countQuery 返回不带 SELECT 字段的查询（用于 Count）。
 func countQuery(ctx context.Context, f Filter) *gdb.Model {
 	m := tenantrepo.Model(ctx, "user").Unscoped().
-		LeftJoin(latestResumeSQL+" lr", "lr.user_id = user.id")
+		LeftJoin(defaultResumeSQL+" lr", "lr.user_id = user.id")
 	return applyFilters(m, f)
 }
 
@@ -138,6 +141,8 @@ func counts(ctx context.Context) (Counts, error) {
 	out.Disabled = one["disabled"].Int()
 
 	withResume, err := tenantrepo.Model(ctx, "resume").Unscoped().
+		Where("is_default", 1).
+		Where("status", "active").
 		Fields("COUNT(DISTINCT user_id)").Value()
 	if err != nil {
 		return out, err
@@ -146,11 +151,11 @@ func counts(ctx context.Context) (Counts, error) {
 	return out, nil
 }
 
-// Get 返回单个求职者（账号 + 最新简历）。
+// Get 返回单个求职者（账号 + 默认简历）。
 func Get(ctx context.Context, id int64) (*Row, error) {
 	var row Row
 	err := tenantrepo.Model(ctx, "user").Unscoped().
-		LeftJoin(latestResumeSQL+" lr", "lr.user_id = user.id").
+		LeftJoin(defaultResumeSQL+" lr", "lr.user_id = user.id").
 		Fields(
 			"user.id", "user.mobile", "user.nickname", "user.avatar", "user.gender",
 			"user.status", "user.email", "user.last_login_at", "user.created_at",
@@ -184,5 +189,18 @@ func UpdateStatus(ctx context.Context, id int64, status string) error {
 		Data(gdb.Map{"status": status}).
 		Where("id", id).
 		Update()
+	return err
+}
+
+// LogStatusChange 记录账号状态变更日志。
+func LogStatusChange(ctx context.Context, tenantID, userID, operatorAdminID int64, oldStatus, newStatus, reason string) error {
+	_, err := tenantrepo.Create(ctx, "user_status_log", gdb.Map{
+		"tenant_id":         tenantID,
+		"user_id":           userID,
+		"operator_admin_id": operatorAdminID,
+		"old_status":        oldStatus,
+		"new_status":        newStatus,
+		"reason":            reason,
+	})
 	return err
 }

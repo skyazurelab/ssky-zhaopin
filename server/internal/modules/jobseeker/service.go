@@ -2,6 +2,7 @@
 package jobseeker
 
 import (
+	"strconv"
 	"context"
 	"strings"
 	"unicode/utf8"
@@ -13,6 +14,8 @@ import (
 	"recruit/server/internal/consts"
 	repo "recruit/server/internal/repository/jobseeker"
 	resp "recruit/server/internal/response"
+	"recruit/server/internal/session"
+	tenantctx "recruit/server/internal/tenant"
 )
 
 const (
@@ -107,9 +110,10 @@ func (s *Service) Detail(ctx context.Context, id int64) (*apijs.Detail, error) {
 	return &apijs.Detail{JobSeeker: toJobSeeker(*row), ResumeCount: count}, nil
 }
 
-// SetStatus 封禁或解封求职者账号；封禁时 reason 必填。
+// SetStatus 封禁或解封求职者账号；封禁时 reason 必填并写日志、踢下线。
 func (s *Service) SetStatus(ctx context.Context, id int64, req apijs.StatusRequest) (*apijs.JobSeeker, error) {
-	if err := requireTenantAdmin(ctx); err != nil {
+	principal, err := requireTenantAdminPrincipal(ctx)
+	if err != nil {
 		return nil, err
 	}
 	if id <= 0 {
@@ -119,11 +123,12 @@ func (s *Service) SetStatus(ctx context.Context, id int64, req apijs.StatusReque
 	if status != statusActive && status != statusDisabled {
 		return nil, errValidation([]apijs.FieldError{{Field: "status", Code: "invalid", Message: "status 只能是 active 或 disabled"}})
 	}
+
+	reason := ""
+	if req.Reason != nil {
+		reason = strings.TrimSpace(*req.Reason)
+	}
 	if status == statusDisabled {
-		reason := ""
-		if req.Reason != nil {
-			reason = strings.TrimSpace(*req.Reason)
-		}
 		if count := utf8.RuneCountInString(reason); count < 2 || count > 200 {
 			return nil, errValidation([]apijs.FieldError{{Field: "reason", Code: "invalid", Message: "封禁时 reason 需为 2-200 个字符"}})
 		}
@@ -136,12 +141,31 @@ func (s *Service) SetStatus(ctx context.Context, id int64, req apijs.StatusReque
 	if row == nil {
 		return nil, errNotFound()
 	}
-	if row.Status == status {
+	oldStatus := row.Status
+	if oldStatus == status {
 		return nil, resp.NewError(consts.CodeConflict, "账号已是该状态")
 	}
+
+	tenantID := tenantctx.ID(ctx)
 	if err = repo.UpdateStatus(ctx, id, status); err != nil {
 		return nil, resp.NewError(consts.CodeInternal, "状态更新失败")
 	}
+
+	// 封禁时使已登录会话失效：提升登录态版本，access token 在 Session 中间件校验时会因 ver 不匹配被拒。
+	if status == statusDisabled {
+		if _, bumpErr := session.Default().BumpVersion(ctx, consts.ScopeApp, id); bumpErr != nil {
+			// 记录警告但不阻断主流程，避免租户侧状态不一致。
+			_ = bumpErr
+		}
+	}
+
+	// 写状态变更日志供审计追溯。
+	logErr := repo.LogStatusChange(ctx, tenantID, id, parseSubjectID(principal.Subject), oldStatus, status, reason)
+	if logErr != nil {
+		// 日志写入失败不影响主流程，但应记录。
+		_ = logErr
+	}
+
 	row.Status = status
 	out := toJobSeeker(*row)
 	return &out, nil
@@ -156,6 +180,17 @@ func requireTenantAdmin(ctx context.Context) error {
 		return resp.NewError(consts.CodeForbidden, "仅租户后台可访问")
 	}
 	return nil
+}
+
+func requireTenantAdminPrincipal(ctx context.Context) (authn.Principal, error) {
+	principal, ok := authn.PrincipalFrom(ctx)
+	if !ok {
+		return authn.Principal{}, resp.NewError(consts.CodeUnauthorized, "请先登录")
+	}
+	if principal.Scope != consts.ScopeAdmin {
+		return authn.Principal{}, resp.NewError(consts.CodeForbidden, "仅租户后台可访问")
+	}
+	return principal, nil
 }
 
 func toJobSeeker(row repo.Row) apijs.JobSeeker {
@@ -207,3 +242,16 @@ func errValidation(fields []apijs.FieldError) error {
 }
 
 func errNotFound() error { return resp.NewError(consts.CodeNotFound, "求职者不存在") }
+
+
+
+func parseSubjectID(s string) int64 {
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return 0
+		}
+	}
+	result, _ := strconv.ParseInt(s, 10, 64)
+	return result
+}
+

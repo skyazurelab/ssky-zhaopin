@@ -79,6 +79,17 @@ const userDDL = `CREATE TABLE user (
 	updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 )`
 
+const userStatusLogDDL = `CREATE TABLE user_status_log (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	tenant_id INTEGER NOT NULL DEFAULT 0,
+	user_id INTEGER NOT NULL DEFAULT 0,
+	operator_admin_id INTEGER NOT NULL DEFAULT 0,
+	old_status TEXT NOT NULL DEFAULT '',
+	new_status TEXT NOT NULL DEFAULT '',
+	reason TEXT NOT NULL DEFAULT '',
+	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+)`
+
 const resumeDDL = `CREATE TABLE resume (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	tenant_id INTEGER NOT NULL DEFAULT 0,
@@ -152,7 +163,7 @@ func newEnv(t *testing.T) *testEnv {
 
 func seedFixtures(t *testing.T, db gdb.DB) {
 	t.Helper()
-	dbtest.ApplySchema(t, db, userDDL, resumeDDL)
+	dbtest.ApplySchema(t, db, userDDL, userStatusLogDDL, resumeDDL)
 
 	ctx := context.Background()
 	insert := func(table string, row g.Map) {
@@ -166,7 +177,11 @@ func seedFixtures(t *testing.T, db gdb.DB) {
 	insert("user", g.Map{"id": 1003, "tenant_id": 1, "mobile": "13900001003", "nickname": "王五", "gender": "undisclosed", "status": "disabled"})
 	insert("user", g.Map{"id": 2001, "tenant_id": 2, "mobile": "13900002001", "nickname": "跨租户用户", "gender": "male", "status": "active"})
 
-	insert("resume", g.Map{"id": 100, "tenant_id": 1, "user_id": 1001, "title": "张三的简历", "education_level": "bachelor", "work_years": 3, "job_status": "looking", "expect_city_code": "110100", "status": "active", "is_default": 1})
+	insert("resume", g.Map{"id": 1001, "tenant_id": 1, "user_id": 1001, "title": "张三的旧简历", "education_level": "college", "work_years": 1, "job_status": "looking", "expect_city_code": "110100", "status": "active", "is_default": 0})
+	insert("resume", g.Map{"id": 1002, "tenant_id": 1, "user_id": 1001, "title": "张三的默认简历", "education_level": "bachelor", "work_years": 3, "job_status": "looking", "expect_city_code": "110100", "status": "active", "is_default": 1})
+	insert("resume", g.Map{"id": 1003, "tenant_id": 1, "user_id": 1001, "title": "张三的被屏蔽简历", "education_level": "master", "work_years": 5, "job_status": "not_looking", "expect_city_code": "310100", "status": "blocked", "is_default": 0})
+	insert("resume", g.Map{"id": 1004, "tenant_id": 1, "user_id": 1002, "title": "李四的简历", "education_level": "master", "work_years": 5, "job_status": "not_looking", "expect_city_code": "310100", "status": "active", "is_default": 1})
+	insert("resume", g.Map{"id": 2001, "tenant_id": 2, "user_id": 2001, "title": "跨租户简历", "education_level": "college", "work_years": 1, "job_status": "looking", "expect_city_code": "440100", "status": "active", "is_default": 1})
 	insert("resume", g.Map{"id": 101, "tenant_id": 1, "user_id": 1002, "title": "李四的简历", "education_level": "master", "work_years": 5, "job_status": "not_looking", "expect_city_code": "310100", "status": "active", "is_default": 1})
 	insert("resume", g.Map{"id": 200, "tenant_id": 2, "user_id": 2001, "title": "跨租户简历", "education_level": "college", "work_years": 1, "job_status": "looking", "expect_city_code": "440100", "status": "active", "is_default": 1})
 }
@@ -313,14 +328,17 @@ func TestGetJobSeekerDetail(t *testing.T) {
 	if detail.ID != 1001 || detail.Mobile != "13900001001" {
 		t.Fatalf("detail wrong: %+v", detail)
 	}
-	if detail.ResumeCount != 1 {
-		t.Fatalf("resume_count should be 1, got %d", detail.ResumeCount)
+	if detail.ResumeCount != 3 {
+		t.Fatalf("resume_count should be 3, got %d", detail.ResumeCount)
 	}
-	if detail.ResumeID == nil || *detail.ResumeID != 100 {
+	if detail.ResumeID == nil || *detail.ResumeID != 1002 {
 		t.Fatalf("resume_id wrong: %+v", detail)
 	}
 	if detail.EducationLevel == nil || *detail.EducationLevel != "bachelor" {
 		t.Fatalf("education_level wrong: %+v", detail)
+	}
+	if detail.WorkYears == nil || *detail.WorkYears != 3 {
+		t.Fatalf("work_years wrong: %+v", detail)
 	}
 
 	res, _ = env.do("GET", "/admin/v1/job-seekers/9999", "tenant-a", admin, nil)
@@ -400,6 +418,40 @@ func TestSetJobSeekerStatus(t *testing.T) {
 	if res.StatusCode != http.StatusNotFound {
 		t.Fatalf("missing user should be 404, got %d", res.StatusCode)
 	}
+
+	// 验证封禁日志已写入
+	ctx := context.Background()
+	var logCount int
+	var err error; logCount, err = env.db.Model("user_status_log").Ctx(ctx).Unscoped().Where("user_id", 1001).Count(); if err != nil {
+		t.Fatalf("count status log: %v", err)
+	}
+	if logCount < 1 {
+		t.Fatalf("expected at least 1 status log for user 1001, got %d", logCount)
+	}
+
+	var logRow struct {
+		OldStatus string `orm:"old_status"`
+		NewStatus string `orm:"new_status"`
+		Reason    string `orm:"reason"`
+	}
+	if err := env.db.Model("user_status_log").Ctx(ctx).Unscoped().Where("user_id", 1001).OrderDesc("id").Limit(1).Scan(&logRow); err != nil {
+		t.Fatalf("read status log: %v", err)
+	}
+	// 验证至少有一条封禁日志（可能有多条，包括后续解封）
+	var foundBanLog bool
+	allLogs, err := env.db.Model("user_status_log").Ctx(ctx).Unscoped().Where("user_id", 1001).All()
+	if err != nil {
+		t.Fatalf("read status logs: %v", err)
+	}
+	for _, log := range allLogs {
+		if log["old_status"].String() == "active" && log["new_status"].String() == "disabled" && log["reason"].String() == reason {
+			foundBanLog = true
+			break
+		}
+	}
+	if !foundBanLog {
+		t.Fatalf("expected ban log with old=active, new=disabled, reason=%q, got %d logs", reason, len(allLogs))
+	}
 }
 
 func TestJobSeekerPermissionChecks(t *testing.T) {
@@ -457,3 +509,9 @@ func TestJobSeekerCrossTenantIsolation(t *testing.T) {
 		t.Fatalf("tenant-b should not modify tenant-a user, got %d", res.StatusCode)
 	}
 }
+
+
+
+
+
+
