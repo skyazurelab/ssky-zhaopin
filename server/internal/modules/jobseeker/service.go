@@ -142,13 +142,14 @@ func (s *Service) SetStatus(ctx context.Context, id int64, req apijs.StatusReque
 		return nil, errNotFound()
 	}
 	oldStatus := row.Status
-	if oldStatus == status {
-		return nil, resp.NewError(consts.CodeConflict, "账号已是该状态")
-	}
 
 	tenantID := tenantctx.ID(ctx)
-	if err = repo.UpdateStatus(ctx, id, status); err != nil {
+	affected, err := repo.UpdateStatus(ctx, id, oldStatus, status)
+	if err != nil {
 		return nil, resp.NewError(consts.CodeInternal, "状态更新失败")
+	}
+	if affected == 0 {
+		return nil, resp.NewError(consts.CodeConflict, "账号已是该状态")
 	}
 
 	// 封禁时使已登录会话失效：提升登录态版本，access token 在 Session 中间件校验时会因 ver 不匹配被拒。
@@ -254,4 +255,5 @@ func parseSubjectID(s string) int64 {
 	result, _ := strconv.ParseInt(s, 10, 64)
 	return result
 }
+
 

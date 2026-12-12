@@ -26,7 +26,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 OPENAPI_DIR = os.path.join(ROOT, "docs", "api", "openapi")
 SERVER_DIR = os.path.join(ROOT, "server")
 
-DEFAULT_TARGETS = ["auth", "job-posts", "files", "resumes", "applications", "interviews", "notifications", "conversations", "catalog", "home", "companies", "banners", "feedback", "system", "moderation", "articles", "job-fairs", "agreements", "admin-users", "activities", "orders", "platform"]
+DEFAULT_TARGETS = ["auth", "job-posts", "files", "resumes", "applications", "interviews", "notifications", "conversations", "catalog", "home", "companies", "banners", "feedback", "system", "moderation", "articles", "job-fairs", "agreements", "admin-users", "activities", "orders", "platform", "job-seekers"]
 # /metrics 是运维端点，不进 OpenAPI 契约。
 IGNORED_ROUTES = {"/healthz", "/readyz", "/metrics", "/*"}
 
@@ -110,3 +110,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+

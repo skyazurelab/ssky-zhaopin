@@ -183,13 +183,17 @@ func ResumeCount(ctx context.Context, userID int64) (int, error) {
 		Count()
 }
 
-// UpdateStatus 修改账号状态。
-func UpdateStatus(ctx context.Context, id int64, status string) error {
-	_, err := tenantrepo.Model(ctx, "user").Unscoped().
-		Data(gdb.Map{"status": status}).
+// UpdateStatus 原子修改账号状态；若当前已是目标状态则返回 (0, nil)，调用方据此判 409。
+func UpdateStatus(ctx context.Context, id int64, oldStatus, newStatus string) (int64, error) {
+	result, err := tenantrepo.Model(ctx, "user").Unscoped().
+		Data(gdb.Map{"status": newStatus}).
 		Where("id", id).
+		Where("status", oldStatus).
 		Update()
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 // LogStatusChange 记录账号状态变更日志。
@@ -204,3 +208,4 @@ func LogStatusChange(ctx context.Context, tenantID, userID, operatorAdminID int6
 	})
 	return err
 }
+

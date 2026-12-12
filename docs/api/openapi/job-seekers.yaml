@@ -1,0 +1,155 @@
+openapi: 3.1.0
+info:
+  title: 后台求职者管理接口
+  version: 1.0.0
+  description: |
+    租户后台对 C 端求职者（user 表）的管理。
+
+    - 账号维度聚合默认简历画像；
+    - 封禁时即时踢下线（token 失效），并写状态变更日志；
+    - 权限码：`user.list`、`user.view`、`user.status`。
+
+servers:
+  - url: https://{tenantHost}
+    variables:
+      tenantHost:
+        default: demo.example.com
+        description: 租户域名
+security:
+  - bearerAuth: []
+tags:
+  - name: 求职者管理
+
+paths:
+  /admin/v1/job-seekers:
+    get:
+      tags: [求职者管理]
+      operationId: adminListJobSeekers
+      summary: 求职者列表
+      parameters:
+        - in: query
+          name: keyword
+          schema: { type: string }
+          description: 手机号/昵称/邮箱模糊匹配
+        - in: query
+          name: status
+          schema: { type: string, enum: [active, disabled] }
+          description: 账号状态筛选
+        - in: query
+          name: has_resume
+          schema: { type: string, enum: ["true", "false"] }
+          description: 是否有简历
+        - in: query
+          name: page
+          schema: { type: integer, minimum: 1, default: 1 }
+        - in: query
+          name: page_size
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: 分页结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobSeekerPage'
+      x-permission: user.list
+
+  /admin/v1/job-seekers/{id}:
+    get:
+      tags: [求职者管理]
+      operationId: adminGetJobSeeker
+      summary: 求职者详情
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: 详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobSeekerDetail'
+      x-permission: user.view
+
+  /admin/v1/job-seekers/{id}/status:
+    post:
+      tags: [求职者管理]
+      operationId: adminSetJobSeekerStatus
+      summary: 封禁或解封
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetStatusRequest'
+      responses:
+        '200':
+          description: 更新后的账号信息
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobSeeker'
+        '409':
+          description: 账号已是该状态
+      x-permission: user.status
+
+components:
+  schemas:
+    JobSeeker:
+      type: object
+      properties:
+        id: { type: integer }
+        mobile: { type: string }
+        nickname: { type: string }
+        avatar: { type: string, nullable: true }
+        gender: { type: string }
+        status: { type: string, enum: [active, disabled] }
+        email: { type: string, nullable: true }
+        last_login_at: { type: string, nullable: true }
+        created_at: { type: string }
+        resume_id: { type: integer, nullable: true }
+        resume_name: { type: string, nullable: true }
+        education_level: { type: string, nullable: true }
+        work_years: { type: integer, nullable: true }
+        job_status: { type: string, nullable: true }
+        expect_city_code: { type: string, nullable: true }
+        resume_status: { type: string, nullable: true }
+        resume_updated_at: { type: string, nullable: true }
+
+    JobSeekerPage:
+      type: object
+      properties:
+        list: { type: array, items: { $ref: '#/components/schemas/JobSeeker' } }
+        total: { type: integer }
+        page: { type: integer }
+        page_size: { type: integer }
+        counts: { $ref: '#/components/schemas/Ticket' }
+
+    Ticket:
+      type: object
+      properties:
+        total: { type: integer }
+        active: { type: integer }
+        disabled: { type: integer }
+        with_resume: { type: integer }
+
+    JobSeekerDetail:
+      allOf:
+        - $ref: '#/components/schemas/JobSeeker'
+        - type: object
+          properties:
+            resume_count: { type: integer }
+
+    SetStatusRequest:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [active, disabled] }
+        reason: { type: string, minLength: 2, maxLength: 200 }

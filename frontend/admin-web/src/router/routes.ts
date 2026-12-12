@@ -343,3 +343,4 @@ export const REGISTERED_PATHS = routes.flatMap((route) => {
     ...children.map((child) => (child.path.startsWith('/') ? child.path : `${base}/${child.path}`))
   ]
 })
+
