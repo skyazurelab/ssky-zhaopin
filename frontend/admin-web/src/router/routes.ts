@@ -179,6 +179,12 @@ export const routes: RouteRecordRaw[] = [
         meta: { permission: 'red_packet.read', title: '红包活动' }
       },
       {
+        path: 'content/distribution',
+        name: 'content-distribution',
+        component: () => import('@/views/content/Distribution.vue'),
+        meta: { permission: 'distribution.read', title: '分销记录' }
+      },
+      {
         path: 'content/announcements',
         name: 'content-announcements',
         component: () => import('@/views/content/Announcements.vue'),

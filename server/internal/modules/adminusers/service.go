@@ -666,6 +666,7 @@ func menuTree() []menuDef {
 			{ID: 45, Name: "直播管理", Path: "/content/live-rooms", Sort: 50, Perm: consts.PermLiveRoomRead},
 			{ID: 46, Name: "红包活动", Path: "/content/red-packets", Sort: 60, Perm: consts.PermRedPacketRead},
 			{ID: 47, Name: "公告管理", Path: "/content/announcements", Sort: 70, Perm: consts.PermNotice},
+			{ID: 48, Name: "分销记录", Path: "/content/distribution", Sort: 80, Perm: consts.PermDistributionRead},
 		}},
 		{ID: 6, Name: "交易管理", Path: "/finance", Icon: "wallet", Sort: 50, Children: []menuDef{
 			{ID: 61, Name: "订单管理", Path: "/finance/orders", Sort: 10, Perm: consts.PermOrderList},

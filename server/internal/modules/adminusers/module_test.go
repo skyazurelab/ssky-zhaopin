@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"recruit/server/internal/testkit/dbtest"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -518,5 +519,69 @@ func TestMenusFollowPermissions(t *testing.T) {
 	res, _ := env.do("GET", "/admin/v1/menus", "tenant-a", "", nil)
 	if res.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("missing token should be 401, got %d", res.StatusCode)
+	}
+}
+
+// TestMenuPathsMatchFeatureRoutes 守住 §9 风险 13：菜单叶子 path 必须在前端注册表存在。
+// 新增、改名或删除页面时同步改这里的清单，忘记注册路由会在 CI 暴露。
+func TestMenuPathsMatchFeatureRoutes(t *testing.T) {
+	env := newEnv(t)
+	admin := env.token(1, "1", consts.ScopeAdmin)
+	_, body := env.do("GET", "/admin/v1/menus", "tenant-a", admin, nil)
+	menus := decodeData[apiu.MenuList](t, body)
+
+	known := map[string]bool{
+		"/dashboard":                     true,
+		"/recruit/jobs":                  true,
+		"/recruit/resumes":               true,
+		"/recruit/applications":          true,
+		"/recruit/interviews":            true,
+		"/recruit/job-seekers":           true,
+		"/recruit/companies":             true,
+		"/content/articles":              true,
+		"/content/job-fairs":             true,
+		"/content/moderation":            true,
+		"/content/banners":               true,
+		"/content/live-rooms":            true,
+		"/content/red-packets":           true,
+		"/content/announcements":         true,
+		"/content/distribution":          true,
+		"/finance/orders":                true,
+		"/finance/invoices":              true,
+		"/finance/plans":                 true,
+		"/service/feedback":              true,
+		"/service/complaints":            true,
+		"/system/users":                  true,
+		"/system/roles":                  true,
+		"/content/agreements":            true,
+		"/system/notifications":          true,
+		"/system/notification-templates": true,
+		"/system/dictionaries":           true,
+		"/system/settings":               true,
+		"/system/audit-logs":             true,
+		"/system/sensitive-words":        true,
+		"/system/files":                  true,
+	}
+	var walk func(items []apiu.MenuItem)
+	walk = func(items []apiu.MenuItem) {
+		for _, item := range items {
+			if len(item.Children) > 0 {
+				walk(item.Children)
+				continue
+			}
+			if !known[item.Path] {
+				t.Fatalf("menu %q (%s) 未在前端注册表命中", item.Name, item.Path)
+			}
+			delete(known, item.Path)
+		}
+	}
+	walk(menus.List)
+	if len(known) > 0 {
+		paths := make([]string, 0, len(known))
+		for path := range known {
+			paths = append(paths, path)
+		}
+		sort.Strings(paths)
+		t.Fatalf("以下路由已注册但没有菜单入口：%v", paths)
 	}
 }

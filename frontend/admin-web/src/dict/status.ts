@@ -148,6 +148,18 @@ export const JOB_SEEKER_STATUS: Record<string, StatusMeta> = {
   disabled: { label: '已封禁', tone: 'danger' }
 }
 
+export const COMMISSION_STATUS: Record<string, StatusMeta> = {
+  pending: { label: '待结算', tone: 'warning' },
+  settled: { label: '已结算', tone: 'success' },
+  cancelled: { label: '已取消', tone: 'info' }
+}
+
+export const COMMISSION_SCENE: Record<string, StatusMeta> = {
+  invite_register: { label: '邀请注册', tone: 'info' },
+  invite_purchase: { label: '邀请购买', tone: 'primary' },
+  activity: { label: '活动奖励', tone: 'success' }
+}
+
 export const SENSITIVE_LEVEL: Record<string, StatusMeta> = {
   block: { label: '拦截', tone: 'danger' },
   review: { label: '人工审核', tone: 'warning' }

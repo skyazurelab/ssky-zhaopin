@@ -14,7 +14,7 @@ export interface NavItem {
 }
 
 /** 后端 /admin/v1/menus 异常时的兜底菜单，与 adminusers.menuTree() 保持一致 */
-const FALLBACK: NavItem[] = [
+export const FALLBACK_MENU: NavItem[] = [
   { id: 1, name: '工作台', path: '/dashboard', icon: 'dashboard', children: [], permission: 'dashboard' },
   {
     id: 2,
@@ -42,7 +42,8 @@ const FALLBACK: NavItem[] = [
       { id: 44, name: '广告位', path: '/content/banners', children: [], permission: 'banner.list' },
       { id: 45, name: '直播管理', path: '/content/live-rooms', children: [], permission: 'live_room.read' },
       { id: 46, name: '红包活动', path: '/content/red-packets', children: [], permission: 'red_packet.read' },
-      { id: 47, name: '公告管理', path: '/content/announcements', children: [], permission: 'notice' }
+      { id: 47, name: '公告管理', path: '/content/announcements', children: [], permission: 'notice' },
+      { id: 48, name: '分销记录', path: '/content/distribution', children: [], permission: 'distribution.read' }
     ]
   },
   {
@@ -52,7 +53,8 @@ const FALLBACK: NavItem[] = [
     icon: 'wallet',
     children: [
       { id: 61, name: '订单管理', path: '/finance/orders', children: [], permission: 'order.list' },
-      { id: 62, name: '发票管理', path: '/finance/invoices', children: [], permission: 'invoice.list' }
+      { id: 62, name: '发票管理', path: '/finance/invoices', children: [], permission: 'invoice.list' },
+      { id: 63, name: '套餐与订阅', path: '/finance/plans', children: [], permission: 'package.list' }
     ]
   },
   {
@@ -168,7 +170,7 @@ export const useMenuStore = defineStore('menu', {
         nav = toNav(result.list ?? [])
         this.source = 'api'
       } catch {
-        nav = FALLBACK
+        nav = FALLBACK_MENU
         this.source = 'fallback'
       }
       this.items = filterByPermission(nav, (code) => session.can('admin', code))

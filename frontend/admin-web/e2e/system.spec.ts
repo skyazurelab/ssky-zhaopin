@@ -14,6 +14,23 @@ test.describe('系统与权限', () => {
     await loginAdmin(page)
   })
 
+  test('后端菜单每个入口都能命中真实页面', async ({ page }) => {
+    const menu = page.locator('.sidebar-menu')
+    await expect(menu).toBeVisible()
+
+    const paths = await menu.locator('.el-menu-item').evaluateAll((nodes) =>
+      nodes.map((node) => node.getAttribute('index') ?? '').filter((path) => path.startsWith('/'))
+    )
+    expect(paths.length).toBeGreaterThan(10)
+
+    for (const path of paths) {
+      await page.goto(path)
+      // 详情页靠路径参数路由；无数据时落 404 属正常，这里只守「菜单 path 没有被前端注册」
+      const notFound = await page.locator('.el-result').filter({ hasText: '页面不存在' }).count()
+      expect(notFound, `菜单 ${path} 未在前端注册`).toBe(0)
+    }
+  })
+
   test('通配角色（*）的权限树只读，保存不会清空权限', async ({ page }) => {
     await page.goto('/system/roles')
     await expect(page.locator('.page-title h2')).toHaveText('角色权限')
