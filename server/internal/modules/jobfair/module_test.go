@@ -551,8 +551,9 @@ func TestExportSignupsCSVMatchesList(t *testing.T) {
 	admin := env.token(1, "1", consts.ScopeAdmin)
 	ctx := context.Background()
 	for _, row := range []g.Map{
-		{"id": 20, "tenant_id": 1, "target_type": "job_fair", "target_id": 1, "user_id": 0, "name": "李雷", "phone": "13600136000", "status": "pending", "source": "app", "created_at": "2026-11-12 02:00:00", "updated_at": "2026-11-12 02:00:00"},
-		{"id": 21, "tenant_id": 1, "target_type": "job_fair", "target_id": 1, "user_id": 0, "name": "韩梅梅", "phone": "13500135000", "status": "checked_in", "source": "app", "created_at": "2026-11-12 03:00:00", "updated_at": "2026-11-12 03:00:00"},
+		// 真实 DDL 有 uk_tenant_id_target_type_target_id_user_id，同一场次内 user_id 必须不同。
+		{"id": 20, "tenant_id": 1, "target_type": "job_fair", "target_id": 1, "user_id": 1001, "name": "李雷", "phone": "13600136000", "status": "pending", "source": "app", "created_at": "2026-11-12 02:00:00", "updated_at": "2026-11-12 02:00:00"},
+		{"id": 21, "tenant_id": 1, "target_type": "job_fair", "target_id": 1, "user_id": 1002, "name": "韩梅梅", "phone": "13500135000", "status": "checked_in", "source": "app", "created_at": "2026-11-12 03:00:00", "updated_at": "2026-11-12 03:00:00"},
 	} {
 		if _, err := env.db.Model("event_signup").Ctx(ctx).Unscoped().Data(row).Insert(); err != nil {
 			t.Fatalf("seed export signup: %v", err)

@@ -2,6 +2,7 @@ package jobs_test
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -36,6 +37,8 @@ func quotaTestDB(t *testing.T) gdb.DB {
 		`CREATE TABLE company_user (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			tenant_id INTEGER NOT NULL DEFAULT 0, company_id INTEGER NOT NULL DEFAULT 0,
+			username TEXT NOT NULL DEFAULT '', password_hash TEXT NOT NULL DEFAULT '',
+			mobile TEXT NOT NULL DEFAULT '',
 			is_owner INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active'
 		)`,
 		`CREATE TABLE company_package_order (
@@ -92,10 +95,21 @@ func seedQuota(t *testing.T, db gdb.DB) {
 	// 企业 14 的订阅已过期，不参与采集。
 	subscription(602, 1, 14, "2026-01-01 00:00:00", 10, 10, 5, 5, 100, 100, 3, 3)
 
-	insert("company_user", g.Map{"id": 900, "tenant_id": 1, "company_id": 12, "is_owner": 1, "status": "active"})
-	insert("company_user", g.Map{"id": 901, "tenant_id": 1, "company_id": 12, "is_owner": 0, "status": "active"})
-	insert("company_user", g.Map{"id": 902, "tenant_id": 1, "company_id": 12, "is_owner": 0, "status": "active"})
-	insert("company_user", g.Map{"id": 903, "tenant_id": 1, "company_id": 13, "is_owner": 0, "status": "active"})
+	// username/password_hash 在真实 DDL 中是 NOT NULL 且无默认值；
+	// mobile 默认空串且带 uk_tenant_id_mobile，逐条给不同值避免唯一键冲突。
+	member := func(id, companyID int64, isOwner int) {
+		t.Helper()
+		insert("company_user", g.Map{
+			"id": id, "tenant_id": 1, "company_id": companyID,
+			"username": fmt.Sprintf("member%d", id), "password_hash": "x",
+			"mobile":   fmt.Sprintf("139%08d", id),
+			"is_owner": isOwner, "status": "active",
+		})
+	}
+	member(900, 12, 1)
+	member(901, 12, 0)
+	member(902, 12, 0)
+	member(903, 13, 0)
 }
 
 func TestCollectQuotaUsageRefreshesGauges(t *testing.T) {
