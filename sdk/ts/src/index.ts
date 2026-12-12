@@ -17,6 +17,7 @@ export * from './home';
 export * from './interviews';
 export * from './job-fairs';
 export * from './job-posts';
+export * from './job-seekers';
 export * from './moderation';
 export * from './notifications';
 export * from './orders';

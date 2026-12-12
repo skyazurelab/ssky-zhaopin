@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/util/gconv"
 
 	apijs "recruit/server/api/v1/jobseeker"
@@ -81,7 +82,7 @@ func (s *Service) List(ctx context.Context, q ListQuery) (*apijs.Page, error) {
 		Total:    total,
 		Page:     page,
 		PageSize: pageSize,
-		Counts: apijs.Ticket{
+		Counts: apijs.Counts{
 			Total:      counts.Total,
 			Active:     counts.Active,
 			Disabled:   counts.Disabled,
@@ -149,6 +150,15 @@ func (s *Service) SetStatus(ctx context.Context, id int64, req apijs.StatusReque
 	}
 
 	tenantID := tenantctx.ID(ctx)
+	// 封禁先注销会话再改状态：缓存故障时直接失败，避免出现“状态已禁用但 token 仍可用”。
+	// enable 不需要踢下线，只有 disable 递增版本。
+	if status == statusDisabled {
+		if _, bumpErr := session.Default().BumpVersion(ctx, consts.ScopeApp, id); bumpErr != nil {
+			g.Log().Errorf(ctx, "bump session version on disable user %d: %v", id, bumpErr)
+			return nil, resp.NewError(consts.CodeInternal, "会话注销失败，请稍后重试")
+		}
+	}
+
 	// 条件更新兜住并发：另一请求已抢先改成目标状态时这里影响 0 行，同样回 409。
 	affected, err := repo.UpdateStatus(ctx, id, oldStatus, status)
 	if err != nil {
@@ -158,19 +168,10 @@ func (s *Service) SetStatus(ctx context.Context, id int64, req apijs.StatusReque
 		return nil, resp.NewError(consts.CodeConflict, "账号状态已被其他操作修改，请刷新后重试")
 	}
 
-	// 封禁时使已登录会话失效：提升登录态版本，access token 在 Session 中间件校验时会因 ver 不匹配被拒。
-	if status == statusDisabled {
-		if _, bumpErr := session.Default().BumpVersion(ctx, consts.ScopeApp, id); bumpErr != nil {
-			// 记录警告但不阻断主流程，避免租户侧状态不一致。
-			_ = bumpErr
-		}
-	}
-
 	// 写状态变更日志供审计追溯。
-	logErr := repo.LogStatusChange(ctx, tenantID, id, parseSubjectID(principal.Subject), oldStatus, status, reason)
-	if logErr != nil {
-		// 日志写入失败不影响主流程，但应记录。
-		_ = logErr
+	// 日志失败不回滚状态变更，但必须落到服务日志，否则封禁原因彻底丢失且无人知晓。
+	if logErr := repo.LogStatusChange(ctx, tenantID, id, parseSubjectID(principal.Subject), oldStatus, status, reason); logErr != nil {
+		g.Log().Errorf(ctx, "write user_status_log for user %d (%s -> %s): %v", id, oldStatus, status, logErr)
 	}
 
 	row.Status = status

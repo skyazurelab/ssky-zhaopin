@@ -22,6 +22,7 @@ import (
 	"recruit/server/internal/middleware"
 	permissionrepo "recruit/server/internal/repository/permission"
 	tenantrepo "recruit/server/internal/repository/tenant"
+	"recruit/server/internal/session"
 	tenantctx "recruit/server/internal/tenant"
 	"recruit/server/internal/testkit"
 	"recruit/server/internal/trace"
@@ -383,6 +384,11 @@ func TestGetJobSeekerDetail(t *testing.T) {
 func TestSetJobSeekerStatus(t *testing.T) {
 	env := newEnv(t)
 	admin := env.token(1, "1", consts.ScopeAdmin)
+	sessionCtx := tenantctx.With(context.Background(), tenantctx.Info{ID: 1, Code: "tenant-a", Status: consts.TenantStatusActive})
+	versionBefore, err := session.Default().Version(sessionCtx, consts.ScopeApp, 1001)
+	if err != nil {
+		t.Fatalf("read session version before disable: %v", err)
+	}
 
 	reason := "违规操作"
 	res, body := env.do("POST", "/admin/v1/job-seekers/1001/status", "tenant-a", admin, map[string]any{
@@ -395,6 +401,14 @@ func TestSetJobSeekerStatus(t *testing.T) {
 	updated := decodeData[apijs.JobSeeker](t, body)
 	if updated.ID != 1001 || updated.Status != "disabled" {
 		t.Fatalf("status not updated: %+v", updated)
+	}
+	// 封禁必须同时提升登录态版本：Session 中间件按 ver 比对，旧 access token 随即 401。
+	versionAfter, err := session.Default().Version(sessionCtx, consts.ScopeApp, 1001)
+	if err != nil {
+		t.Fatalf("read session version after disable: %v", err)
+	}
+	if versionAfter != versionBefore+1 {
+		t.Fatalf("session version = %d, want %d (bumped once)", versionAfter, versionBefore+1)
 	}
 
 	res, _ = env.do("POST", "/admin/v1/job-seekers/1001/status", "tenant-a", admin, map[string]any{
@@ -449,9 +463,7 @@ func TestSetJobSeekerStatus(t *testing.T) {
 
 	// 验证封禁日志已写入
 	ctx := context.Background()
-	var logCount int
-	var err error
-	logCount, err = env.db.Model("user_status_log").Ctx(ctx).Unscoped().Where("user_id", 1001).Count()
+	logCount, err := env.db.Model("user_status_log").Ctx(ctx).Unscoped().Where("user_id", 1001).Count()
 	if err != nil {
 		t.Fatalf("count status log: %v", err)
 	}

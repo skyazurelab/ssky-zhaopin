@@ -160,10 +160,10 @@ func GetForUser(ctx context.Context, id, userID int64) (*Resume, error) {
 	return &row, nil
 }
 
-// GetTalent 读取人才库可见简历：公开且 active。
+// GetTalent 读取人才库可见简历：公开、active 且账号未被封禁。
 func GetTalent(ctx context.Context, id int64) (*Resume, error) {
 	var row Resume
-	if err := scoped(ctx).
+	if err := activeAccountOnly(ctx, scoped(ctx)).
 		Where("id", id).
 		Where("is_public", 1).
 		Where("status", "active").
@@ -277,9 +277,9 @@ var educationRank = map[string]int{
 	"doctor":      5,
 }
 
-// ListTalents 返回人才库列表：只命中 is_public=1 且 status='active'。
+// ListTalents 返回人才库列表：只命中 is_public=1、status='active' 且账号未被封禁的简历。
 func ListTalents(ctx context.Context, f TalentFilter) ([]Resume, int, error) {
-	base := scoped(ctx).Where("is_public", 1).Where("status", "active")
+	base := activeAccountOnly(ctx, scoped(ctx)).Where("is_public", 1).Where("status", "active")
 	if keyword := strings.TrimSpace(f.Keyword); keyword != "" {
 		like := "%" + keyword + "%"
 		base = base.Where("(title LIKE ? OR name LIKE ? OR self_intro LIKE ?)", like, like, like)
@@ -326,6 +326,17 @@ func ListTalents(ctx context.Context, f TalentFilter) ([]Resume, int, error) {
 		return nil, 0, err
 	}
 	return result, total, nil
+}
+
+// activeAccountOnly 追加账号状态条件，把被封禁求职者的简历挡在企业侧人才库之外。
+// is_public 是求职者自己的开关，封禁是后台在账号维度执行的，两者必须同时满足。
+// 没有租户上下文时 scoped 已经查不到任何行，这里直接返回，便于单元测试复用。
+func activeAccountOnly(ctx context.Context, m *gdb.Model) *gdb.Model {
+	tenantID := tenantctx.ID(ctx)
+	if tenantID <= 0 {
+		return m
+	}
+	return m.Where("user_id NOT IN (SELECT id FROM `user` WHERE tenant_id = ? AND status <> ?)", tenantID, "active")
 }
 
 // talentOrderClause 把契约 sort 参数限制在白名单内，杜绝 SQL 注入。

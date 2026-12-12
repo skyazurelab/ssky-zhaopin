@@ -1,11 +1,206 @@
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { adminListJobSeekers, adminSetJobSeekerStatus } from '@recruit/sdk'
+import { adminClient } from '@/api/client'
+import PageHeader from '@/components/PageHeader.vue'
+import DataTable, { type TableColumn } from '@/components/DataTable.vue'
+import StatusTag from '@/components/StatusTag.vue'
+import PermissionButton from '@/components/PermissionButton.vue'
+import ReasonDialog from '@/components/ReasonDialog.vue'
+import { useTable } from '@/composables/useTable'
+import { JOB_SEEKER_STATUS } from '@/dict/status'
+import { EDUCATION_LEVEL, JOB_INTENT_STATUS, profileLabel } from '@/dict/profile'
+import { formatDateTime } from '@/utils/format'
+import { errorMessage } from '@/utils/error'
+
+const route = useRoute()
+const router = useRouter()
+
+const keyword = ref(typeof route.query.keyword === 'string' ? route.query.keyword : '')
+const status = ref(typeof route.query.status === 'string' ? route.query.status : '')
+const hasResume = ref(typeof route.query.has_resume === 'string' ? route.query.has_resume : '')
+const acting = ref(false)
+const countsLoaded = ref(false)
+const counts = ref({ total: 0, active: 0, disabled: 0, with_resume: 0 })
+const banDialog = ref<{ open: boolean; row: Record<string, any> | null }>({ open: false, row: null })
+
+const columns: TableColumn[] = [
+  { prop: 'id', label: 'ID', width: 80 },
+  { prop: 'mobile', label: '手机号', width: 130 },
+  { prop: 'nickname', label: '昵称', minWidth: 120 },
+  { prop: 'resume_name', label: '默认简历', minWidth: 160 },
+  { prop: 'education_level', label: '学历', width: 90 },
+  { prop: 'work_years', label: '经验', width: 90 },
+  { prop: 'job_status', label: '求职状态', width: 100 },
+  { prop: 'status', label: '账号状态', width: 100 },
+  { prop: 'last_login_at', label: '最近登录', width: 140 },
+  { prop: 'created_at', label: '注册时间', width: 140 }
+]
+
+const { rows, total, page, pageSize, loading, error, load, reload, setPage, setPageSize } = useTable<any>(
+  async (query) => {
+    const result = await adminListJobSeekers(adminClient, {
+      query: {
+        keyword: keyword.value || undefined,
+        status: (status.value || undefined) as any,
+        has_resume: (hasResume.value || undefined) as any,
+        ...query
+      }
+    })
+    // counts 与当前筛选口径一致（后端按筛选条件统计），每次查询都刷新。
+    counts.value = {
+      total: result.counts?.total ?? 0,
+      active: result.counts?.active ?? 0,
+      disabled: result.counts?.disabled ?? 0,
+      with_resume: result.counts?.with_resume ?? 0
+    }
+    countsLoaded.value = true
+    return result as { list: any[]; total?: number }
+  },
+  { immediate: false }
+)
+
+function search() {
+  router.replace({
+    query: {
+      keyword: keyword.value || undefined,
+      status: status.value || undefined,
+      has_resume: hasResume.value || undefined
+    }
+  })
+  reload()
+}
+
+function resetFilters() {
+  keyword.value = ''
+  status.value = ''
+  hasResume.value = ''
+  router.replace({ query: {} })
+  reload()
+}
+
+async function confirmBan(reason: string) {
+  const row = banDialog.value.row
+  if (!row) return
+  acting.value = true
+  try {
+    await adminSetJobSeekerStatus(adminClient, { id: row.id, body: { status: 'disabled', reason } })
+    ElMessage.success(`已封禁「${row.nickname || row.mobile}」，该账号已强制下线`)
+    banDialog.value.open = false
+    await load()
+  } catch (err) {
+    ElMessage.error(errorMessage(err))
+  } finally {
+    acting.value = false
+  }
+}
+
+async function unban(row: Record<string, any>) {
+  try {
+    await ElMessageBox.confirm(`确认解封「${row.nickname || row.mobile}」？解封后该账号可重新登录。`, '解封账号', {
+      type: 'warning'
+    })
+  } catch {
+    return
+  }
+  acting.value = true
+  try {
+    await adminSetJobSeekerStatus(adminClient, { id: row.id, body: { status: 'active' } })
+    ElMessage.success('已解封')
+    await load()
+  } catch (err) {
+    ElMessage.error(errorMessage(err))
+  } finally {
+    acting.value = false
+  }
+}
+
+onMounted(load)
+</script>
+
 <template>
-  <div class="page-container">
-    <a-card title="求职者管理">
-      <p>功能开发中，敬请期待。</p>
-    </a-card>
+  <div class="page">
+    <PageHeader title="求职者管理" description="C 端求职者账号管理：封禁即时踢下线，封禁原因全程留痕">
+      <el-tag v-if="countsLoaded" type="info" effect="plain">
+        当前筛选 {{ counts.total }} 人 · 正常 {{ counts.active }} · 已封禁 {{ counts.disabled }} · 有简历 {{ counts.with_resume }}
+      </el-tag>
+    </PageHeader>
+
+    <div class="panel">
+      <div class="filters">
+        <el-input v-model="keyword" placeholder="手机号 / 昵称 / 邮箱" clearable style="width: 240px" @keyup.enter="search" />
+        <el-select v-model="status" placeholder="账号状态" clearable style="width: 140px">
+          <el-option label="正常" value="active" />
+          <el-option label="已封禁" value="disabled" />
+        </el-select>
+        <el-select v-model="hasResume" placeholder="有无简历" clearable style="width: 140px">
+          <el-option label="有简历" value="true" />
+          <el-option label="无简历" value="false" />
+        </el-select>
+        <el-button type="primary" @click="search">查询</el-button>
+        <el-button @click="resetFilters">重置</el-button>
+      </div>
+
+      <DataTable
+        :rows="rows"
+        :columns="columns"
+        :loading="loading"
+        :error="error"
+        :total="total"
+        :page="page"
+        :page-size="pageSize"
+        :action-width="130"
+        @update:page="setPage"
+        @update:page-size="setPageSize"
+        @retry="load"
+      >
+        <template #cell-nickname="{ row }">
+          <router-link :to="`/recruit/job-seekers/${row.id}`">{{ row.nickname || '未设置昵称' }}</router-link>
+        </template>
+        <template #cell-resume_name="{ row }">
+          <router-link v-if="row.resume_id" :to="`/recruit/resumes/${row.resume_id}`">{{ row.resume_name || '未命名简历' }}</router-link>
+          <span v-else class="muted">暂无简历</span>
+        </template>
+        <template #cell-education_level="{ row }">{{ profileLabel(EDUCATION_LEVEL, row.education_level) }}</template>
+        <template #cell-work_years="{ row }">{{ row.work_years === null || row.work_years === undefined ? '—' : `${row.work_years} 年` }}</template>
+        <template #cell-job_status="{ row }">{{ profileLabel(JOB_INTENT_STATUS, row.job_status) }}</template>
+        <template #cell-status="{ row }"><StatusTag :value="row.status" :dict="JOB_SEEKER_STATUS" /></template>
+        <template #cell-last_login_at="{ row }">{{ formatDateTime(row.last_login_at) }}</template>
+        <template #cell-created_at="{ row }">{{ formatDateTime(row.created_at) }}</template>
+        <template #actions="{ row }">
+          <el-button link type="primary" @click="router.push(`/recruit/job-seekers/${row.id}`)">详情</el-button>
+          <PermissionButton
+            v-if="row.status !== 'disabled'"
+            code="user.status"
+            link
+            type="danger"
+            :disabled="acting"
+            @click="banDialog = { open: true, row }"
+          >
+            封禁
+          </PermissionButton>
+          <PermissionButton v-else code="user.status" link type="success" :disabled="acting" @click="unban(row)">
+            解封
+          </PermissionButton>
+        </template>
+      </DataTable>
+    </div>
+
+    <ReasonDialog
+      v-model="banDialog.open"
+      title="封禁账号"
+      label="封禁原因"
+      :min-length="2"
+      :loading="acting"
+      @confirm="confirmBan"
+    />
   </div>
 </template>
 
-<script setup lang="ts">
-// TODO: 实现求职者列表页
-</script>
+<style scoped>
+.muted {
+  color: var(--app-text-sub);
+}
+</style>

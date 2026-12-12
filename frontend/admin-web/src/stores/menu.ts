@@ -25,7 +25,8 @@ const FALLBACK: NavItem[] = [
       { id: 21, name: '职位管理', path: '/recruit/jobs', children: [], permission: 'job_post.list' },
       { id: 22, name: '简历管理', path: '/recruit/resumes', children: [], permission: 'resume.list' },
       { id: 23, name: '投递管理', path: '/recruit/applications', children: [], permission: 'application.list' },
-      { id: 24, name: '面试管理', path: '/recruit/interviews', children: [], permission: 'interview.list' }
+      { id: 24, name: '面试管理', path: '/recruit/interviews', children: [], permission: 'interview.list' },
+      { id: 25, name: '求职者管理', path: '/recruit/job-seekers', children: [], permission: 'user.list' }
     ]
   },
   { id: 3, name: '企业管理', path: '/recruit/companies', icon: 'building', children: [], permission: 'company.list' },

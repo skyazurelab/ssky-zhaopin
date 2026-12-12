@@ -97,6 +97,18 @@ export const routes: RouteRecordRaw[] = [
         meta: { permission: 'interview.list', title: '面试管理' }
       },
       {
+        path: 'recruit/job-seekers',
+        name: 'recruit-job-seekers',
+        component: () => import('@/views/recruit/JobSeekers.vue'),
+        meta: { permission: 'user.list', title: '求职者管理' }
+      },
+      {
+        path: 'recruit/job-seekers/:id',
+        name: 'recruit-job-seeker-detail',
+        component: () => import('@/views/recruit/JobSeekerDetail.vue'),
+        meta: { permission: 'user.view', title: '求职者详情' }
+      },
+      {
         path: 'content/articles',
         name: 'content-articles',
         component: () => import('@/views/content/Articles.vue'),

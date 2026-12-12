@@ -143,6 +143,11 @@ export const ACCOUNT_STATUS: Record<string, StatusMeta> = {
   locked: { label: '锁定', tone: 'danger' }
 }
 
+export const JOB_SEEKER_STATUS: Record<string, StatusMeta> = {
+  active: { label: '正常', tone: 'success' },
+  disabled: { label: '已封禁', tone: 'danger' }
+}
+
 export const SENSITIVE_LEVEL: Record<string, StatusMeta> = {
   block: { label: '拦截', tone: 'danger' },
   review: { label: '人工审核', tone: 'warning' }

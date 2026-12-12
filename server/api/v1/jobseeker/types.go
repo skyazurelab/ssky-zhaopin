@@ -10,7 +10,8 @@ type FieldError struct {
 
 // JobSeeker 是后台求职者账号摘要。
 //
-// resume_* 字段来自该用户最近更新的默认简历；没有简历时为空/0。
+// resume_* 字段来自该用户 is_default=1 且 status='active' 的简历，多份时取 id 最小的一条；
+// 没有符合条件的简历时为空/0。
 type JobSeeker struct {
 	ID          int64   `json:"id"`
 	Mobile      string  `json:"mobile"`
@@ -32,8 +33,8 @@ type JobSeeker struct {
 	ResumeUpdatedAt *string `json:"resume_updated_at"`
 }
 
-// Ticket 是求职者账号维度的汇总计数（列表页顶部卡片用）。
-type Ticket struct {
+// Counts 是求职者账号维度的汇总计数（列表页顶部卡片用），口径与当前筛选条件一致。
+type Counts struct {
 	Total      int `json:"total"`
 	Active     int `json:"active"`
 	Disabled   int `json:"disabled"`
@@ -46,7 +47,7 @@ type Page struct {
 	Total    int         `json:"total"`
 	Page     int         `json:"page"`
 	PageSize int         `json:"page_size"`
-	Counts   Ticket      `json:"counts"`
+	Counts   Counts      `json:"counts"`
 }
 
 // Detail 是求职者详情：账号 + 默认简历 + 简历数量。

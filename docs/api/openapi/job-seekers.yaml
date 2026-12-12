@@ -130,9 +130,9 @@ components:
         total: { type: integer }
         page: { type: integer }
         page_size: { type: integer }
-        counts: { $ref: '#/components/schemas/Ticket' }
+        counts: { $ref: '#/components/schemas/JobSeekerCounts' }
 
-    Ticket:
+    JobSeekerCounts:
       type: object
       description: 顶部汇总卡片，口径与当前筛选条件一致（筛选后统计，而非全租户全量）。
       properties:

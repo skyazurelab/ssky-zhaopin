@@ -1951,6 +1951,51 @@ export type JobPostsBatchReviewEnvelope = Envelope & {
   data?: JobPostBatchReviewResult;
 };
 
+// ---- job-seekers.yaml ----
+export interface JobSeeker {
+  id?: number;
+  mobile?: string;
+  nickname?: string;
+  avatar?: string;
+  gender?: string;
+  status?: "active" | "disabled";
+  email?: string;
+  last_login_at?: string;
+  created_at?: string;
+  resume_id?: number;
+  resume_name?: string;
+  education_level?: string;
+  work_years?: number;
+  job_status?: string;
+  expect_city_code?: string;
+  resume_status?: string;
+  resume_updated_at?: string;
+}
+
+export interface JobSeekerPage {
+  list?: JobSeeker[];
+  total?: number;
+  page?: number;
+  page_size?: number;
+  counts?: JobSeekerCounts;
+}
+
+export interface JobSeekerCounts {
+  total?: number;
+  active?: number;
+  disabled?: number;
+  with_resume?: number;
+}
+
+export type JobSeekerDetail = JobSeeker & {
+  resume_count?: number;
+};
+
+export interface SetStatusRequest {
+  status: "active" | "disabled";
+  reason?: string;
+}
+
 // ---- moderation.yaml ----
 export type ModerationTargetType = "job_post" | "company" | "article" | "resume" | "message" | "comment";
 

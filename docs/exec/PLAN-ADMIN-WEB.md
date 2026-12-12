@@ -306,7 +306,7 @@ frontend/admin-web/
 | # | 问题 | 影响 | 建议 | 优先级 |
 | --- | --- | --- | --- | --- |
 | 1 | `admin_user`、`admin_role` 当前为空 | 后台无法登录 | 提供 `make seed-admin`，或先走平台开通租户流程生成管理员 | 阻塞 |
-| 2 | `/admin/v1/users` 是后台管理员，但 `permissions.csv` 的 `user.*` 指向“求职者列表” | C 端用户管理页无法按权限备注实现 | 明确契约：新增 `/admin/v1/job-seekers`，或把权限备注改为后台账号 | 高 |
+| 2 | `/admin/v1/users` 是后台管理员，但 `permissions.csv` 的 `user.*` 指向“求职者列表” | C 端用户管理页无法按权限备注实现 | 已解决（2026-12-12）：新增 `/admin/v1/job-seekers` 列表/详情/封禁三端点，后台补“求职者管理”列表页与详情页，`permissions.csv` 与 PAGE-MAP 同步，见 `docs/exec/ACCEPTANCE-JOBSEEKER.md` | 已解决 |
 | 3 | 有 `notice.*` 权限与菜单，但没有 `/admin/v1/notices` 接口 | 公告管理页无法落地 | 暂用“通知群发”替代；后端补公告 CRUD | 中 |
 | 4 | 租户后台 `package.*`、`subscription.*` 无对应 admin 接口（仅平台域） | 租户侧套餐/订阅页无数据源 | 本期隐藏租户侧入口，只在平台控制台实现 | 中 |
 | 5 | `job_fair.export` 权限存在，但无导出端点 | 报名名单只能前端导出当前页 | 先做 CSV 当前结果导出；大数据量待后端任务 | 低 |

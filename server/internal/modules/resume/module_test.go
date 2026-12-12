@@ -118,6 +118,13 @@ func newEnv(t *testing.T) *testEnv {
 func seedSchema(t *testing.T, db gdb.DB) {
 	t.Helper()
 	statements := []string{
+		`CREATE TABLE user (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			tenant_id INTEGER NOT NULL DEFAULT 0,
+			mobile TEXT NOT NULL DEFAULT '',
+			nickname TEXT NOT NULL DEFAULT '',
+			status TEXT NOT NULL DEFAULT 'active'
+		)`,
 		`CREATE TABLE resume (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			tenant_id INTEGER NOT NULL DEFAULT 0,
@@ -272,6 +279,19 @@ func seedSchema(t *testing.T, db gdb.DB) {
 		)`,
 	}
 	dbtest.ApplySchema(t, db, statements...)
+	// 人才库按账号状态过滤，这里补齐被引用的账号：1003 用于验证被封禁账号的简历不可见。
+	for _, row := range []g.Map{
+		{"id": 1001, "tenant_id": 1, "mobile": "13800000000", "nickname": "张三", "status": "active"},
+		{"id": 1002, "tenant_id": 1, "mobile": "13800000001", "nickname": "李四", "status": "active"},
+		{"id": 1003, "tenant_id": 1, "mobile": "13800000002", "nickname": "王五", "status": "disabled"},
+	} {
+		if _, err := db.Model("user").Unscoped().
+			Ctx(context.Background()).
+			Data(row).
+			Insert(); err != nil {
+			t.Fatalf("seed user: %v", err)
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -749,6 +769,40 @@ func TestTalentListOnlyPublicActive(t *testing.T) {
 		if got := decode[apiresumes.TalentListResult](t, body); got.Total != item.total {
 			t.Fatalf("talent filter %s total = %d, want %d", item.query, got.Total, item.total)
 		}
+	}
+}
+
+func TestTalentListHidesBannedAccountResumes(t *testing.T) {
+	env := newEnv(t)
+	companyToken := env.token(1, "company:20", consts.ScopeCompany)
+	env.insertResume(g.Map{"name": "张三", "title": "公开简历", "is_public": 1, "status": "active", "user_id": 1001})
+	bannedID := env.insertResume(g.Map{"name": "王五", "title": "封禁账号的公开简历", "is_public": 1, "status": "active", "user_id": 1003})
+
+	response, body := env.doJSON(http.MethodGet, "/company/v1/talents", "tenant-a", companyToken, nil)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("talent list status = %d, want 200, body=%+v", response.StatusCode, body)
+	}
+	if result := decode[apiresumes.TalentListResult](t, body); result.Total != 1 {
+		t.Fatalf("talent total = %d, want 1 (banned account hidden)", result.Total)
+	}
+
+	response, _ = env.doJSON(http.MethodGet, fmt.Sprintf("/company/v1/talents/%d", bannedID), "tenant-a", companyToken, nil)
+	if response.StatusCode != http.StatusNotFound {
+		t.Fatalf("banned account talent detail status = %d, want 404", response.StatusCode)
+	}
+
+	if _, err := env.db.Model("user").Unscoped().Ctx(context.Background()).
+		Data(g.Map{"status": "active"}).
+		Where("id", 1003).
+		Update(); err != nil {
+		t.Fatalf("enable user: %v", err)
+	}
+	response, body = env.doJSON(http.MethodGet, "/company/v1/talents", "tenant-a", companyToken, nil)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("talent list after enable status = %d, want 200, body=%+v", response.StatusCode, body)
+	}
+	if result := decode[apiresumes.TalentListResult](t, body); result.Total != 2 {
+		t.Fatalf("talent total after enable = %d, want 2", result.Total)
 	}
 }
 
