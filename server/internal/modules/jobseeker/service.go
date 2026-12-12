@@ -2,8 +2,8 @@
 package jobseeker
 
 import (
-	"strconv"
 	"context"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -60,12 +60,14 @@ func (s *Service) List(ctx context.Context, q ListQuery) (*apijs.Page, error) {
 	}
 
 	page, pageSize := consts.NormalizePage(q.Page, q.PageSize)
+	tenantID := tenantctx.ID(ctx)
 	rows, total, counts, err := repo.List(ctx, repo.Filter{
 		Keyword:   strings.TrimSpace(q.Keyword),
 		Status:    q.Status,
 		HasResume: hasResume,
 		Page:      page,
 		PageSize:  pageSize,
+		TenantID:  tenantID,
 	})
 	if err != nil {
 		return nil, resp.NewError(consts.CodeInternal, "求职者查询失败")
@@ -142,14 +144,18 @@ func (s *Service) SetStatus(ctx context.Context, id int64, req apijs.StatusReque
 		return nil, errNotFound()
 	}
 	oldStatus := row.Status
+	if oldStatus == status {
+		return nil, resp.NewError(consts.CodeConflict, "账号已是该状态")
+	}
 
 	tenantID := tenantctx.ID(ctx)
+	// 条件更新兜住并发：另一请求已抢先改成目标状态时这里影响 0 行，同样回 409。
 	affected, err := repo.UpdateStatus(ctx, id, oldStatus, status)
 	if err != nil {
 		return nil, resp.NewError(consts.CodeInternal, "状态更新失败")
 	}
 	if affected == 0 {
-		return nil, resp.NewError(consts.CodeConflict, "账号已是该状态")
+		return nil, resp.NewError(consts.CodeConflict, "账号状态已被其他操作修改，请刷新后重试")
 	}
 
 	// 封禁时使已登录会话失效：提升登录态版本，access token 在 Session 中间件校验时会因 ver 不匹配被拒。
@@ -244,8 +250,6 @@ func errValidation(fields []apijs.FieldError) error {
 
 func errNotFound() error { return resp.NewError(consts.CodeNotFound, "求职者不存在") }
 
-
-
 func parseSubjectID(s string) int64 {
 	for _, c := range s {
 		if c < '0' || c > '9' {
@@ -255,5 +259,3 @@ func parseSubjectID(s string) int64 {
 	result, _ := strconv.ParseInt(s, 10, 64)
 	return result
 }
-
-

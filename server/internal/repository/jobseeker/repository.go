@@ -8,6 +8,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strconv"
+	"strings"
 
 	"github.com/gogf/gf/v2/database/gdb"
 
@@ -21,6 +23,7 @@ type Filter struct {
 	HasResume *bool
 	Page      int
 	PageSize  int
+	TenantID  int64 // 用于派生表内层 tenant_id 过滤
 }
 
 // Row 是账号 + 默认简历的联表结果。
@@ -53,21 +56,38 @@ type Counts struct {
 	WithResume int
 }
 
-// defaultResumeSQL 是「每个用户默认简历」的派生表。
+// escapeLike 转义 LIKE 通配符 % 和 _，避免用户输入干扰匹配语义。
+func escapeLike(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `%`, `\%`)
+	s = strings.ReplaceAll(s, `_`, `\_`)
+	return s
+}
+
+// defaultResumeSQL 生成「每个用户默认简历」的派生表 SQL。
 // 按 is_default DESC, id ASC 取第一条，且只取 status='active' 的简历。
-const defaultResumeSQL = `(SELECT r.user_id, r.id AS resume_id, r.title AS resume_title,
+// tenantID > 0 时在内层 WHERE 追加 tenant_id 过滤，使优化器能下推条件，
+// 避免跨租户全表 GROUP BY。
+func defaultResumeSQL(tenantID int64) string {
+	base := `(SELECT r.user_id, r.id AS resume_id, r.title AS resume_title,
 	r.education_level, r.work_years, r.job_status, r.expect_city_code,
 	r.status AS resume_status, r.updated_at AS resume_updated_at
 	FROM resume r
 	INNER JOIN (
 		SELECT user_id, MIN(id) AS min_id FROM resume
-		WHERE is_default = 1 AND status = 'active'
+		WHERE is_default = 1 AND status = 'active'`
+	if tenantID > 0 {
+		base += ` AND tenant_id = ` + strconv.FormatInt(tenantID, 10)
+	}
+	base += `
 		GROUP BY user_id
 	) latest ON latest.min_id = r.id)`
+	return base
+}
 
 func applyFilters(m *gdb.Model, f Filter) *gdb.Model {
 	if f.Keyword != "" {
-		keyword := "%" + f.Keyword + "%"
+		keyword := "%" + escapeLike(f.Keyword) + "%"
 		m = m.Where("(user.mobile LIKE ? OR user.nickname LIKE ? OR user.email LIKE ?)", keyword, keyword, keyword)
 	}
 	if f.Status != "" {
@@ -86,7 +106,7 @@ func applyFilters(m *gdb.Model, f Filter) *gdb.Model {
 // baseQuery 返回带 SELECT 字段的查询（用于 Scan）。
 func baseQuery(ctx context.Context, f Filter) *gdb.Model {
 	m := tenantrepo.Model(ctx, "user").Unscoped().
-		LeftJoin(defaultResumeSQL+" lr", "lr.user_id = user.id").
+		LeftJoin(defaultResumeSQL(f.TenantID)+" lr", "lr.user_id = user.id").
 		Fields(
 			"user.id", "user.mobile", "user.nickname", "user.avatar", "user.gender",
 			"user.status", "user.email", "user.last_login_at", "user.created_at",
@@ -99,7 +119,7 @@ func baseQuery(ctx context.Context, f Filter) *gdb.Model {
 // countQuery 返回不带 SELECT 字段的查询（用于 Count）。
 func countQuery(ctx context.Context, f Filter) *gdb.Model {
 	m := tenantrepo.Model(ctx, "user").Unscoped().
-		LeftJoin(defaultResumeSQL+" lr", "lr.user_id = user.id")
+		LeftJoin(defaultResumeSQL(f.TenantID)+" lr", "lr.user_id = user.id")
 	return applyFilters(m, f)
 }
 
@@ -120,19 +140,21 @@ func List(ctx context.Context, f Filter) ([]Row, int, Counts, error) {
 		}
 	}
 
-	counts, err := counts(ctx)
+	counts, err := counts(ctx, f)
 	if err != nil {
 		return nil, 0, Counts{}, err
 	}
 	return rows, total, counts, nil
 }
 
-// counts 统计账号总数、启用/停用数与有简历的账号数。
-func counts(ctx context.Context) (Counts, error) {
+// counts 统计当前筛选条件下的账号总数、启用/停用数与有默认简历的账号数。
+// 口径与列表筛选保持一致，顶部卡片不会出现 total 与 counts.total 打架。
+func counts(ctx context.Context, f Filter) (Counts, error) {
 	var out Counts
-	one, err := tenantrepo.Model(ctx, "user").Unscoped().Fields("COUNT(*) AS total",
-		"SUM(status = 'active') AS active",
-		"SUM(status = 'disabled') AS disabled").One()
+	col := countQuery(ctx, f).Fields("COUNT(*) AS total",
+		"SUM(user.status = 'active') AS active",
+		"SUM(user.status = 'disabled') AS disabled")
+	one, err := col.One()
 	if err != nil {
 		return out, err
 	}
@@ -140,14 +162,25 @@ func counts(ctx context.Context) (Counts, error) {
 	out.Active = one["active"].Int()
 	out.Disabled = one["disabled"].Int()
 
-	withResume, err := tenantrepo.Model(ctx, "resume").Unscoped().
-		Where("is_default", 1).
-		Where("status", "active").
-		Fields("COUNT(DISTINCT user_id)").Value()
-	if err != nil {
-		return out, err
+	// 有默认简历的账号数同样走筛选口径：
+	//   - 已限定 has_resume=false 时，子集内自然为 0；
+	//   - 已限定 has_resume=true 时，等于总数；
+	//   - 未限定时，单独统计筛选范围内的有简历账号数。
+	switch {
+	case f.HasResume != nil && !*f.HasResume:
+		out.WithResume = 0
+	case f.HasResume != nil && *f.HasResume:
+		out.WithResume = out.Total
+	default:
+		withResumeFilter := f
+		yes := true
+		withResumeFilter.HasResume = &yes
+		withResume, err := countQuery(ctx, withResumeFilter).Count()
+		if err != nil {
+			return out, err
+		}
+		out.WithResume = withResume
 	}
-	out.WithResume = withResume.Int()
 	return out, nil
 }
 
@@ -155,7 +188,7 @@ func counts(ctx context.Context) (Counts, error) {
 func Get(ctx context.Context, id int64) (*Row, error) {
 	var row Row
 	err := tenantrepo.Model(ctx, "user").Unscoped().
-		LeftJoin(defaultResumeSQL+" lr", "lr.user_id = user.id").
+		LeftJoin(defaultResumeSQL(0)+" lr", "lr.user_id = user.id").
 		Fields(
 			"user.id", "user.mobile", "user.nickname", "user.avatar", "user.gender",
 			"user.status", "user.email", "user.last_login_at", "user.created_at",
@@ -208,4 +241,3 @@ func LogStatusChange(ctx context.Context, tenantID, userID, operatorAdminID int6
 	})
 	return err
 }
-

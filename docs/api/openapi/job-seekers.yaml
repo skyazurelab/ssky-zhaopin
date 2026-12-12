@@ -134,11 +134,12 @@ components:
 
     Ticket:
       type: object
+      description: 顶部汇总卡片，口径与当前筛选条件一致（筛选后统计，而非全租户全量）。
       properties:
         total: { type: integer }
         active: { type: integer }
         disabled: { type: integer }
-        with_resume: { type: integer }
+        with_resume: { type: integer, description: 当前筛选结果中有默认且未屏蔽简历的账号数 }
 
     JobSeekerDetail:
       allOf:
@@ -153,3 +154,4 @@ components:
       properties:
         status: { type: string, enum: [active, disabled] }
         reason: { type: string, minLength: 2, maxLength: 200 }
+

@@ -286,11 +286,33 @@ func TestListJobSeekers(t *testing.T) {
 	if page.Total != 1 || page.List[0].ID != 1001 {
 		t.Fatalf("keyword filter failed: %+v", page)
 	}
+	// counts 应随筛选变化，而不是始终全量
+	if page.Counts.Total != 1 || page.Counts.Active != 1 || page.Counts.Disabled != 0 {
+		t.Fatalf("counts should follow keyword filter: %+v", page.Counts)
+	}
+	if page.Counts.WithResume != 1 {
+		t.Fatalf("filtered with_resume should be 1, got %d", page.Counts.WithResume)
+	}
+
+	// LIKE 通配符需转义：% 和 _ 不应被当作通配符
+	_, body = env.do("GET", "/admin/v1/job-seekers?keyword=%25", "tenant-a", admin, nil)
+	page = decodeData[apijs.Page](t, body)
+	if page.Total != 0 {
+		t.Fatalf("literal %% should match nothing, got %+v", page)
+	}
+	_, body = env.do("GET", "/admin/v1/job-seekers?keyword=_", "tenant-a", admin, nil)
+	page = decodeData[apijs.Page](t, body)
+	if page.Total != 0 {
+		t.Fatalf("literal _ should match nothing, got %+v", page)
+	}
 
 	_, body = env.do("GET", "/admin/v1/job-seekers?status=disabled", "tenant-a", admin, nil)
 	page = decodeData[apijs.Page](t, body)
 	if page.Total != 1 || page.List[0].ID != 1003 {
 		t.Fatalf("status filter failed: %+v", page)
+	}
+	if page.Counts.Total != 1 || page.Counts.Disabled != 1 || page.Counts.Active != 0 {
+		t.Fatalf("counts should follow status filter: %+v", page.Counts)
 	}
 
 	_, body = env.do("GET", "/admin/v1/job-seekers?has_resume=true", "tenant-a", admin, nil)
@@ -298,11 +320,17 @@ func TestListJobSeekers(t *testing.T) {
 	if page.Total != 2 {
 		t.Fatalf("has_resume=true filter failed: %+v", page)
 	}
+	if page.Counts.Total != 2 || page.Counts.WithResume != 2 {
+		t.Fatalf("counts should follow has_resume filter: %+v", page.Counts)
+	}
 
 	_, body = env.do("GET", "/admin/v1/job-seekers?has_resume=false", "tenant-a", admin, nil)
 	page = decodeData[apijs.Page](t, body)
 	if page.Total != 1 || page.List[0].ID != 1003 {
 		t.Fatalf("has_resume=false filter failed: %+v", page)
+	}
+	if page.Counts.Total != 1 || page.Counts.WithResume != 0 {
+		t.Fatalf("counts should follow has_resume=false filter: %+v", page.Counts)
 	}
 
 	res, body = env.do("GET", "/admin/v1/job-seekers?status=bogus", "tenant-a", admin, nil)
@@ -422,7 +450,9 @@ func TestSetJobSeekerStatus(t *testing.T) {
 	// 验证封禁日志已写入
 	ctx := context.Background()
 	var logCount int
-	var err error; logCount, err = env.db.Model("user_status_log").Ctx(ctx).Unscoped().Where("user_id", 1001).Count(); if err != nil {
+	var err error
+	logCount, err = env.db.Model("user_status_log").Ctx(ctx).Unscoped().Where("user_id", 1001).Count()
+	if err != nil {
 		t.Fatalf("count status log: %v", err)
 	}
 	if logCount < 1 {
@@ -509,9 +539,3 @@ func TestJobSeekerCrossTenantIsolation(t *testing.T) {
 		t.Fatalf("tenant-b should not modify tenant-a user, got %d", res.StatusCode)
 	}
 }
-
-
-
-
-
-
