@@ -24,6 +24,8 @@ const props = defineProps({
   rowKey: { type: String, default: 'id' },
   selectable: { type: Boolean, default: false },
   emptyText: { type: String, default: '暂无数据' },
+  /** 骨架屏：loading 时渲染骨架行替代遮罩，减少首屏闪烁 */
+  skeleton: { type: Boolean, default: false },
   /** 操作列宽度；按钮较多的页面可传更大值，避免折行 */
   actionWidth: { type: [Number, String], default: 120 }
 })
@@ -116,6 +118,46 @@ function display(value: unknown): string {
     </template>
   </el-alert>
 
+  <!-- 骨架屏模式：loading 时渲染骨架行，不遮罩 -->
+  <template v-if="skeleton && loading">
+    <el-table :data="Array.from({ length: pageSize })" border stripe size="default">
+      <el-table-column v-if="selectable" type="selection" width="44" />
+      <slot name="prepend" />
+      <el-table-column
+        v-for="col in columns"
+        :key="col.prop"
+        :label="col.label"
+        :width="col.width"
+        :min-width="col.minWidth ?? 120"
+        :align="col.align ?? 'left'"
+      >
+        <template #default>
+          <el-skeleton animated>
+            <template #template>
+              <el-skeleton-item variant="text" style="width: 80%" />
+            </template>
+          </el-skeleton>
+        </template>
+      </el-table-column>
+      <el-table-column
+        v-if="$slots.actions"
+        label="操作"
+        class-name="table-actions"
+        :width="actionWidth"
+        fixed="right"
+      >
+        <template #default>
+          <el-skeleton animated>
+            <template #template>
+              <el-skeleton-item variant="button" style="width: 60px; height: 28px" />
+            </template>
+          </el-skeleton>
+        </template>
+      </el-table-column>
+    </el-table>
+  </template>
+
+  <!-- 正常模式：有数据或无骨架屏时用真实表格 -->
   <el-table
     v-else
     ref="tableRef"

@@ -136,7 +136,7 @@ onMounted(() => queue.load())
         <el-button type="primary" @click="search">查询</el-button>
       </div>
 
-      <DataTable
+      <DataTable skeleton
         v-if="tab === 'queue'"
         :rows="queue.rows.value"
         :columns="columns"
@@ -171,7 +171,7 @@ onMounted(() => queue.load())
         </template>
       </DataTable>
 
-      <DataTable
+      <DataTable skeleton
         v-else
         :rows="records.rows.value"
         :columns="columns"

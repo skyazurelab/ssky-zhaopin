@@ -85,7 +85,7 @@ onMounted(load)
     </PageHeader>
 
     <div class="panel">
-      <DataTable
+      <DataTable skeleton
         :rows="rows"
         :columns="columns"
         :loading="loading"

@@ -216,7 +216,7 @@ onMounted(load)
         </PermissionButton>
       </div>
 
-      <DataTable
+      <DataTable skeleton
         :rows="rows"
         :columns="columns"
         :loading="loading"

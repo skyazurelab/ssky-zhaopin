@@ -103,7 +103,7 @@ onMounted(async () => {
 
     <div class="panel mt">
       <h3>报名名单</h3>
-      <DataTable
+      <DataTable skeleton
         :rows="rows"
         :columns="columns"
         :loading="listLoading"

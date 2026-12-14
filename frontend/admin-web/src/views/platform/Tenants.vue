@@ -130,7 +130,7 @@ onMounted(async () => {
         <el-button @click="resetFilters">重置</el-button>
       </div>
 
-      <DataTable
+      <DataTable skeleton
         :rows="rows"
         :columns="columns"
         :loading="loading"

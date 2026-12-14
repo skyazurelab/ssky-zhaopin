@@ -134,7 +134,7 @@ onMounted(load)
         <el-button @click="reload">刷新</el-button>
       </div>
 
-      <DataTable
+      <DataTable skeleton
         :rows="rows"
         :columns="columns"
         :loading="loading"

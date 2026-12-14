@@ -276,7 +276,7 @@ onMounted(() => {
           <el-button v-if="canRenew" type="success" @click="openRenew()">代企业续费</el-button>
         </div>
 
-        <DataTable
+        <DataTable skeleton
           :rows="rows"
           :columns="columns"
           :loading="loading"

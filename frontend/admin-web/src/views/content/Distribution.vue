@@ -68,7 +68,7 @@ onMounted(load)
         <el-button type="primary" @click="reload">查询</el-button>
       </div>
 
-      <DataTable
+      <DataTable skeleton
         :rows="rows"
         :columns="columns"
         :loading="loading"
