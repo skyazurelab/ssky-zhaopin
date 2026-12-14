@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { PropType } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, type PropType } from 'vue'
 import { errorMessage, errorTraceId } from '@/utils/error'
 import TraceId from '@/components/TraceId.vue'
 
@@ -9,6 +9,8 @@ export interface TableColumn {
   width?: number | string
   minWidth?: number | string
   align?: 'left' | 'center' | 'right'
+  /** 弹性列：宽屏时按 flex 比例吃掉剩余宽度；固定列（width）不参与 */
+  flex?: number
 }
 
 const props = defineProps({
@@ -25,6 +27,63 @@ const props = defineProps({
   /** 操作列宽度；按钮较多的页面可传更大值，避免折行 */
   actionWidth: { type: [Number, String], default: 120 }
 })
+
+const tableRef = ref<{ $el?: HTMLElement } | null>(null)
+const tableWidth = ref(0)
+let observer: ResizeObserver | null = null
+
+function observeTable() {
+  const el = (tableRef.value?.$el as HTMLElement | undefined) ?? null
+  if (!el) return
+  tableWidth.value = el.clientWidth
+  if (typeof ResizeObserver === 'undefined') return
+  observer?.disconnect()
+  observer = new ResizeObserver((entries) => {
+    for (const entry of entries) tableWidth.value = Math.floor(entry.contentRect.width)
+  })
+  observer.observe(el)
+}
+
+onMounted(observeTable)
+onBeforeUnmount(() => observer?.disconnect())
+
+/** 显式 width 的列是固定列；其余列在宽屏时弹性铺满 */
+const isFixed = (col: TableColumn) => col.width != null && !col.flex
+
+/** 固定列实际占用宽度：显式 width 之和 + 选择列 + 操作列 */
+const fixedWidth = computed(() => {
+  let total = props.selectable ? 44 : 0
+  if (props.actionWidth) total += Number(props.actionWidth) || 0
+  for (const col of props.columns) {
+    if (!isFixed(col)) continue
+    total += Number(col.width) || 0
+  }
+  return total
+})
+
+/** 每个弹性列分到的宽度：只在表格比固定列更宽时生效，否则回落到 minWidth 走横向滚动 */
+const flexWidths = computed(() => {
+  const flexCols = props.columns.filter((col) => !isFixed(col))
+  const map = new Map<string, number>()
+  if (!flexCols.length) return map
+  // 未指定 flex 时以 minWidth 为权重，让本来要宽（如职位名称）的列分到更多空间
+  const weightOf = (col: TableColumn) => col.flex ?? Number(col.minWidth ?? 120) ?? 120
+  const weight = flexCols.reduce((sum, col) => sum + (weightOf(col) || 120), 0)
+  const spare = tableWidth.value - fixedWidth.value
+  for (const col of flexCols) {
+    const min = Number(col.minWidth ?? 120) || 120
+    if (spare <= 0) {
+      map.set(col.prop, min)
+      continue
+    }
+    map.set(col.prop, Math.max(min, Math.floor((spare * (weightOf(col) || 120)) / weight)))
+  }
+  return map
+})
+
+function columnWidth(col: TableColumn): number | string | undefined {
+  return flexWidths.value.get(col.prop) ?? col.width
+}
 
 const emit = defineEmits<{
   (e: 'update:page', value: number): void
@@ -59,6 +118,7 @@ function display(value: unknown): string {
 
   <el-table
     v-else
+    ref="tableRef"
     v-loading="loading"
     :data="rows"
     :row-key="rowKey"
@@ -75,7 +135,7 @@ function display(value: unknown): string {
       :key="col.prop"
       :prop="col.prop"
       :label="col.label"
-      :width="col.width"
+      :width="columnWidth(col)"
       :min-width="col.minWidth ?? 120"
       :align="col.align ?? 'left'"
       show-overflow-tooltip
