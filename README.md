@@ -82,10 +82,16 @@ $env:RECRUIT_TEST_MYSQL_DSN = "recruit:recruit_dev_pw@tcp(127.0.0.1:13306)/?char
 | `RECRUIT_AUTH_REQUIRE_PLATFORM_TOTP` | 平台账号强制绑定 TOTP，优先级高于配置 | 空（按配置，默认 false） |
 | `RECRUIT_WECHAT_MODE` | 微信小程序登录 `mock` / `live`，优先级高于配置 | 空（按配置，默认 mock） |
 | `RECRUIT_SECRET_KEY` | `secretbox` 加密第三方密钥（含租户 appsecret） | 开发默认值（生产必须配置） |
+| `RECRUIT_SMS_PROVIDER` | 短信下发方式：`log`（默认）/ `gateway` | `log`（生产必须改 `gateway`） |
+| `RECRUIT_SMS_GATEWAY_URL` | 短信网关地址，`POST` JSON | 空 |
+| `RECRUIT_SMS_GATEWAY_TOKEN` | 网关鉴权 Bearer Token | 空（网关不鉴权可留空） |
+| `RECRUIT_SMS_TEMPLATE` | 网关侧模板码 | 空（`gateway` 模式必填） |
+| `RECRUIT_SMS_TEXT` | 正文模板，`{code}` 为验证码占位 | 空（只传模板码与校验码） |
 
 ## 安全与运行注意
 
 - `auth.devSmsCode=true` 仅限本地/联调，生产必须关闭。
+- 短信默认只写日志（`RECRUIT_SMS_PROVIDER=log`），不会真正下发；生产必须配置网关四项后再启动，缺配置时发送接口直接报错而不是静默成功。
 - 平台账号二次验证默认不强制；先用 `go run ./hack/admin-totp --username <账号> --generate` 绑定验证器，再开启 `auth.requirePlatformTotp`。
 - 微信小程序登录默认走 Mock；生产需 `auth.wechatMode=live`，并在 `tenant_wechat` 写入 `active` 的小程序凭据与 `RECRUIT_SECRET_KEY`。
 - `metrics.enabled` 默认关闭；容器配置已开启，生产需限制抓取来源。

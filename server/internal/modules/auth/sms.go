@@ -14,6 +14,7 @@ import (
 	"github.com/gogf/gf/v2/os/gcache"
 
 	"recruit/server/internal/cachex"
+	"recruit/server/internal/sms"
 	tenantctx "recruit/server/internal/tenant"
 )
 
@@ -110,7 +111,9 @@ func (s *smsService) Send(ctx context.Context, mobile, scene string) (int, error
 	// 新验证码重置失败计数，但保留锁定状态（锁定期间不允许发送）。
 	s.cache.Remove(ctx, smsAttemptsKey(ctx, scene, mobile))
 
-	if err = defaultSmsSender.Send(ctx, mobile, scene, code); err != nil {
+	if err = smsSender(ctx).Send(ctx, mobile, scene, code); err != nil {
+		// 下发失败时清掉刚写入的验证码与冷却位，避免用户拿不到码却被锁 60 秒。
+		s.cache.Remove(ctx, smsCodeKey(ctx, scene, mobile), smsCooldownKey(ctx, scene, mobile))
 		return 0, err
 	}
 	return smsCodeExpiresIn, nil
@@ -171,33 +174,20 @@ func (s *smsService) recordFailure(ctx context.Context, scene, mobile string) er
 	return ErrInvalidSmsCode
 }
 
-// SmsSender 是短信发送网关抽象。生产实现留 TODO，本期使用日志 Mock。
-type SmsSender interface {
-	Send(ctx context.Context, mobile, scene, code string) error
-}
-
-type logSmsSender struct{}
-
-func (logSmsSender) Send(ctx context.Context, mobile, scene, code string) error {
-	// TODO(T2+): 接入真实短信服务商，按租户配额与模板发送。
-	if devSmsEnabled(ctx) {
-		g.Log().Infof(ctx, "sms mock(dev): mobile=%s scene=%s code=%s", mobile, scene, code)
-		return nil
-	}
-	// 非开发环境不回显验证码，仅记录已尝试下发。
-	g.Log().Infof(ctx, "sms mock: mobile=%s scene=%s code sent", maskMobile(mobile), scene)
-	return nil
-}
-
-var defaultSmsSender SmsSender = logSmsSender{}
+// SmsSender 是短信发送网关抽象，实现见 internal/sms。
+type SmsSender = sms.Sender
 
 // SetSmsSender 仅供测试替换短信网关。
 func SetSmsSender(sender SmsSender) {
-	if sender == nil {
-		defaultSmsSender = logSmsSender{}
-		return
-	}
-	defaultSmsSender = sender
+	sms.SetDefault(sender)
+}
+
+// smsSender 按环境变量选择网关：默认日志输出，配置 RECRUIT_SMS_PROVIDER=gateway 后走 HTTP 网关。
+func smsSender(ctx context.Context) SmsSender {
+	echoCode := devSmsEnabled(ctx)
+	return sms.Default(func(format string, args ...any) {
+		g.Log().Infof(ctx, format, args...)
+	}, echoCode)
 }
 
 func randomDigits(n int) (string, error) {
