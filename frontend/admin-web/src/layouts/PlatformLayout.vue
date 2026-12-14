@@ -1,12 +1,14 @@
 ﻿<script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowDown, Box, Document, OfficeBuilding } from '@element-plus/icons-vue'
+import { ArrowDown, Box, Document, Moon, OfficeBuilding, Sunny } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { useSessionStore } from '@/stores/session'
+import { useAppStore } from '@/stores/app'
 import { breadcrumbOf, loadPlatformMenu, PLATFORM_MENU, type NavItem } from '@/stores/menu'
 
 const session = useSessionStore()
+const app = useAppStore()
 const route = useRoute()
 const router = useRouter()
 
@@ -55,19 +57,24 @@ async function logout() {
           </el-breadcrumb>
           <el-tag size="small" type="danger" effect="plain">平台域</el-tag>
         </div>
-        <el-dropdown trigger="click">
-          <span class="user">
-            <span class="avatar">{{ userInitial }}</span>
-            <span class="user-name">{{ state.user?.nickname || '未登录' }}</span>
-            <el-icon><ArrowDown /></el-icon>
-          </span>
-          <template #dropdown>
-            <el-dropdown-menu>
-              <el-dropdown-item disabled>{{ state.roles.join('、') || '无角色' }}</el-dropdown-item>
-              <el-dropdown-item divided @click="logout">退出登录</el-dropdown-item>
-            </el-dropdown-menu>
-          </template>
-        </el-dropdown>
+        <div class="right">
+          <el-tooltip :content="app.resolvedTheme === 'dark' ? '切换到浅色主题' : '切换到深色主题'" placement="bottom">
+            <el-button text :icon="app.resolvedTheme === 'dark' ? Sunny : Moon" @click="app.toggleTheme()" />
+          </el-tooltip>
+          <el-dropdown trigger="click">
+            <span class="user">
+              <span class="avatar">{{ userInitial }}</span>
+              <span class="user-name">{{ state.user?.nickname || '未登录' }}</span>
+              <el-icon><ArrowDown /></el-icon>
+            </span>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item disabled>{{ state.roles.join('、') || '无角色' }}</el-dropdown-item>
+                <el-dropdown-item divided @click="logout">退出登录</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+        </div>
       </el-header>
       <el-main class="main">
         <RouterView />
@@ -164,7 +171,7 @@ async function logout() {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: #fff;
+  background: var(--app-panel);
   border-bottom: 1px solid var(--app-border);
   padding: 0 20px;
   box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
@@ -174,6 +181,12 @@ async function logout() {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+.right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .crumbs :deep(.el-breadcrumb__item) {
@@ -201,7 +214,7 @@ async function logout() {
 }
 
 .user:hover {
-  background: #f1f5fb;
+  background: var(--app-bg-deep);
 }
 
 .avatar {

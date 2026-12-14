@@ -21,7 +21,7 @@ body {
 }
 
 ::selection {
-  background: #dbe5fd;
+  background: var(--el-color-primary-light-8);
 }
 
 a {
@@ -77,7 +77,7 @@ a:hover {
 /* 面板内第二组筛选/批量操作：做成浅色操作条，与查询区形成层次 */
 .panel > .filters + .filters {
   padding: 8px 12px;
-  background: #f8fafc;
+  background: var(--app-bg-deep);
   border: 1px dashed var(--app-border-strong);
   border-radius: var(--app-radius);
   margin-bottom: 14px;
@@ -167,14 +167,14 @@ a:hover {
 
 .el-table {
   --el-table-border-color: var(--app-border);
-  --el-table-header-bg-color: #f8fafc;
+  --el-table-header-bg-color: var(--app-bg-deep);
   --el-table-header-text-color: var(--app-text-sub);
-  --el-table-row-hover-bg-color: #f6f9ff;
+  --el-table-row-hover-bg-color: var(--app-bg-deep);
   border-radius: var(--app-radius);
 }
 
 .el-table th.el-table__cell {
-  background: #f8fafc;
+  background: var(--app-bg-deep);
   font-weight: 600;
   letter-spacing: 0.2px;
 }
@@ -182,7 +182,7 @@ a:hover {
 /* 固定列的表头/单元格保持与普通列一致的底色 */
 .el-table th.el-table-fixed-column--left,
 .el-table th.el-table-fixed-column--right {
-  background: #f8fafc;
+  background: var(--app-bg-deep);
 }
 
 .el-table td.el-table__cell {
@@ -190,7 +190,7 @@ a:hover {
 }
 
 .el-table__body tr:hover > td.el-table__cell {
-  background: #f6f9ff;
+  background: var(--app-bg-deep);
 }
 
 .el-pagination {

@@ -71,3 +71,127 @@
   --el-text-color-regular: #4e5870;
   --el-text-color-primary: #1c2434;
 }
+
+/* ---------- 暗色主题 ----------
+   由 <html class="dark"> 驱动：Element Plus 的 theme-chalk/dark/css-vars.css 提供
+   组件级基色，这里再把项目色板、品牌色、面板色映射回去，保持两套主题观感一致。
+   品牌色与语义色在深色底上整体提亮一档，避免对比度不足。 */
+html.dark {
+  background: var(--app-bg);
+  color-scheme: dark;
+
+  /* 中性色 */
+  --app-bg: #0f1420;
+  --app-bg-deep: #151d2c;
+  --app-panel: #18202f;
+  --app-border: #273244;
+  --app-border-strong: #35425a;
+  --app-text: #e5ecf7;
+  --app-text-sub: #b6c2d6;
+  --app-text-weak: #7f8da5;
+
+  /* 语义色 + 深底 */
+  --app-primary: #5b8cf0;
+  --app-primary-dark: #7aa6ff;
+  --app-primary-soft: #1c2536;
+  --app-danger: #f87171;
+  --app-danger-soft: #2f1b1e;
+  --app-warning: #f0a63f;
+  --app-warning-soft: #2d2216;
+  --app-success: #3fbf71;
+  --app-success-soft: #15261b;
+
+  /* 深色底用更实的黑阴影拉开层次 */
+  --app-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --app-shadow: 0 2px 8px rgba(0, 0, 0, 0.45), 0 1px 2px rgba(0, 0, 0, 0.4);
+  --app-shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.55);
+
+  /* Element Plus 品牌色：不跟随其默认的 #409eff */
+  --el-color-primary: #5b8cf0;
+  --el-color-primary-light-3: #4a73c4;
+  --el-color-primary-light-5: #3c5b9b;
+  --el-color-primary-light-7: #2d4272;
+  --el-color-primary-light-8: #263a60;
+  --el-color-primary-light-9: #1c2536;
+  --el-color-primary-dark-2: #7aa6ff;
+
+  --el-color-success: #3fbf71;
+  --el-color-success-light-3: #33995c;
+  --el-color-success-light-5: #2a774a;
+  --el-color-success-light-7: #215838;
+  --el-color-success-light-8: #1d4a30;
+  --el-color-success-light-9: #17321f;
+  --el-color-success-dark-2: #65cf90;
+
+  --el-color-warning: #f0a63f;
+  --el-color-warning-light-3: #be8433;
+  --el-color-warning-light-5: #956829;
+  --el-color-warning-light-7: #6c4c21;
+  --el-color-warning-light-8: #573e1d;
+  --el-color-warning-light-9: #332616;
+  --el-color-warning-dark-2: #f4bb6b;
+
+  --el-color-danger: #f87171;
+  --el-color-danger-light-3: #c65c5c;
+  --el-color-danger-light-5: #9c4949;
+  --el-color-danger-light-7: #723737;
+  --el-color-danger-light-8: #5d2f2f;
+  --el-color-danger-light-9: #341d1d;
+  --el-color-danger-dark-2: #fa9494;
+
+  /* 面板、浮层、分割线统一到 slate 色板 */
+  --el-bg-color: var(--app-panel);
+  --el-bg-color-page: var(--app-bg);
+  --el-bg-color-overlay: #1d2635;
+  --el-fill-color-blank: var(--app-panel);
+  --el-fill-color-light: #1f2837;
+  --el-fill-color-lighter: #1b2331;
+  --el-fill-color-extra-light: #19212e;
+  --el-border-color: var(--app-border);
+  --el-border-color-light: #2a3547;
+  --el-border-color-lighter: var(--app-border);
+  --el-border-color-extra-light: #222c3c;
+  --el-text-color-primary: var(--app-text);
+  --el-text-color-regular: var(--app-text-sub);
+  --el-text-color-secondary: var(--app-text-weak);
+  --el-mask-color: rgba(0, 0, 0, 0.8);
+}
+
+/* 登录页卡片是固定在品牌渐变上的浅色沉浸式卡片，暗色主题下不跟随，
+   否则白底卡片里会出现深色输入框与浅色标题。 */
+html.dark .auth-card {
+  color-scheme: light;
+  --app-bg-deep: #f5f7fb;
+  --app-panel: #ffffff;
+  --app-border: #e6eaf2;
+  --app-text: #1c2434;
+  --app-text-sub: #4e5870;
+  --app-text-weak: #8a93a8;
+
+  --el-color-primary: #2563eb;
+  --el-color-primary-light-3: #5b87f0;
+  --el-color-primary-light-5: #8fadf5;
+  --el-color-primary-light-7: #c2d2fa;
+  --el-color-primary-light-8: #dbe5fd;
+  --el-color-primary-light-9: #eff4ff;
+  --el-color-primary-dark-2: #1d4ed8;
+
+  --el-bg-color: #ffffff;
+  --el-bg-color-overlay: #ffffff;
+  --el-fill-color-blank: #ffffff;
+  --el-fill-color-light: #f5f7fa;
+  --el-border-color: #dcdfe6;
+  --el-border-color-light: #e4e7ed;
+  --el-border-color-lighter: #e6eaf2;
+  --el-text-color-primary: #1c2434;
+  --el-text-color-regular: #4e5870;
+  --el-text-color-secondary: #8a93a8;
+  --el-text-color-placeholder: #a8b0c2;
+}
+
+/* 代登录只读提示条：深色底上把那抹亮黄压暗，避免整条刺眼 */
+html.dark .readonly-banner {
+  background: #2d2216;
+  border-bottom-color: #6b4b16;
+  color: #f0c483;
+}
