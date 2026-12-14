@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ArrowDown, Box, Document, OfficeBuilding } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { useSessionStore } from '@/stores/session'
-import { loadPlatformMenu, PLATFORM_MENU, type NavItem } from '@/stores/menu'
+import { breadcrumbOf, loadPlatformMenu, PLATFORM_MENU, type NavItem } from '@/stores/menu'
 
 const session = useSessionStore()
 const route = useRoute()
@@ -12,6 +12,7 @@ const router = useRouter()
 
 const state = computed(() => session.scopeState('platform'))
 const items = ref<NavItem[]>(PLATFORM_MENU.filter((item) => session.can('platform', item.permission)))
+const crumbs = computed(() => breadcrumbOf(items.value, route.path, route.meta.title as string | undefined))
 onMounted(async () => {
   items.value = await loadPlatformMenu((code) => session.can('platform', code))
 })
@@ -47,7 +48,11 @@ async function logout() {
     <el-container>
       <el-header class="topbar">
         <div class="left">
-          <span class="current">{{ route.meta.title || '' }}</span>
+          <el-breadcrumb class="crumbs" separator="/">
+            <el-breadcrumb-item v-for="(crumb, index) in crumbs" :key="index" :to="crumb.path && index < crumbs.length - 1 ? crumb.path : undefined">
+              {{ crumb.name }}
+            </el-breadcrumb-item>
+          </el-breadcrumb>
           <el-tag size="small" type="danger" effect="plain">平台域</el-tag>
         </div>
         <el-dropdown trigger="click">
@@ -171,10 +176,16 @@ async function logout() {
   gap: 10px;
 }
 
-.current {
-  font-weight: 600;
-  font-size: 15px;
-  color: var(--app-text);
+.crumbs :deep(.el-breadcrumb__item) {
+  font-size: 14px;
+}
+.crumbs :deep(.el-breadcrumb__inner.is-link) {
+  color: #dc2626;
+  font-weight: 500;
+}
+.crumbs :deep(.el-breadcrumb__separator) {
+  margin: 0 8px;
+  color: var(--app-text-weak);
 }
 
 .user {

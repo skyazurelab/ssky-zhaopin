@@ -15,7 +15,7 @@ import {
 } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { useSessionStore } from '@/stores/session'
-import { useMenuStore } from '@/stores/menu'
+import { breadcrumbOf, useMenuStore } from '@/stores/menu'
 import { useAppStore } from '@/stores/app'
 import { formatDateTime } from '@/utils/format'
 
@@ -27,6 +27,7 @@ const router = useRouter()
 
 const state = computed(() => session.scopeState('admin'))
 const activePath = computed(() => (route.path.startsWith('/companies') ? '/recruit/companies' : route.path))
+const crumbs = computed(() => breadcrumbOf(menu.items, route.path, route.meta.title as string | undefined))
 
 const iconMap: Record<string, unknown> = {
   dashboard: DataBoard,
@@ -108,7 +109,11 @@ async function logout() {
       <el-header class="topbar">
         <div class="left">
           <el-button text :icon="app.collapsed ? Expand : Fold" @click="app.toggle()" />
-          <span class="current">{{ route.meta.title || '' }}</span>
+          <el-breadcrumb class="crumbs" separator="/">
+            <el-breadcrumb-item v-for="(crumb, index) in crumbs" :key="index" :to="crumb.path && index < crumbs.length - 1 ? crumb.path : undefined">
+              {{ crumb.name }}
+            </el-breadcrumb-item>
+          </el-breadcrumb>
           <el-tag v-if="state.tenant" size="small" type="info" effect="plain">{{ state.tenant.name }}</el-tag>
           <el-tag v-if="menu.source === 'fallback'" size="small" type="warning" effect="plain">菜单降级</el-tag>
         </div>
@@ -270,10 +275,16 @@ async function logout() {
   gap: 10px;
 }
 
-.current {
-  font-weight: 600;
-  font-size: 15px;
-  color: var(--app-text);
+.crumbs :deep(.el-breadcrumb__item) {
+  font-size: 14px;
+}
+.crumbs :deep(.el-breadcrumb__inner.is-link) {
+  color: var(--app-primary);
+  font-weight: 500;
+}
+.crumbs :deep(.el-breadcrumb__separator) {
+  margin: 0 8px;
+  color: var(--app-text-weak);
 }
 
 .user {

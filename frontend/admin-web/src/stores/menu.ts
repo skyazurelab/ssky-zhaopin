@@ -139,6 +139,40 @@ function filterByPermission(items: NavItem[], can: (code?: string) => boolean): 
   return result
 }
 
+export interface Crumb {
+  name: string
+  path?: string
+}
+
+/**
+ * 按当前路径从菜单树推导面包屑：一级分组 → 叶子页。
+ * 详情页（如 /finance/orders/12）在菜单里只有列表项，因此按最长前缀匹配回落到列表。
+ * 菜单未加载或路径未命中时只返回页面标题，不编造层级。
+ */
+export function breadcrumbOf(items: NavItem[], path: string, title?: string): Crumb[] {
+  const match = (candidate: string) => path === candidate || path.startsWith(`${candidate}/`)
+  let bestParent: NavItem | null = null
+  let bestLeaf: NavItem | null = null
+  for (const group of items) {
+    if (!group.children.length) {
+      if (match(group.path) && (!bestLeaf || group.path.length > bestLeaf.path.length)) bestLeaf = group
+      continue
+    }
+    for (const child of group.children) {
+      if (match(child.path) && (!bestLeaf || child.path.length > bestLeaf.path.length)) {
+        bestLeaf = child
+        bestParent = group
+      }
+    }
+  }
+  const crumbs: Crumb[] = []
+  if (bestParent) crumbs.push({ name: bestParent.name })
+  if (bestLeaf) crumbs.push({ name: bestLeaf.name, path: bestLeaf.path })
+  // 详情页标题与列表项不同（职位详情 vs 职位管理），列表项名后面再补当前页标题。
+  if (title && (!bestLeaf || title !== bestLeaf.name)) crumbs.push({ name: title })
+  return crumbs.length ? crumbs : title ? [{ name: title }] : []
+}
+
 /** 菜单 path 必须在前端注册表命中，否则点击会落 404（开发期提示，不阻断渲染） */
 function warnUnknownPaths(items: NavItem[]): void {
   if (import.meta.env.PROD) return
