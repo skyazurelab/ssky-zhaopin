@@ -160,11 +160,11 @@ async function logout() {
 }
 
 .sidebar {
-  background: linear-gradient(180deg, #101b2d 0%, #0d1526 100%);
-  color: #c7d2e4;
+  background: var(--app-sidebar-bg);
+  color: var(--app-sidebar-text);
   transition: width 0.2s ease;
   overflow: hidden;
-  box-shadow: 2px 0 10px rgba(15, 23, 42, 0.06);
+  box-shadow: var(--app-sidebar-shadow);
   z-index: 10;
 }
 
@@ -174,7 +174,7 @@ async function logout() {
   gap: 10px;
   height: var(--app-header-height);
   padding: 0 16px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid var(--app-sidebar-border);
   flex: none;
 }
 
@@ -183,13 +183,13 @@ async function logout() {
   height: 30px;
   flex: none;
   border-radius: 9px;
-  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
-  color: #fff;
+  background: var(--app-brand-gradient);
+  color: var(--app-brand-contrast);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-weight: 700;
-  box-shadow: 0 2px 5px rgba(37, 99, 235, 0.28);
+  box-shadow: var(--app-brand-shadow);
 }
 
 .brand-text {
@@ -197,15 +197,15 @@ async function logout() {
   font-weight: 600;
   white-space: nowrap;
   letter-spacing: 0.3px;
-  color: #f1f5fb;
+  color: var(--app-sidebar-brand-text);
 }
 
 .sidebar-menu {
   border-right: none;
   padding: 8px 0;
-  --el-menu-text-color: #aebbd1;
-  --el-menu-hover-bg-color: rgba(255, 255, 255, 0.08);
-  --el-menu-active-color: #ffffff;
+  --el-menu-text-color: var(--app-sidebar-menu-text);
+  --el-menu-hover-bg-color: var(--app-sidebar-hover-bg);
+  --el-menu-active-color: var(--app-sidebar-active-text);
   --el-menu-bg-color: transparent;
 }
 
@@ -234,9 +234,9 @@ async function logout() {
 
 /* 折叠态下子菜单折叠成图标时，用底色标示其下存在激活项 */
 .sidebar-menu.el-menu--collapse :deep(.el-sub-menu.is-active > .el-sub-menu__title) {
-  background: rgba(37, 99, 235, 0.22);
+  background: var(--app-sidebar-sub-active-bg);
   border-radius: var(--app-radius);
-  color: #fff;
+  color: var(--app-sidebar-active-text);
   margin: 2px 8px;
   padding: 0 !important;
   justify-content: center;
@@ -244,12 +244,12 @@ async function logout() {
 
 .sidebar-menu :deep(.el-menu-item:hover),
 .sidebar-menu :deep(.el-sub-menu__title:hover) {
-  color: #fff;
+  color: var(--app-sidebar-active-text);
 }
 
 .sidebar-menu :deep(.el-menu-item.is-active) {
-  background: linear-gradient(90deg, rgba(37, 99, 235, 0.45) 0%, rgba(37, 99, 235, 0.16) 100%);
-  color: #fff;
+  background: var(--app-sidebar-active-bg);
+  color: var(--app-sidebar-active-text);
   font-weight: 600;
 }
 
@@ -262,7 +262,7 @@ async function logout() {
   width: 3px;
   height: 16px;
   border-radius: 0 3px 3px 0;
-  background: #60a5fa;
+  background: var(--app-sidebar-dot);
 }
 
 .topbar {
@@ -273,7 +273,7 @@ async function logout() {
   background: var(--app-panel);
   border-bottom: 1px solid var(--app-border);
   padding: 0 20px;
-  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+  box-shadow: var(--app-shadow-sm);
 }
 
 .left {
@@ -324,8 +324,8 @@ async function logout() {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
-  color: #fff;
+  background: var(--app-brand-gradient);
+  color: var(--app-brand-contrast);
   font-size: 12px;
   font-weight: 600;
 }

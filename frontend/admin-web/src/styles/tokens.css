@@ -20,6 +20,32 @@
   --app-success: #15a34a;
   --app-success-soft: #eefaf3;
 
+  /* 品牌色（租户后台：蓝） */
+  --app-brand-gradient: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+  --app-brand-shadow: 0 2px 5px rgba(37, 99, 235, 0.28);
+  --app-brand-shadow-lg: 0 4px 12px rgba(37, 99, 235, 0.26);
+  --app-brand-contrast: #ffffff;
+  --app-brand-strong: #2563eb;
+
+  /* 侧栏（两个后台共用结构，平台域在下方换成红色） */
+  --app-sidebar-bg: linear-gradient(180deg, #101b2d 0%, #0d1526 100%);
+  --app-sidebar-text: #c7d2e4;
+  --app-sidebar-brand-text: #f1f5fb;
+  --app-sidebar-border: rgba(255, 255, 255, 0.08);
+  --app-sidebar-shadow: 2px 0 10px rgba(15, 23, 42, 0.06);
+  --app-sidebar-menu-text: #aebbd1;
+  --app-sidebar-hover-bg: rgba(255, 255, 255, 0.08);
+  --app-sidebar-active-text: #ffffff;
+  --app-sidebar-active-bg: linear-gradient(90deg, rgba(37, 99, 235, 0.45) 0%, rgba(37, 99, 235, 0.16) 100%);
+  --app-sidebar-sub-active-bg: rgba(37, 99, 235, 0.22);
+  --app-sidebar-dot: #60a5fa;
+
+  /* 登录页：品牌沉浸式背景，两套主题下都固定 */
+  --app-auth-bg: radial-gradient(1100px 560px at 12% 18%, rgba(59, 130, 246, 0.38), transparent 62%),
+    radial-gradient(900px 520px at 88% 84%, rgba(30, 64, 175, 0.42), transparent 62%),
+    linear-gradient(140deg, #0b1220 0%, #142544 55%, #1e3a8a 100%);
+  --app-auth-card-shadow: 0 24px 60px rgba(8, 15, 35, 0.4), 0 2px 6px rgba(8, 15, 35, 0.16);
+
   /* 圆角梯度 */
   --app-radius-sm: 6px;
   --app-radius: 10px;
@@ -70,6 +96,31 @@
   --el-border-color-lighter: #e6eaf2;
   --el-text-color-regular: #4e5870;
   --el-text-color-primary: #1c2434;
+}
+
+/* ---------- 平台域：同一套侧栏/品牌 token 换成红色 ---------- */
+.platform-shell,
+.auth-page.platform {
+  --app-brand-gradient: linear-gradient(135deg, #f87171 0%, #dc2626 100%);
+  --app-brand-shadow: 0 2px 5px rgba(220, 38, 38, 0.28);
+  --app-brand-shadow-lg: 0 6px 16px rgba(220, 38, 38, 0.32);
+  --app-brand-strong: #dc2626;
+
+  --app-sidebar-bg: linear-gradient(180deg, #1a1219 0%, #120c12 100%);
+  --app-sidebar-text: #e2e8f0;
+  --app-sidebar-brand-text: #fff5f5;
+  --app-sidebar-shadow: 2px 0 10px rgba(15, 23, 42, 0.08);
+  --app-sidebar-menu-text: #cbb6b6;
+  --app-sidebar-active-bg: linear-gradient(90deg, rgba(220, 38, 38, 0.5) 0%, rgba(220, 38, 38, 0.18) 100%);
+  --app-sidebar-sub-active-bg: rgba(220, 38, 38, 0.24);
+  --app-sidebar-dot: #fca5a5;
+}
+
+.auth-page.platform {
+  --app-auth-bg: radial-gradient(1100px 560px at 12% 18%, rgba(248, 113, 113, 0.32), transparent 62%),
+    radial-gradient(900px 520px at 88% 84%, rgba(127, 29, 29, 0.42), transparent 62%),
+    linear-gradient(140deg, #120b12 0%, #241218 55%, #7f1d1d 100%);
+  --app-auth-card-shadow: 0 24px 60px rgba(35, 8, 12, 0.4), 0 2px 6px rgba(35, 8, 12, 0.16);
 }
 
 /* ---------- 暗色主题 ----------
@@ -175,6 +226,22 @@ html.dark .auth-card {
   --el-color-primary-light-8: #dbe5fd;
   --el-color-primary-light-9: #eff4ff;
   --el-color-primary-dark-2: #1d4ed8;
+
+  --el-color-danger: #dc2626;
+  --el-color-danger-light-3: #e76767;
+  --el-color-danger-light-5: #ee9393;
+  --el-color-danger-light-7: #f5c3c3;
+  --el-color-danger-light-8: #f8d5d5;
+  --el-color-danger-light-9: #fef2f2;
+  --el-color-danger-dark-2: #b91c1c;
+
+  --el-color-warning: #d97706;
+  --el-color-warning-light-3: #e4a051;
+  --el-color-warning-light-5: #ecbb83;
+  --el-color-warning-light-7: #f4d6b4;
+  --el-color-warning-light-8: #f8e2cd;
+  --el-color-warning-light-9: #fbf1e7;
+  --el-color-warning-dark-2: #ae5f05;
 
   --el-bg-color: #ffffff;
   --el-bg-color-overlay: #ffffff;

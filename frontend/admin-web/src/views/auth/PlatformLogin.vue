@@ -86,10 +86,7 @@ async function submit() {
   align-items: center;
   justify-content: center;
   padding: 24px;
-  background:
-    radial-gradient(1100px 560px at 12% 18%, rgba(248, 113, 113, 0.32), transparent 62%),
-    radial-gradient(900px 520px at 88% 84%, rgba(127, 29, 29, 0.42), transparent 62%),
-    linear-gradient(140deg, #120b12 0%, #241218 55%, #7f1d1d 100%);
+  background: var(--app-auth-bg);
   position: relative;
   overflow: hidden;
 }
@@ -98,10 +95,10 @@ async function submit() {
   position: relative;
   width: 412px;
   max-width: 100%;
-  background: #fff;
+  background: var(--app-panel);
   border-radius: var(--app-radius-lg);
   padding: 32px;
-  box-shadow: 0 24px 60px rgba(35, 8, 12, 0.4), 0 2px 6px rgba(35, 8, 12, 0.16);
+  box-shadow: var(--app-auth-card-shadow);
 }
 
 .brand {
@@ -116,14 +113,14 @@ async function submit() {
   height: 44px;
   flex: none;
   border-radius: 12px;
-  background: linear-gradient(135deg, #f87171 0%, #dc2626 100%);
-  color: #fff;
+  background: var(--app-brand-gradient);
+  color: var(--app-brand-contrast);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-size: 18px;
   font-weight: 700;
-  box-shadow: 0 6px 16px rgba(220, 38, 38, 0.32);
+  box-shadow: var(--app-brand-shadow-lg);
 }
 
 h1 {
