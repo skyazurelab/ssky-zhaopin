@@ -154,7 +154,7 @@ onMounted(load)
 
 <style scoped>
 .quote {
-  background: #f8fafc;
+  background: var(--app-bg-deep);
   border: 1px solid var(--app-border);
   border-radius: 6px;
   padding: 10px 12px;

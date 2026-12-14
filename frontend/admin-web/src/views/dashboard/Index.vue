@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   ArrowRight,
@@ -18,6 +18,7 @@ import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/compon
 import { CanvasRenderer } from 'echarts/renderers'
 import { adminGetDashboard, type AdminDashboard } from '@recruit/sdk'
 import { adminClient } from '@/api/client'
+import { useAppStore } from '@/stores/app'
 import PageHeader from '@/components/PageHeader.vue'
 import TraceId from '@/components/TraceId.vue'
 import { errorMessage, errorTraceId } from '@/utils/error'
@@ -26,6 +27,7 @@ import { formatDateTime } from '@/utils/format'
 echarts.use([LineChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer])
 
 const router = useRouter()
+const app = useAppStore()
 const data = ref<AdminDashboard | null>(null)
 const loading = ref(false)
 const errorText = ref('')
@@ -33,6 +35,11 @@ const trace = ref('')
 const days = ref<7 | 30 | 90>(7)
 const chartRef = ref<HTMLDivElement | null>(null)
 let chart: ECharts | null = null
+
+/** 图表画在 canvas 上读不到 CSS 变量，渲染时把当前主题的色值取出来用 */
+function themeColor(name: string) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+}
 
 const cards = computed(() => {
   const counts = data.value?.counts
@@ -54,27 +61,39 @@ function renderChart() {
   const applications = data.value.applications_trend ?? []
   const companies = data.value.new_companies_trend ?? []
   const dates = Array.from(new Set([...applications, ...companies].map((item) => item.date))).sort()
+  const axisLabel = themeColor('--app-text-weak')
+  const axisLine = themeColor('--app-border')
   chart.setOption(
     {
       tooltip: { trigger: 'axis' },
-      legend: { data: ['投递量', '新增企业'] },
+      legend: { data: ['投递量', '新增企业'], textStyle: { color: themeColor('--app-text-sub') } },
       grid: { left: 40, right: 20, top: 40, bottom: 30 },
-      xAxis: { type: 'category', data: dates },
-      yAxis: { type: 'value', minInterval: 1 },
+      xAxis: {
+        type: 'category',
+        data: dates,
+        axisLabel: { color: axisLabel },
+        axisLine: { lineStyle: { color: axisLine } }
+      },
+      yAxis: {
+        type: 'value',
+        minInterval: 1,
+        axisLabel: { color: axisLabel },
+        splitLine: { lineStyle: { color: axisLine } }
+      },
       series: [
         {
           name: '投递量',
           type: 'line',
           smooth: true,
           data: dates.map((date) => applications.find((item) => item.date === date)?.count ?? 0),
-          itemStyle: { color: '#2563eb' }
+          itemStyle: { color: themeColor('--app-primary') }
         },
         {
           name: '新增企业',
           type: 'line',
           smooth: true,
           data: dates.map((date) => companies.find((item) => item.date === date)?.count ?? 0),
-          itemStyle: { color: '#16a34a' }
+          itemStyle: { color: themeColor('--app-success') }
         }
       ]
     },
@@ -117,6 +136,12 @@ onBeforeUnmount(() => {
   chart?.dispose()
   chart = null
 })
+
+// canvas 里的颜色不会跟着 CSS 变量自动变，切换主题后重绘一次
+watch(
+  () => app.resolvedTheme,
+  () => nextTick(renderChart)
+)
 </script>
 
 <template>
@@ -195,7 +220,7 @@ onBeforeUnmount(() => {
 }
 
 .stat {
-  background: #fff;
+  background: var(--app-panel);
   border: 1px solid var(--app-border);
   border-radius: var(--app-radius-lg);
   padding: 16px 18px;
@@ -213,7 +238,7 @@ onBeforeUnmount(() => {
 
 .stat:focus-visible {
   border-color: var(--app-primary);
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.16);
+  box-shadow: var(--app-focus-ring);
 }
 
 /* 让第 7 张卡片补满剩余列，避免末行出现空档 */
@@ -350,7 +375,7 @@ onBeforeUnmount(() => {
 }
 
 .todo:hover {
-  background: #f6f9ff;
+  background: var(--app-bg-deep);
 }
 
 .todo-title {

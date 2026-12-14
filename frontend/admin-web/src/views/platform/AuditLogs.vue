@@ -141,7 +141,7 @@ h4 {
 }
 
 .json {
-  background: #f5f7fa;
+  background: var(--app-bg-deep);
   border-radius: 6px;
   padding: 12px;
   font-size: 12px;

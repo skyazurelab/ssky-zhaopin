@@ -26,6 +26,13 @@
   --app-brand-shadow-lg: 0 4px 12px rgba(37, 99, 235, 0.26);
   --app-brand-contrast: #ffffff;
   --app-brand-strong: #2563eb;
+  --app-primary-shadow: 0 1px 2px rgba(37, 99, 235, 0.24);
+  --app-focus-ring: 0 0 0 3px rgba(37, 99, 235, 0.16);
+
+  /* 警告提示条（比 --app-warning-soft 更饱和，用于横幅） */
+  --app-banner-warning-bg: #fef3c7;
+  --app-banner-warning-border: #fcd34d;
+  --app-banner-warning-text: #92400e;
 
   /* 侧栏（两个后台共用结构，平台域在下方换成红色） */
   --app-sidebar-bg: linear-gradient(180deg, #101b2d 0%, #0d1526 100%);
@@ -152,6 +159,13 @@ html.dark {
   --app-success: #3fbf71;
   --app-success-soft: #15261b;
 
+  /* 深色底上按钮投影与焦点环改用中性黑 / 提亮的主色 */
+  --app-primary-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --app-focus-ring: 0 0 0 3px rgba(91, 140, 240, 0.32);
+  --app-banner-warning-bg: #2d2216;
+  --app-banner-warning-border: #6b4b16;
+  --app-banner-warning-text: #f0c483;
+
   /* 深色底用更实的黑阴影拉开层次 */
   --app-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
   --app-shadow: 0 2px 8px rgba(0, 0, 0, 0.45), 0 1px 2px rgba(0, 0, 0, 0.4);
@@ -256,9 +270,3 @@ html.dark .auth-card {
   --el-text-color-placeholder: #a8b0c2;
 }
 
-/* 代登录只读提示条：深色底上把那抹亮黄压暗，避免整条刺眼 */
-html.dark .readonly-banner {
-  background: #2d2216;
-  border-bottom-color: #6b4b16;
-  color: #f0c483;
-}
