@@ -22,6 +22,16 @@ export function adminListJobSeekers(client: Client, args: AdminListJobSeekersArg
   return client.request("GET", `/admin/v1/job-seekers`, { query: args.query });
 }
 
+export interface AdminGetJobSeekerArgs {
+  id: number;
+}
+
+export function adminGetJobSeeker(client: Client, args: AdminGetJobSeekerArgs): Promise<JobSeeker & {
+  resume_count?: number;
+}> {
+  return client.request("GET", `/admin/v1/job-seekers/${args.id}`);
+}
+
 export interface AdminUpdateJobSeekerArgs {
   id: number;
   body: UpdateRequest;
