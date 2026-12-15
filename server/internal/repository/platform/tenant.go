@@ -3,6 +3,8 @@
 package platform
 
 import (
+	"database/sql"
+	"errors"
 	"context"
 
 	tenantstore "recruit/server/internal/repository/tenant"
@@ -29,7 +31,7 @@ func FindTenantByHost(ctx context.Context, host string) (*Tenant, error) {
 		Fields("tenant_id").
 		Where("host", host).
 		Scan(&domain)
-	if err != nil {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
 	if domain.TenantID <= 0 {
@@ -49,7 +51,7 @@ func FindTenantByCode(ctx context.Context, code string) (*Tenant, error) {
 		Where("code", code).
 		WhereNull("deleted_at").
 		Scan(&row)
-	if err != nil {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
 	if row.ID <= 0 {
@@ -69,7 +71,7 @@ func FindTenantByID(ctx context.Context, id int64) (*Tenant, error) {
 		Where("id", id).
 		WhereNull("deleted_at").
 		Scan(&row)
-	if err != nil {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
 	if row.ID <= 0 {
