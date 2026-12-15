@@ -22,6 +22,6 @@ export default {
   padding: 24rpx 0 8rpx;
   text-align: center;
   font-size: 22rpx;
-  color: #94a3b8;
+  color: var(--muted);
 }
 </style>

@@ -91,7 +91,7 @@ export default {
   right: 28rpx;
   bottom: 44rpx;
   font-size: 22rpx;
-  color: #94a3b8;
+  color: var(--muted);
   padding: 8rpx 12rpx;
 }
 </style>

@@ -32,7 +32,7 @@ export default {
 .empty-icon {
   width: 108rpx;
   height: 132rpx;
-  border: 4rpx solid #e2e8f0;
+  border: 4rpx solid var(--line);
   border-radius: 16rpx;
   padding: 28rpx 18rpx;
   box-sizing: border-box;
@@ -41,7 +41,7 @@ export default {
 .empty-line {
   height: 8rpx;
   border-radius: 4rpx;
-  background: #e2e8f0;
+  background: var(--line);
   margin-bottom: 14rpx;
 }
 
@@ -52,7 +52,7 @@ export default {
 .empty-text {
   margin-top: 28rpx;
   font-size: 26rpx;
-  color: #94a3b8;
+  color: var(--muted);
   text-align: center;
 }
 
@@ -61,8 +61,8 @@ export default {
   height: 68rpx;
   padding: 0 40rpx;
   border-radius: 34rpx;
-  background: #eff6ff;
-  color: #2563eb;
+  background: var(--primary-soft);
+  color: var(--primary);
   font-size: 26rpx;
   display: flex;
   align-items: center;

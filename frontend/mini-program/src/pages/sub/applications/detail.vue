@@ -165,7 +165,7 @@ export default {
 .company {
   margin-top: 10rpx;
   font-size: 26rpx;
-  color: #64748b;
+  color: var(--placeholder);
 }
 
 .actions {
@@ -180,7 +180,7 @@ export default {
   gap: 24rpx;
   padding: 16rpx 0;
   font-size: 26rpx;
-  color: #334155;
+  color: var(--ink-deep);
 }
 
 .align-right {
@@ -208,19 +208,19 @@ export default {
   width: 18rpx;
   height: 18rpx;
   border-radius: 50%;
-  background: #cbd5e1;
+  background: var(--line-strong);
   margin-top: 8rpx;
 }
 
 .dot-node.first {
-  background: #2563eb;
-  box-shadow: 0 0 0 8rpx #dbeafe;
+  background: var(--primary);
+  box-shadow: 0 0 0 8rpx var(--primary-tint);
 }
 
 .line {
   flex: 1;
   width: 2rpx;
-  background: #e2e8f0;
+  background: var(--line);
   min-height: 60rpx;
 }
 
@@ -244,9 +244,9 @@ export default {
   margin-top: 12rpx;
   padding: 14rpx 18rpx;
   border-radius: 10rpx;
-  background: #f8fafc;
+  background: var(--bg);
   font-size: 24rpx;
-  color: #475569;
+  color: var(--ink-soft);
   line-height: 1.6;
 }
 
@@ -254,7 +254,7 @@ export default {
   margin-top: 16rpx;
   padding: 22rpx;
   border-radius: 14rpx;
-  background: #f8fafc;
+  background: var(--bg);
 }
 
 .resume-tags {

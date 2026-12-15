@@ -276,7 +276,7 @@ export default {
 }
 
 .hero-card {
-  background: #ffffff;
+  background: var(--card);
   border-radius: 24rpx;
   padding: 32rpx;
   box-shadow: 0 6rpx 24rpx rgba(15, 23, 42, 0.04);
@@ -317,8 +317,8 @@ export default {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #eff6ff;
-  color: #2563eb;
+  background: var(--primary-soft);
+  color: var(--primary);
   font-size: 38rpx;
   font-weight: 600;
 }
@@ -333,8 +333,8 @@ export default {
   margin-left: 10rpx;
   padding: 2rpx 10rpx;
   border-radius: 6rpx;
-  background: #eff6ff;
-  color: #2563eb;
+  background: var(--primary-soft);
+  color: var(--primary);
   font-size: 20rpx;
 }
 
@@ -382,12 +382,12 @@ export default {
 
 .icon-star {
   font-size: 40rpx;
-  color: #94a3b8;
+  color: var(--muted);
   line-height: 1;
 }
 
 .icon-star.active {
-  color: #f59e0b;
+  color: var(--star);
 }
 
 .chat-btn {

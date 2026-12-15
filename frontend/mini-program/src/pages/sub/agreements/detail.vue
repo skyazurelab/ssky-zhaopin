@@ -69,7 +69,7 @@ export default {
 
 <style scoped>
 .article-page {
-  background: #ffffff;
+  background: var(--card);
   padding: 32rpx;
   min-height: 100vh;
 }
@@ -90,9 +90,9 @@ export default {
   margin-top: 24rpx;
   padding: 20rpx;
   border-radius: 12rpx;
-  background: #f8fafc;
+  background: var(--bg);
   font-size: 25rpx;
-  color: #64748b;
+  color: var(--placeholder);
   line-height: 1.6;
 }
 

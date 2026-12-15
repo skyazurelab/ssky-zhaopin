@@ -67,7 +67,7 @@ export default {
 
 <style scoped>
 .job-card {
-  background: #ffffff;
+  background: var(--card);
   border-radius: 24rpx;
   padding: 28rpx;
   margin-bottom: 20rpx;
@@ -77,7 +77,7 @@ export default {
 .job-title {
   font-size: 32rpx;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--ink);
   flex: 1;
   margin-right: 20rpx;
 }
@@ -98,14 +98,14 @@ export default {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #eff6ff;
-  color: #2563eb;
+  background: var(--primary-soft);
+  color: var(--primary);
   font-size: 22rpx;
 }
 
 .company {
   font-size: 26rpx;
-  color: #475569;
+  color: var(--ink-soft);
   max-width: 60%;
 }
 
@@ -113,8 +113,8 @@ export default {
   margin-left: 10rpx;
   padding: 2rpx 10rpx;
   border-radius: 6rpx;
-  background: #eff6ff;
-  color: #2563eb;
+  background: var(--primary-soft);
+  color: var(--primary);
   font-size: 20rpx;
 }
 

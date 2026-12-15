@@ -197,8 +197,8 @@ export default {
   height: 64rpx;
   padding: 0 26rpx;
   border-radius: 32rpx;
-  background: #eff6ff;
-  color: #2563eb;
+  background: var(--primary-soft);
+  color: var(--primary);
   font-size: 26rpx;
   display: flex;
   align-items: center;
@@ -209,7 +209,7 @@ export default {
 }
 
 .resume-card {
-  background: #ffffff;
+  background: var(--card);
   border-radius: 24rpx;
   padding: 28rpx;
   margin-bottom: 20rpx;
@@ -243,7 +243,7 @@ export default {
   justify-content: space-between;
   margin-top: 24rpx;
   padding-top: 20rpx;
-  border-top: 2rpx solid #f1f5f9;
+  border-top: 2rpx solid var(--line-soft);
 }
 
 .actions {
@@ -252,10 +252,10 @@ export default {
 
 .action {
   font-size: 24rpx;
-  color: #2563eb;
+  color: var(--primary);
 }
 
 .action.danger {
-  color: #dc2626;
+  color: var(--danger);
 }
 </style>

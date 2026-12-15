@@ -198,7 +198,7 @@ export default {
 }
 
 .head {
-  background: linear-gradient(150deg, #1d4ed8, #2563eb 60%, #3b82f6);
+  background: linear-gradient(150deg, var(--primary-strong), var(--primary) 60%, var(--primary-bright));
   padding: 40rpx 32rpx 80rpx;
 }
 
@@ -206,7 +206,7 @@ export default {
 .guest {
   display: flex;
   align-items: center;
-  color: #ffffff;
+  color: var(--card);
 }
 
 .avatar-lg {
@@ -222,7 +222,7 @@ export default {
   align-items: center;
   justify-content: center;
   background: rgba(255, 255, 255, 0.2);
-  color: #ffffff;
+  color: var(--card);
   font-size: 48rpx;
   font-weight: 600;
 }
@@ -279,20 +279,20 @@ export default {
 .stat-num {
   font-size: 36rpx;
   font-weight: 700;
-  color: #0f172a;
+  color: var(--ink);
 }
 
 .stat-label {
   margin-top: 8rpx;
   font-size: 22rpx;
-  color: #94a3b8;
+  color: var(--muted);
 }
 
 .activity-banner {
   margin: 24rpx;
   padding: 28rpx;
   border-radius: 24rpx;
-  background: linear-gradient(120deg, #fff7ed, #ffedd5);
+  background: linear-gradient(120deg, var(--accent-soft), var(--accent-soft-2));
   display: flex;
   align-items: center;
 }
@@ -300,17 +300,17 @@ export default {
 .banner-title {
   font-size: 30rpx;
   font-weight: 600;
-  color: #9a3412;
+  color: var(--accent-strong);
 }
 
 .banner-sub {
   margin-top: 8rpx;
   font-size: 22rpx;
-  color: #c2410c;
+  color: var(--accent-strong);
 }
 
 .banner-arrow {
-  color: #ea580c;
+  color: var(--accent-strong);
   font-size: 40rpx;
 }
 
@@ -322,14 +322,14 @@ export default {
 .menu-title {
   padding: 20rpx 0 8rpx;
   font-size: 24rpx;
-  color: #94a3b8;
+  color: var(--muted);
 }
 
 .menu {
   display: flex;
   align-items: center;
   padding: 24rpx 0;
-  border-bottom: 2rpx solid #f8fafc;
+  border-bottom: 2rpx solid var(--bg);
 }
 
 .menu:last-child {
@@ -349,52 +349,52 @@ export default {
 }
 
 .blue {
-  background: #eff6ff;
-  color: #2563eb;
+  background: var(--primary-soft);
+  color: var(--primary);
 }
 
 .orange {
-  background: #fff7ed;
-  color: #ea580c;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
 }
 
 .pink {
-  background: #fdf2f8;
-  color: #db2777;
+  background: var(--pink-soft);
+  color: var(--pink);
 }
 
 .green {
-  background: #ecfdf5;
-  color: #059669;
+  background: var(--success-soft);
+  color: var(--success-strong);
 }
 
 .indigo {
-  background: #eef2ff;
-  color: #4f46e5;
+  background: var(--indigo-soft);
+  color: var(--indigo);
 }
 
 .teal {
-  background: #f0fdfa;
-  color: #0d9488;
+  background: var(--teal-soft);
+  color: var(--teal);
 }
 
 .slate {
-  background: #f1f5f9;
-  color: #475569;
+  background: var(--line-soft);
+  color: var(--ink-soft);
 }
 
 .menu-label {
   font-size: 28rpx;
-  color: #1e293b;
+  color: var(--ink-deep);
 }
 
 .logout-card {
   margin: 32rpx 24rpx 0;
-  background: #ffffff;
+  background: var(--card);
   border-radius: 24rpx;
   padding: 30rpx;
   text-align: center;
-  color: #dc2626;
+  color: var(--danger);
   font-size: 28rpx;
 }
 
@@ -402,6 +402,6 @@ export default {
   margin-top: 36rpx;
   text-align: center;
   font-size: 22rpx;
-  color: #cbd5e1;
+  color: var(--line-strong);
 }
 </style>

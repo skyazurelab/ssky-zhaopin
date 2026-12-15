@@ -214,8 +214,8 @@ export default {
   padding: 0 8rpx;
   margin-left: 8rpx;
   border-radius: 14rpx;
-  background: #ef4444;
-  color: #ffffff;
+  background: var(--danger-strong);
+  color: var(--card);
   font-size: 18rpx;
   text-align: center;
   vertical-align: 4rpx;
@@ -224,7 +224,7 @@ export default {
 .conversation {
   display: flex;
   align-items: center;
-  background: #ffffff;
+  background: var(--card);
   border-radius: 24rpx;
   padding: 26rpx;
   margin-bottom: 18rpx;
@@ -247,7 +247,7 @@ export default {
 
 .preview {
   font-size: 25rpx;
-  color: #64748b;
+  color: var(--placeholder);
   max-width: 78%;
 }
 
@@ -265,7 +265,7 @@ export default {
 
 .mark-all {
   font-size: 24rpx;
-  color: #2563eb;
+  color: var(--primary);
 }
 
 .notice-unavailable {
@@ -274,7 +274,7 @@ export default {
 }
 
 .notice {
-  background: #ffffff;
+  background: var(--card);
   border-radius: 24rpx;
   padding: 26rpx 28rpx;
   margin-bottom: 18rpx;
@@ -293,7 +293,7 @@ export default {
 
 .notice-title {
   font-size: 28rpx;
-  color: #1e293b;
+  color: var(--ink-deep);
   flex: 1;
 }
 
@@ -306,7 +306,7 @@ export default {
   margin-top: 12rpx;
   padding-left: 26rpx;
   font-size: 24rpx;
-  color: #64748b;
+  color: var(--placeholder);
   line-height: 1.6;
 }
 
@@ -314,6 +314,6 @@ export default {
   padding: 20rpx 0;
   text-align: center;
   font-size: 24rpx;
-  color: #2563eb;
+  color: var(--primary);
 }
 </style>

@@ -503,10 +503,10 @@ export default {
   height: 80rpx;
   line-height: 80rpx;
   padding: 0 24rpx;
-  background: #f8fafc;
+  background: var(--bg);
   border-radius: 14rpx;
   font-size: 28rpx;
-  color: #1e293b;
+  color: var(--ink-deep);
 }
 
 .switch-field {
@@ -517,7 +517,7 @@ export default {
 
 .switch-title {
   font-size: 28rpx;
-  color: #1e293b;
+  color: var(--ink-deep);
 }
 
 .salary-row {
@@ -525,16 +525,16 @@ export default {
 }
 
 .salary-sep {
-  color: #94a3b8;
+  color: var(--muted);
 }
 
 .add-link {
   font-size: 24rpx;
-  color: #2563eb;
+  color: var(--primary);
 }
 
 .sub-card {
-  background: #f8fafc;
+  background: var(--bg);
   border-radius: 16rpx;
   padding: 20rpx;
   margin-top: 18rpx;
@@ -542,19 +542,19 @@ export default {
 
 .sub-title {
   font-size: 26rpx;
-  color: #334155;
+  color: var(--ink-deep);
   margin-bottom: 14rpx;
   display: block;
 }
 
 .sub-input {
   margin-top: 12rpx;
-  background: #ffffff;
+  background: var(--card);
 }
 
 .remove {
   font-size: 22rpx;
-  color: #dc2626;
+  color: var(--danger);
 }
 
 .date-row {
@@ -572,7 +572,7 @@ export default {
   padding: 24rpx 0 8rpx;
   text-align: center;
   font-size: 24rpx;
-  color: #94a3b8;
+  color: var(--muted);
 }
 
 .save-bar {

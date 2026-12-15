@@ -70,7 +70,7 @@ export default {
 
 <style scoped>
 .article-page {
-  background: #ffffff;
+  background: var(--card);
   padding: 32rpx;
   min-height: 100vh;
 }

@@ -115,8 +115,8 @@ export default {
   width: 128rpx;
   height: 128rpx;
   border-radius: 32rpx;
-  background: linear-gradient(135deg, #1d4ed8, #3b82f6);
-  color: #ffffff;
+  background: linear-gradient(135deg, var(--primary-strong), var(--primary-bright));
+  color: var(--card);
   font-size: 54rpx;
   font-weight: 700;
   display: flex;
@@ -134,7 +134,7 @@ export default {
 .version {
   margin-top: 8rpx;
   font-size: 22rpx;
-  color: #94a3b8;
+  color: var(--muted);
 }
 
 .intro {
@@ -143,7 +143,7 @@ export default {
 
 .intro-text {
   font-size: 26rpx;
-  color: #475569;
+  color: var(--ink-soft);
   line-height: 1.8;
 }
 
@@ -157,7 +157,7 @@ export default {
   align-items: center;
   padding: 28rpx 0;
   font-size: 28rpx;
-  border-bottom: 2rpx solid #f8fafc;
+  border-bottom: 2rpx solid var(--bg);
 }
 
 .menu-row:last-child {
@@ -189,6 +189,6 @@ export default {
   margin-top: 40rpx;
   text-align: center;
   font-size: 22rpx;
-  color: #cbd5e1;
+  color: var(--line-strong);
 }
 </style>

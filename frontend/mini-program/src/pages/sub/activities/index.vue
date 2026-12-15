@@ -148,8 +148,8 @@ export default {
 .summary-card {
   padding: 36rpx 32rpx;
   border-radius: 24rpx;
-  background: linear-gradient(135deg, #7c2d12, #ea580c 60%, #fb923c);
-  color: #ffffff;
+  background: linear-gradient(135deg, var(--accent-deep), var(--accent-strong) 60%, var(--accent-glow));
+  color: var(--card);
 }
 
 .summary-title {
@@ -180,7 +180,7 @@ export default {
   align-items: center;
   padding: 28rpx;
   border-radius: 24rpx;
-  background: linear-gradient(120deg, #fff7ed, #ffedd5);
+  background: linear-gradient(120deg, var(--accent-soft), var(--accent-soft-2));
 }
 
 .packet-main {
@@ -192,7 +192,7 @@ export default {
   display: block;
   font-size: 28rpx;
   font-weight: 600;
-  color: #9a3412;
+  color: var(--accent-strong);
 }
 
 .packet-amount {
@@ -200,22 +200,22 @@ export default {
   margin-top: 8rpx;
   font-size: 34rpx;
   font-weight: 700;
-  color: #ea580c;
+  color: var(--accent-strong);
 }
 
 .packet-time {
   display: block;
   margin-top: 8rpx;
   font-size: 20rpx;
-  color: #c2410c;
+  color: var(--accent-strong);
 }
 
 .claim-btn {
   height: 64rpx;
   padding: 0 28rpx;
   border-radius: 32rpx;
-  background: #ea580c;
-  color: #ffffff;
+  background: var(--accent-strong);
+  color: var(--card);
   font-size: 24rpx;
   display: flex;
   align-items: center;
@@ -224,7 +224,7 @@ export default {
 
 .claim-btn.claimed {
   background: rgba(234, 88, 12, 0.12);
-  color: #c2410c;
+  color: var(--accent-strong);
 }
 
 .fair,
@@ -249,7 +249,7 @@ export default {
   display: block;
   margin-top: 14rpx;
   font-size: 23rpx;
-  color: #64748b;
+  color: var(--placeholder);
 }
 
 .reserve {

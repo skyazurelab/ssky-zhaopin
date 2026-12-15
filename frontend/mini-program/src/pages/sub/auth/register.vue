@@ -127,8 +127,8 @@ export default {
   width: 96rpx;
   height: 96rpx;
   border-radius: 26rpx;
-  background: linear-gradient(135deg, #1d4ed8, #3b82f6);
-  color: #ffffff;
+  background: linear-gradient(135deg, var(--primary-strong), var(--primary-bright));
+  color: var(--card);
   font-size: 42rpx;
   font-weight: 700;
   display: flex;
@@ -145,7 +145,7 @@ export default {
 .brand-sub {
   margin-top: 8rpx;
   font-size: 24rpx;
-  color: #94a3b8;
+  color: var(--muted);
 }
 
 .form-card {
@@ -156,7 +156,7 @@ export default {
   display: flex;
   align-items: center;
   height: 96rpx;
-  background: #f8fafc;
+  background: var(--bg);
   border-radius: 14rpx;
   padding: 0 24rpx;
   margin-bottom: 20rpx;
@@ -164,10 +164,10 @@ export default {
 
 .prefix {
   font-size: 28rpx;
-  color: #475569;
+  color: var(--ink-soft);
   margin-right: 20rpx;
   padding-right: 20rpx;
-  border-right: 2rpx solid #e2e8f0;
+  border-right: 2rpx solid var(--line);
 }
 
 .code-input {
@@ -177,12 +177,12 @@ export default {
 
 .send-code {
   font-size: 26rpx;
-  color: #2563eb;
+  color: var(--primary);
   padding-left: 20rpx;
 }
 
 .send-code.disabled {
-  color: #94a3b8;
+  color: var(--muted);
 }
 
 .submit {
@@ -198,11 +198,11 @@ export default {
 .checkbox {
   width: 32rpx;
   height: 32rpx;
-  border: 2rpx solid #cbd5e1;
+  border: 2rpx solid var(--line-strong);
   border-radius: 8rpx;
   margin-right: 12rpx;
   font-size: 22rpx;
-  color: #ffffff;
+  color: var(--card);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -210,12 +210,12 @@ export default {
 }
 
 .checkbox.checked {
-  background: #2563eb;
-  border-color: #2563eb;
+  background: var(--primary);
+  border-color: var(--primary);
 }
 
 .agree-text {
   font-size: 22rpx;
-  color: #94a3b8;
+  color: var(--muted);
 }
 </style>

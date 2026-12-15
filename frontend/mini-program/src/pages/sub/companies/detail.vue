@@ -135,8 +135,8 @@ export default {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #eff6ff;
-  color: #2563eb;
+  background: var(--primary-soft);
+  color: var(--primary);
   font-size: 44rpx;
   font-weight: 600;
 }
@@ -151,8 +151,8 @@ export default {
   margin-left: 10rpx;
   padding: 2rpx 10rpx;
   border-radius: 6rpx;
-  background: #eff6ff;
-  color: #2563eb;
+  background: var(--primary-soft);
+  color: var(--primary);
   font-size: 20rpx;
 }
 
@@ -165,7 +165,7 @@ export default {
   margin-top: 28rpx;
   padding: 22rpx 0;
   border-radius: 16rpx;
-  background: #f8fafc;
+  background: var(--bg);
 }
 
 .stat {
@@ -178,13 +178,13 @@ export default {
 .stat-num {
   font-size: 32rpx;
   font-weight: 700;
-  color: #1d4ed8;
+  color: var(--primary-strong);
 }
 
 .stat-label {
   margin-top: 6rpx;
   font-size: 22rpx;
-  color: #94a3b8;
+  color: var(--muted);
 }
 
 .chat {
@@ -195,7 +195,7 @@ export default {
   display: block;
   margin-top: 16rpx;
   font-size: 26rpx;
-  color: #475569;
+  color: var(--ink-soft);
   line-height: 1.8;
 }
 
@@ -207,7 +207,7 @@ export default {
   display: block;
   margin-top: 18rpx;
   font-size: 24rpx;
-  color: #64748b;
+  color: var(--placeholder);
 }
 
 .section-title {

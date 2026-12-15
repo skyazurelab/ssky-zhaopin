@@ -106,7 +106,7 @@ export default {
   display: flex;
   align-items: center;
   height: 96rpx;
-  background: #f8fafc;
+  background: var(--bg);
   border-radius: 14rpx;
   padding: 0 24rpx;
   margin-bottom: 20rpx;
@@ -114,10 +114,10 @@ export default {
 
 .prefix {
   font-size: 28rpx;
-  color: #475569;
+  color: var(--ink-soft);
   margin-right: 20rpx;
   padding-right: 20rpx;
-  border-right: 2rpx solid #e2e8f0;
+  border-right: 2rpx solid var(--line);
 }
 
 .code-input {
@@ -127,12 +127,12 @@ export default {
 
 .send-code {
   font-size: 26rpx;
-  color: #2563eb;
+  color: var(--primary);
   padding-left: 20rpx;
 }
 
 .send-code.disabled {
-  color: #94a3b8;
+  color: var(--muted);
 }
 
 .submit {

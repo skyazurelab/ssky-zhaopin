@@ -234,8 +234,8 @@ export default {
   width: 112rpx;
   height: 112rpx;
   border-radius: 30rpx;
-  background: linear-gradient(135deg, #1d4ed8, #3b82f6);
-  color: #ffffff;
+  background: linear-gradient(135deg, var(--primary-strong), var(--primary-bright));
+  color: var(--card);
   font-size: 48rpx;
   font-weight: 700;
   display: flex;
@@ -253,7 +253,7 @@ export default {
 .brand-sub {
   margin-top: 10rpx;
   font-size: 24rpx;
-  color: #94a3b8;
+  color: var(--muted);
 }
 
 .form-card {
@@ -268,22 +268,22 @@ export default {
 
 .mode {
   font-size: 30rpx;
-  color: #94a3b8;
+  color: var(--muted);
   padding-bottom: 12rpx;
   border-bottom: 4rpx solid transparent;
 }
 
 .mode.active {
-  color: #0f172a;
+  color: var(--ink);
   font-weight: 600;
-  border-bottom-color: #2563eb;
+  border-bottom-color: var(--primary);
 }
 
 .input-wrap {
   display: flex;
   align-items: center;
   height: 96rpx;
-  background: #f8fafc;
+  background: var(--bg);
   border-radius: 14rpx;
   padding: 0 24rpx;
   margin-bottom: 20rpx;
@@ -291,10 +291,10 @@ export default {
 
 .prefix {
   font-size: 28rpx;
-  color: #475569;
+  color: var(--ink-soft);
   margin-right: 20rpx;
   padding-right: 20rpx;
-  border-right: 2rpx solid #e2e8f0;
+  border-right: 2rpx solid var(--line);
 }
 
 .code-input {
@@ -303,17 +303,17 @@ export default {
 }
 
 .ph {
-  color: #94a3b8;
+  color: var(--muted);
 }
 
 .send-code {
   font-size: 26rpx;
-  color: #2563eb;
+  color: var(--primary);
   padding-left: 20rpx;
 }
 
 .send-code.disabled {
-  color: #94a3b8;
+  color: var(--muted);
 }
 
 .submit {
@@ -324,8 +324,8 @@ export default {
   margin-top: 20rpx;
   height: 88rpx;
   border-radius: 16rpx;
-  background: #ecfdf5;
-  color: #059669;
+  background: var(--success-soft);
+  color: var(--success-strong);
   font-size: 30rpx;
   display: flex;
   align-items: center;
@@ -341,7 +341,7 @@ export default {
   justify-content: space-between;
   margin-top: 30rpx;
   font-size: 26rpx;
-  color: #2563eb;
+  color: var(--primary);
 }
 
 .agree {
@@ -353,11 +353,11 @@ export default {
 .checkbox {
   width: 32rpx;
   height: 32rpx;
-  border: 2rpx solid #cbd5e1;
+  border: 2rpx solid var(--line-strong);
   border-radius: 8rpx;
   margin-right: 12rpx;
   font-size: 22rpx;
-  color: #ffffff;
+  color: var(--card);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -366,26 +366,26 @@ export default {
 }
 
 .checkbox.checked {
-  background: #2563eb;
-  border-color: #2563eb;
+  background: var(--primary);
+  border-color: var(--primary);
 }
 
 .agree-text {
   font-size: 22rpx;
-  color: #94a3b8;
+  color: var(--muted);
   line-height: 1.6;
 }
 
 .link {
-  color: #2563eb;
+  color: var(--primary);
 }
 
 .dev-hint {
   margin-top: 24rpx;
   padding: 12rpx 16rpx;
   border-radius: 10rpx;
-  background: #fffbeb;
-  color: #b45309;
+  background: var(--warning-soft);
+  color: var(--warning);
   font-size: 22rpx;
   text-align: center;
 }

@@ -122,7 +122,7 @@ export default {
 <style scoped>
 .mark-all {
   font-size: 24rpx;
-  color: #2563eb;
+  color: var(--primary);
   padding: 24rpx 0;
 }
 
@@ -130,7 +130,7 @@ export default {
   display: block;
   padding: 4rpx 4rpx 20rpx;
   font-size: 24rpx;
-  color: #94a3b8;
+  color: var(--muted);
 }
 
 .list {
@@ -138,7 +138,7 @@ export default {
 }
 
 .notice {
-  background: #ffffff;
+  background: var(--card);
   border-radius: 24rpx;
   padding: 26rpx 28rpx;
   margin-bottom: 18rpx;
@@ -157,7 +157,7 @@ export default {
 
 .notice-title {
   font-size: 28rpx;
-  color: #1e293b;
+  color: var(--ink-deep);
   flex: 1;
 }
 
@@ -170,7 +170,7 @@ export default {
   margin-top: 12rpx;
   padding-left: 26rpx;
   font-size: 24rpx;
-  color: #64748b;
+  color: var(--placeholder);
   line-height: 1.6;
 }
 
@@ -178,6 +178,6 @@ export default {
   margin-top: 14rpx;
   padding-left: 26rpx;
   font-size: 22rpx;
-  color: #2563eb;
+  color: var(--primary);
 }
 </style>

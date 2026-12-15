@@ -155,7 +155,7 @@ export default {
 }
 
 .interview-card {
-  background: #ffffff;
+  background: var(--card);
   border-radius: 24rpx;
   padding: 28rpx;
   margin-bottom: 20rpx;
@@ -165,7 +165,7 @@ export default {
   width: 132rpx;
   padding: 16rpx 0;
   border-radius: 16rpx;
-  background: #eff6ff;
+  background: var(--primary-soft);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -175,14 +175,14 @@ export default {
 
 .date {
   font-size: 22rpx;
-  color: #2563eb;
+  color: var(--primary);
 }
 
 .time {
   margin-top: 6rpx;
   font-size: 30rpx;
   font-weight: 700;
-  color: #1d4ed8;
+  color: var(--primary-strong);
 }
 
 .main {
@@ -200,7 +200,7 @@ export default {
   display: block;
   margin-top: 10rpx;
   font-size: 24rpx;
-  color: #64748b;
+  color: var(--placeholder);
 }
 
 .detail-tags {
@@ -211,12 +211,12 @@ export default {
   display: block;
   margin-top: 12rpx;
   font-size: 23rpx;
-  color: #475569;
+  color: var(--ink-soft);
   line-height: 1.5;
 }
 
 .meta.danger {
-  color: #dc2626;
+  color: var(--danger);
 }
 
 .break {
@@ -227,11 +227,11 @@ export default {
   gap: 16rpx;
   margin-top: 24rpx;
   padding-top: 20rpx;
-  border-top: 2rpx solid #f8fafc;
+  border-top: 2rpx solid var(--bg);
   flex-wrap: wrap;
 }
 
 .confirm {
-  background: #2563eb;
+  background: var(--primary);
 }
 </style>

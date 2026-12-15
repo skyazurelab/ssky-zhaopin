@@ -121,7 +121,7 @@ export default {
   display: flex;
   align-items: center;
   height: 80rpx;
-  background: #ffffff;
+  background: var(--card);
   border-radius: 40rpx;
   padding: 0 8rpx 0 26rpx;
 }
@@ -135,8 +135,8 @@ export default {
   height: 62rpx;
   padding: 0 28rpx;
   border-radius: 31rpx;
-  background: #2563eb;
-  color: #ffffff;
+  background: var(--primary);
+  color: var(--card);
   font-size: 24rpx;
   display: flex;
   align-items: center;
@@ -151,8 +151,8 @@ export default {
 
 .city-tag {
   font-size: 22rpx;
-  color: #2563eb;
-  background: #eff6ff;
+  color: var(--primary);
+  background: var(--primary-soft);
   padding: 6rpx 16rpx;
   border-radius: 16rpx;
 }

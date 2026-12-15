@@ -98,7 +98,7 @@ export default {
 
 <style scoped>
 .filter {
-  background: #ffffff;
+  background: var(--card);
   white-space: nowrap;
   padding: 18rpx 0;
 }
@@ -116,7 +116,7 @@ export default {
 .article {
   display: flex;
   align-items: flex-start;
-  background: #ffffff;
+  background: var(--card);
   border-radius: 24rpx;
   padding: 28rpx;
   margin-bottom: 20rpx;
@@ -136,7 +136,7 @@ export default {
 .article-summary {
   margin-top: 12rpx;
   font-size: 24rpx;
-  color: #64748b;
+  color: var(--placeholder);
   line-height: 1.6;
 }
 

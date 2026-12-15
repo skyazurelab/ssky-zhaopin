@@ -44,7 +44,7 @@ export default {
 .company-card {
   display: flex;
   align-items: center;
-  background: #ffffff;
+  background: var(--card);
   border-radius: 24rpx;
   padding: 28rpx;
   margin-bottom: 20rpx;
@@ -62,8 +62,8 @@ export default {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #eff6ff;
-  color: #2563eb;
+  background: var(--primary-soft);
+  color: var(--primary);
   font-size: 38rpx;
   font-weight: 600;
 }
@@ -78,8 +78,8 @@ export default {
   margin-left: 10rpx;
   padding: 2rpx 10rpx;
   border-radius: 6rpx;
-  background: #eff6ff;
-  color: #2563eb;
+  background: var(--primary-soft);
+  color: var(--primary);
   font-size: 20rpx;
   flex-shrink: 0;
 }
@@ -90,7 +90,7 @@ export default {
 
 .count {
   font-size: 22rpx;
-  color: #2563eb;
+  color: var(--primary);
   margin-left: 16rpx;
   flex-shrink: 0;
 }

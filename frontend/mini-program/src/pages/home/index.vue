@@ -273,9 +273,9 @@ export default {
 }
 
 .head {
-  background: linear-gradient(150deg, #1d4ed8, #2563eb 55%, #3b82f6);
+  background: linear-gradient(150deg, var(--primary-strong), var(--primary) 55%, var(--primary-bright));
   padding: 28rpx 32rpx 96rpx;
-  color: #ffffff;
+  color: var(--card);
 }
 
 .city {
@@ -309,7 +309,7 @@ export default {
 .bell-icon {
   width: 28rpx;
   height: 30rpx;
-  border: 4rpx solid #ffffff;
+  border: 4rpx solid var(--card);
   border-radius: 14rpx 14rpx 8rpx 8rpx;
   position: relative;
 }
@@ -322,7 +322,7 @@ export default {
   width: 10rpx;
   height: 6rpx;
   border-radius: 3rpx;
-  background: #ffffff;
+  background: var(--card);
 }
 
 .bell-badge {
@@ -347,7 +347,7 @@ export default {
 .search {
   margin-top: 36rpx;
   height: 88rpx;
-  background: #ffffff;
+  background: var(--card);
   border-radius: 16rpx;
   display: flex;
   align-items: center;
@@ -357,7 +357,7 @@ export default {
 .search-icon {
   width: 26rpx;
   height: 26rpx;
-  border: 4rpx solid #94a3b8;
+  border: 4rpx solid var(--muted);
   border-radius: 50%;
   margin-right: 16rpx;
   position: relative;
@@ -371,26 +371,26 @@ export default {
   bottom: -6rpx;
   width: 12rpx;
   height: 4rpx;
-  background: #94a3b8;
+  background: var(--muted);
   transform: rotate(45deg);
 }
 
 .search-input {
   flex: 1;
   font-size: 28rpx;
-  color: #0f172a;
+  color: var(--ink);
 }
 
 .search-placeholder {
-  color: #94a3b8;
+  color: var(--muted);
 }
 
 .search-btn {
   height: 64rpx;
   padding: 0 28rpx;
   border-radius: 12rpx;
-  background: #2563eb;
-  color: #ffffff;
+  background: var(--primary);
+  color: var(--card);
   font-size: 26rpx;
   display: flex;
   align-items: center;
@@ -405,8 +405,8 @@ export default {
   margin-bottom: 16rpx;
   padding: 14rpx 20rpx;
   border-radius: 12rpx;
-  background: #fffbeb;
-  color: #b45309;
+  background: var(--warning-soft);
+  color: var(--warning);
   font-size: 22rpx;
 }
 
@@ -432,29 +432,29 @@ export default {
   justify-content: center;
   font-size: 30rpx;
   font-weight: 600;
-  background: #eff6ff;
-  color: #2563eb;
+  background: var(--primary-soft);
+  color: var(--primary);
 }
 
 .quick-part_time {
-  background: #fff7ed;
-  color: #ea580c;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
 }
 
 .quick-internship {
-  background: #ecfdf5;
-  color: #059669;
+  background: var(--success-soft);
+  color: var(--success-strong);
 }
 
 .quick-company {
-  background: #f5f3ff;
-  color: #7c3aed;
+  background: var(--violet-soft);
+  color: var(--violet);
 }
 
 .quick-label {
   margin-top: 14rpx;
   font-size: 24rpx;
-  color: #334155;
+  color: var(--ink-deep);
 }
 
 .banners {
@@ -487,7 +487,7 @@ export default {
   width: 10rpx;
   height: 10rpx;
   border-radius: 50%;
-  background: #2563eb;
+  background: var(--primary);
   margin-right: 14rpx;
   flex-shrink: 0;
 }
@@ -495,7 +495,7 @@ export default {
 .notice-title {
   flex: 1;
   font-size: 26rpx;
-  color: #334155;
+  color: var(--ink-deep);
   margin-right: 16rpx;
 }
 
@@ -507,7 +507,7 @@ export default {
   display: flex;
   align-items: center;
   padding: 24rpx 0;
-  border-bottom: 2rpx solid #f1f5f9;
+  border-bottom: 2rpx solid var(--line-soft);
 }
 
 .article-row:last-child {
@@ -516,7 +516,7 @@ export default {
 
 .article-title {
   font-size: 28rpx;
-  color: #1e293b;
+  color: var(--ink-deep);
   line-height: 1.5;
   margin-bottom: 10rpx;
 }
@@ -532,6 +532,6 @@ export default {
   padding: 40rpx 0 20rpx;
   text-align: center;
   font-size: 22rpx;
-  color: #cbd5e1;
+  color: var(--line-strong);
 }
 </style>

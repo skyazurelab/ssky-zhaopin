@@ -144,7 +144,7 @@ export default {
 
 <style scoped>
 .filter {
-  background: #ffffff;
+  background: var(--card);
   white-space: nowrap;
   padding: 18rpx 0;
 }
@@ -160,7 +160,7 @@ export default {
 }
 
 .app-card {
-  background: #ffffff;
+  background: var(--card);
   border-radius: 24rpx;
   padding: 28rpx;
   margin-bottom: 20rpx;
@@ -188,20 +188,20 @@ export default {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #eff6ff;
-  color: #2563eb;
+  background: var(--primary-soft);
+  color: var(--primary);
   font-size: 22rpx;
 }
 
 .company {
   font-size: 25rpx;
-  color: #475569;
+  color: var(--ink-soft);
   max-width: 70%;
 }
 
 .footer {
   margin-top: 20rpx;
   padding-top: 18rpx;
-  border-top: 2rpx solid #f8fafc;
+  border-top: 2rpx solid var(--bg);
 }
 </style>

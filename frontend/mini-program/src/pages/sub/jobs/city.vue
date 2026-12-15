@@ -104,7 +104,7 @@ export default {
 }
 
 .back {
-  color: #2563eb;
+  color: var(--primary);
   font-size: 28rpx;
   margin-right: 20rpx;
 }
@@ -119,7 +119,7 @@ export default {
   align-items: center;
   justify-content: space-between;
   padding: 30rpx 4rpx;
-  border-bottom: 2rpx solid #f1f5f9;
+  border-bottom: 2rpx solid var(--line-soft);
   font-size: 28rpx;
 }
 
@@ -128,11 +128,11 @@ export default {
 }
 
 .current {
-  color: #2563eb;
+  color: var(--primary);
 }
 
 .check {
-  color: #2563eb;
+  color: var(--primary);
   font-weight: 600;
 }
 </style>

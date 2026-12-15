@@ -187,7 +187,7 @@ export default {
   height: 100vh;
   display: flex;
   flex-direction: column;
-  background: #f1f5f9;
+  background: var(--line-soft);
 }
 
 .messages {
@@ -199,7 +199,7 @@ export default {
 .load-more {
   text-align: center;
   font-size: 22rpx;
-  color: #94a3b8;
+  color: var(--muted);
   padding: 12rpx 0 26rpx;
 }
 
@@ -221,8 +221,8 @@ export default {
   width: 64rpx;
   height: 64rpx;
   border-radius: 50%;
-  background: #dbeafe;
-  color: #2563eb;
+  background: var(--primary-tint);
+  color: var(--primary);
   font-size: 26rpx;
   display: flex;
   align-items: center;
@@ -245,21 +245,21 @@ export default {
   display: inline-block;
   padding: 20rpx 24rpx;
   border-radius: 20rpx;
-  background: #ffffff;
-  color: #1e293b;
+  background: var(--card);
+  color: var(--ink-deep);
   font-size: 28rpx;
   line-height: 1.55;
   word-break: break-all;
 }
 
 .bubble.self {
-  background: #2563eb;
-  color: #ffffff;
+  background: var(--primary);
+  color: var(--card);
 }
 
 .bubble.system {
   background: rgba(148, 163, 184, 0.18);
-  color: #64748b;
+  color: var(--placeholder);
   font-size: 22rpx;
   padding: 10rpx 20rpx;
 }
@@ -268,7 +268,7 @@ export default {
   display: block;
   margin-top: 8rpx;
   font-size: 20rpx;
-  color: #94a3b8;
+  color: var(--muted);
 }
 
 .bottom-anchor {
@@ -279,15 +279,15 @@ export default {
   display: flex;
   align-items: center;
   padding: 16rpx 20rpx calc(16rpx + env(safe-area-inset-bottom));
-  background: #ffffff;
-  border-top: 2rpx solid #e2e8f0;
+  background: var(--card);
+  border-top: 2rpx solid var(--line);
 }
 
 .composer-input {
   flex: 1;
   height: 76rpx;
   border-radius: 38rpx;
-  background: #f1f5f9;
+  background: var(--line-soft);
   padding: 0 26rpx;
   font-size: 28rpx;
 }
@@ -297,8 +297,8 @@ export default {
   height: 72rpx;
   padding: 0 30rpx;
   border-radius: 36rpx;
-  background: #2563eb;
-  color: #ffffff;
+  background: var(--primary);
+  color: var(--card);
   font-size: 26rpx;
   display: flex;
   align-items: center;

@@ -35,22 +35,22 @@ export default {
 .title {
   font-size: 32rpx;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--ink);
 }
 
 .subtitle-text {
   margin-left: 14rpx;
   font-size: 22rpx;
-  color: #94a3b8;
+  color: var(--muted);
 }
 
 .more {
   font-size: 24rpx;
-  color: #64748b;
+  color: var(--placeholder);
 }
 
 .arrow {
   margin-left: 6rpx;
-  color: #cbd5e1;
+  color: var(--line-strong);
 }
 </style>

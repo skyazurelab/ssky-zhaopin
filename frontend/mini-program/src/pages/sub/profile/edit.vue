@@ -209,16 +209,16 @@ export default {
   height: 80rpx;
   line-height: 80rpx;
   padding: 0 24rpx;
-  background: #f8fafc;
+  background: var(--bg);
   border-radius: 14rpx;
   font-size: 28rpx;
-  color: #1e293b;
+  color: var(--ink-deep);
 }
 
 .tip {
   padding: 20rpx 8rpx 0;
   font-size: 22rpx;
-  color: #94a3b8;
+  color: var(--muted);
   line-height: 1.6;
 }
 

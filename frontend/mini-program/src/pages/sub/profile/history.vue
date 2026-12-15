@@ -91,7 +91,7 @@ export default {
 
 .clear {
   font-size: 24rpx;
-  color: #dc2626;
+  color: var(--danger);
 }
 
 .viewed {
@@ -99,6 +99,6 @@ export default {
   padding-right: 8rpx;
   text-align: right;
   font-size: 20rpx;
-  color: #cbd5e1;
+  color: var(--line-strong);
 }
 </style>

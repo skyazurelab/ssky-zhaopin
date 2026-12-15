@@ -217,7 +217,7 @@ export default {
   display: flex;
   align-items: center;
   padding: 20rpx 24rpx 12rpx;
-  background: #ffffff;
+  background: var(--card);
 }
 
 .city {
@@ -230,13 +230,13 @@ export default {
 
 .city-name {
   font-size: 26rpx;
-  color: #0f172a;
+  color: var(--ink);
   max-width: 140rpx;
 }
 
 .city-arrow {
   font-size: 18rpx;
-  color: #94a3b8;
+  color: var(--muted);
   margin-left: 6rpx;
 }
 
@@ -244,7 +244,7 @@ export default {
   flex: 1;
   height: 76rpx;
   border-radius: 38rpx;
-  background: #f1f5f9;
+  background: var(--line-soft);
   display: flex;
   align-items: center;
   padding: 0 8rpx 0 24rpx;
@@ -256,7 +256,7 @@ export default {
 }
 
 .clear {
-  color: #94a3b8;
+  color: var(--muted);
   font-size: 34rpx;
   padding: 0 12rpx;
 }
@@ -265,15 +265,15 @@ export default {
   height: 60rpx;
   padding: 0 26rpx;
   border-radius: 30rpx;
-  background: #2563eb;
-  color: #ffffff;
+  background: var(--primary);
+  color: var(--card);
   font-size: 24rpx;
   display: flex;
   align-items: center;
 }
 
 .filter-scroll {
-  background: #ffffff;
+  background: var(--card);
   white-space: nowrap;
   padding: 12rpx 0 18rpx;
 }
@@ -285,20 +285,20 @@ export default {
 }
 
 .filter-row .chip {
-  background: #f8fafc;
-  border-color: #f1f5f9;
+  background: var(--bg);
+  border-color: var(--line-soft);
   margin-right: 14rpx;
 }
 
 .filter-row .chip-active {
-  background: #2563eb;
-  border-color: #2563eb;
+  background: var(--primary);
+  border-color: var(--primary);
 }
 
 .chip-divider {
   width: 2rpx;
   height: 32rpx;
-  background: #e2e8f0;
+  background: var(--line);
   margin-right: 14rpx;
 }
 

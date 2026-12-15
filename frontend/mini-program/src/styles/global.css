@@ -1,18 +1,47 @@
 page {
   --primary: #2563eb;
   --primary-soft: #eff6ff;
+  --primary-strong: #1d4ed8;
+  --primary-line: #bfdbfe;
+  --primary-bright: #3b82f6;
+  --primary-sky: #60a5fa;
+  --primary-tint: #dbeafe;
   --ink: #0f172a;
   --ink-soft: #475569;
+  --ink-deep: #334155;
   --muted: #94a3b8;
+  --placeholder: #64748b;
   --line: #e2e8f0;
+  --line-soft: #f1f5f9;
+  --line-strong: #cbd5e1;
   --bg: #f8fafc;
   --card: #ffffff;
   --accent: #f97316;
+  --accent-strong: #ea580c;
+  --accent-soft: #fff7ed;
+  --accent-soft-2: #ffedd5;
+  --accent-deep: #7c2d12;
+  --accent-glow: #fb923c;
+  --star: #f59e0b;
   --success: #16a34a;
+  --success-soft: #ecfdf5;
+  --success-strong: #059669;
+  --violet: #7c3aed;
+  --violet-soft: #f5f3ff;
+  --pink: #db2777;
+  --pink-soft: #fdf2f8;
+  --indigo: #4f46e5;
+  --indigo-soft: #eef2ff;
+  --teal: #0d9488;
+  --teal-soft: #f0fdfa;
   --danger: #dc2626;
+  --danger-soft: #fef2f2;
+  --danger-soft-2: #fff1f2;
+  --danger-strong: #ef4444;
   --warning: #d97706;
-  background: #f8fafc;
-  color: #0f172a;
+  --warning-soft: #fffbeb;
+  background: var(--bg);
+  color: var(--ink);
   font-size: 28rpx;
   font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', 'PingFang SC',
     'Microsoft YaHei', sans-serif;
@@ -20,19 +49,19 @@ page {
 
 .page {
   min-height: 100vh;
-  background: #f8fafc;
+  background: var(--bg);
   padding: 24rpx 24rpx 48rpx;
   box-sizing: border-box;
 }
 
 .page-plain {
   min-height: 100vh;
-  background: #f8fafc;
+  background: var(--bg);
   box-sizing: border-box;
 }
 
 .card {
-  background: #ffffff;
+  background: var(--card);
   border-radius: 24rpx;
   padding: 28rpx;
   box-shadow: 0 6rpx 24rpx rgba(15, 23, 42, 0.04);
@@ -67,21 +96,21 @@ page {
 .title {
   font-size: 34rpx;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--ink);
 }
 
 .subtitle {
   font-size: 30rpx;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--ink);
 }
 
 .muted {
-  color: #94a3b8;
+  color: var(--muted);
 }
 
 .soft {
-  color: #475569;
+  color: var(--ink-soft);
 }
 
 .small {
@@ -106,7 +135,7 @@ page {
 }
 
 .salary {
-  color: #f97316;
+  color: var(--accent);
   font-weight: 600;
   font-size: 32rpx;
 }
@@ -122,20 +151,20 @@ page {
   align-items: center;
   padding: 6rpx 16rpx;
   border-radius: 10rpx;
-  background: #f1f5f9;
-  color: #475569;
+  background: var(--line-soft);
+  color: var(--ink-soft);
   font-size: 22rpx;
   line-height: 1.4;
 }
 
 .tag-primary {
-  background: #eff6ff;
-  color: #2563eb;
+  background: var(--primary-soft);
+  color: var(--primary);
 }
 
 .tag-accent {
-  background: #fff7ed;
-  color: #ea580c;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
 }
 
 .badge {
@@ -143,8 +172,8 @@ page {
   height: 32rpx;
   padding: 0 8rpx;
   border-radius: 16rpx;
-  background: #ef4444;
-  color: #ffffff;
+  background: var(--danger-strong);
+  color: var(--card);
   font-size: 20rpx;
   line-height: 32rpx;
   text-align: center;
@@ -155,7 +184,7 @@ page {
   width: 14rpx;
   height: 14rpx;
   border-radius: 50%;
-  background: #ef4444;
+  background: var(--danger-strong);
 }
 
 .btn {
@@ -166,8 +195,8 @@ page {
   border-radius: 16rpx;
   font-size: 30rpx;
   font-weight: 500;
-  background: #2563eb;
-  color: #ffffff;
+  background: var(--primary);
+  color: var(--card);
   border: none;
 }
 
@@ -176,24 +205,24 @@ page {
 }
 
 .btn-ghost {
-  background: #eff6ff;
-  color: #2563eb;
+  background: var(--primary-soft);
+  color: var(--primary);
 }
 
 .btn-line {
-  background: #ffffff;
-  color: #2563eb;
-  border: 2rpx solid #bfdbfe;
+  background: var(--card);
+  color: var(--primary);
+  border: 2rpx solid var(--primary-line);
 }
 
 .btn-plain {
-  background: #f1f5f9;
-  color: #475569;
+  background: var(--line-soft);
+  color: var(--ink-soft);
 }
 
 .btn-danger {
-  background: #fff1f2;
-  color: #dc2626;
+  background: var(--danger-soft-2);
+  color: var(--danger);
 }
 
 .btn-sm {
@@ -210,7 +239,7 @@ page {
 .input {
   height: 88rpx;
   padding: 0 24rpx;
-  background: #f8fafc;
+  background: var(--bg);
   border-radius: 14rpx;
   font-size: 28rpx;
   box-sizing: border-box;
@@ -220,7 +249,7 @@ page {
   width: 100%;
   min-height: 200rpx;
   padding: 20rpx 24rpx;
-  background: #f8fafc;
+  background: var(--bg);
   border-radius: 14rpx;
   font-size: 28rpx;
   box-sizing: border-box;
@@ -228,7 +257,7 @@ page {
 
 .field {
   padding: 24rpx 0;
-  border-bottom: 2rpx solid #f1f5f9;
+  border-bottom: 2rpx solid var(--line-soft);
 }
 
 .field:last-child {
@@ -237,13 +266,13 @@ page {
 
 .field-label {
   font-size: 26rpx;
-  color: #475569;
+  color: var(--ink-soft);
   margin-bottom: 14rpx;
 }
 
 .divider {
   height: 2rpx;
-  background: #f1f5f9;
+  background: var(--line-soft);
   margin: 20rpx 0;
 }
 
@@ -261,13 +290,13 @@ page {
   right: 0;
   bottom: 0;
   z-index: 20;
-  background: #ffffff;
-  border-top: 2rpx solid #f1f5f9;
+  background: var(--card);
+  border-top: 2rpx solid var(--line-soft);
   padding: 16rpx 24rpx calc(16rpx + env(safe-area-inset-bottom));
 }
 
 .list-item {
-  background: #ffffff;
+  background: var(--card);
   border-radius: 24rpx;
   padding: 28rpx;
   margin-bottom: 20rpx;
@@ -277,7 +306,7 @@ page {
   width: 88rpx;
   height: 88rpx;
   border-radius: 50%;
-  background: #e2e8f0;
+  background: var(--line);
   flex-shrink: 0;
 }
 
@@ -285,7 +314,7 @@ page {
   width: 64rpx;
   height: 64rpx;
   border-radius: 50%;
-  background: #e2e8f0;
+  background: var(--line);
   flex-shrink: 0;
 }
 
@@ -293,29 +322,29 @@ page {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #2563eb;
+  color: var(--primary);
   font-weight: 600;
-  background: #dbeafe;
+  background: var(--primary-tint);
 }
 
 .nav-arrow {
-  color: #cbd5e1;
+  color: var(--line-strong);
   font-size: 30rpx;
   margin-left: 12rpx;
 }
 
 .spinner {
   text-align: center;
-  color: #94a3b8;
+  color: var(--muted);
   font-size: 24rpx;
   padding: 28rpx 0;
 }
 
 .hero {
-  background: linear-gradient(135deg, #1d4ed8, #3b82f6 60%, #60a5fa);
+  background: linear-gradient(135deg, var(--primary-strong), var(--primary-bright) 60%, var(--primary-sky));
   border-radius: 28rpx;
   padding: 32rpx;
-  color: #ffffff;
+  color: var(--card);
 }
 
 .chips {
@@ -331,35 +360,35 @@ page {
   height: 60rpx;
   padding: 0 24rpx;
   border-radius: 30rpx;
-  background: #ffffff;
-  color: #475569;
+  background: var(--card);
+  color: var(--ink-soft);
   font-size: 26rpx;
   flex-shrink: 0;
-  border: 2rpx solid #e2e8f0;
+  border: 2rpx solid var(--line);
 }
 
 .chip-active {
-  background: #2563eb;
-  border-color: #2563eb;
-  color: #ffffff;
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--card);
 }
 
 .tabs {
   display: flex;
   gap: 40rpx;
-  background: #ffffff;
+  background: var(--card);
   padding: 0 24rpx;
 }
 
 .tab {
   padding: 24rpx 0 20rpx;
-  color: #64748b;
+  color: var(--placeholder);
   font-size: 28rpx;
   position: relative;
 }
 
 .tab-active {
-  color: #0f172a;
+  color: var(--ink);
   font-weight: 600;
 }
 
@@ -372,7 +401,7 @@ page {
   height: 6rpx;
   margin-left: -20rpx;
   border-radius: 3rpx;
-  background: #2563eb;
+  background: var(--primary);
 }
 
 .status {
@@ -382,29 +411,29 @@ page {
 }
 
 .status-success {
-  background: #ecfdf5;
-  color: #16a34a;
+  background: var(--success-soft);
+  color: var(--success);
 }
 
 .status-danger {
-  background: #fef2f2;
-  color: #dc2626;
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 
 .status-warning {
-  background: #fffbeb;
-  color: #d97706;
+  background: var(--warning-soft);
+  color: var(--warning);
 }
 
 .status-info {
-  background: #eff6ff;
-  color: #2563eb;
+  background: var(--primary-soft);
+  color: var(--primary);
 }
 
 .rich-text {
   font-size: 28rpx;
   line-height: 1.75;
-  color: #334155;
+  color: var(--ink-deep);
   word-break: break-word;
 }
 
@@ -419,8 +448,8 @@ page {
   width: 96rpx;
   height: 96rpx;
   border-radius: 50%;
-  background: #2563eb;
-  color: #ffffff;
+  background: var(--primary);
+  color: var(--card);
   font-size: 48rpx;
   display: flex;
   align-items: center;

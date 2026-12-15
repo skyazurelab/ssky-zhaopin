@@ -136,7 +136,7 @@ export default {
   height: 80rpx;
   line-height: 80rpx;
   padding: 0 24rpx;
-  background: #f8fafc;
+  background: var(--bg);
   border-radius: 14rpx;
   font-size: 28rpx;
 }
@@ -145,7 +145,7 @@ export default {
   margin-top: 8rpx;
   text-align: right;
   font-size: 20rpx;
-  color: #cbd5e1;
+  color: var(--line-strong);
 }
 
 .submit {
@@ -166,7 +166,7 @@ export default {
   display: block;
   margin-top: 16rpx;
   font-size: 26rpx;
-  color: #334155;
+  color: var(--ink-deep);
   line-height: 1.6;
 }
 
@@ -175,9 +175,9 @@ export default {
   margin-top: 16rpx;
   padding: 16rpx;
   border-radius: 12rpx;
-  background: #f8fafc;
+  background: var(--bg);
   font-size: 24rpx;
-  color: #475569;
+  color: var(--ink-soft);
   line-height: 1.6;
 }
 

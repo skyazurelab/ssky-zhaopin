@@ -222,7 +222,7 @@ export default {
   height: 80rpx;
   line-height: 80rpx;
   padding: 0 24rpx;
-  background: #f8fafc;
+  background: var(--bg);
   border-radius: 14rpx;
   font-size: 28rpx;
 }

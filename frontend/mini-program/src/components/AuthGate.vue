@@ -33,8 +33,8 @@ export default {
   width: 120rpx;
   height: 120rpx;
   border-radius: 32rpx;
-  background: #eff6ff;
-  color: #2563eb;
+  background: var(--primary-soft);
+  color: var(--primary);
   font-size: 32rpx;
   display: flex;
   align-items: center;
@@ -51,7 +51,7 @@ export default {
 .gate-text {
   margin-top: 14rpx;
   font-size: 26rpx;
-  color: #94a3b8;
+  color: var(--muted);
 }
 
 .gate-btn {

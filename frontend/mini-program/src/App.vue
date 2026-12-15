@@ -12,6 +12,6 @@ export default {
 
 <style>
 page {
-  background: #f8fafc;
+  background: var(--bg);
 }
 </style>
