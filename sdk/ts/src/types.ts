@@ -1996,6 +1996,12 @@ export interface SetStatusRequest {
   reason?: string;
 }
 
+export interface UpdateRequest {
+  nickname?: string;
+  mobile?: string;
+  email?: string | null;
+}
+
 // ---- moderation.yaml ----
 export type ModerationTargetType = "job_post" | "company" | "article" | "resume" | "message" | "comment";
 

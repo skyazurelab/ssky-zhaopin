@@ -3,6 +3,7 @@ package jobseeker
 
 import (
 	"context"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -22,6 +23,11 @@ import (
 const (
 	statusActive   = "active"
 	statusDisabled = "disabled"
+)
+
+var (
+	mobilePattern = regexp.MustCompile(`^1[3-9]\d{9}$`)
+	emailPattern  = regexp.MustCompile(`^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$`)
 )
 
 // ListQuery 是列表查询参数。
@@ -111,6 +117,74 @@ func (s *Service) Detail(ctx context.Context, id int64) (*apijs.Detail, error) {
 		count = 0
 	}
 	return &apijs.Detail{JobSeeker: toJobSeeker(*row), ResumeCount: count}, nil
+}
+
+// Update 修改求职者资料；部分更新，未传字段保持不变。
+func (s *Service) Update(ctx context.Context, id int64, req apijs.UpdateRequest) (*apijs.JobSeeker, error) {
+	if err := requireTenantAdmin(ctx); err != nil {
+		return nil, err
+	}
+	if id <= 0 {
+		return nil, errNotFound()
+	}
+
+	row, err := repo.Get(ctx, id)
+	if err != nil {
+		return nil, resp.NewError(consts.CodeInternal, "求职者查询失败")
+	}
+	if row == nil {
+		return nil, errNotFound()
+	}
+
+	data := map[string]any{}
+	var fields []apijs.FieldError
+
+	if req.Nickname != nil {
+		nick := strings.TrimSpace(*req.Nickname)
+		if n := utf8.RuneCountInString(nick); n < 2 || n > 40 {
+			fields = append(fields, apijs.FieldError{Field: "nickname", Code: "out_of_range", Message: "nickname 需在 2 到 40 字之间"})
+		} else {
+			data["nickname"] = nick
+		}
+	}
+
+	if req.Mobile != nil {
+		mobile := strings.TrimSpace(*req.Mobile)
+		if !mobilePattern.MatchString(mobile) {
+			fields = append(fields, apijs.FieldError{Field: "mobile", Code: "invalid_format", Message: "mobile 需为 11 位手机号"})
+		} else {
+			data["mobile"] = mobile
+		}
+	}
+
+	if req.Email != nil {
+		email := strings.TrimSpace(*req.Email)
+		if email != "" && !emailPattern.MatchString(email) {
+			fields = append(fields, apijs.FieldError{Field: "email", Code: "invalid_format", Message: "email 格式不正确"})
+		} else {
+			data["email"] = email
+		}
+	}
+
+	if len(fields) > 0 {
+		return nil, errValidation(fields)
+	}
+
+	if len(data) > 0 {
+		if err := repo.UpdateProfile(ctx, id, data); err != nil {
+			return nil, resp.NewError(consts.CodeInternal, "资料更新失败")
+		}
+	}
+
+	updated, err := repo.Get(ctx, id)
+	if err != nil {
+		return nil, resp.NewError(consts.CodeInternal, "求职者查询失败")
+	}
+	if updated == nil {
+		return nil, errNotFound()
+	}
+	out := toJobSeeker(*updated)
+	return &out, nil
 }
 
 // SetStatus 封禁或解封求职者账号；封禁时 reason 必填并写日志、踢下线。

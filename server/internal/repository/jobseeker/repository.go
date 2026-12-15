@@ -10,11 +10,14 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gogf/gf/v2/database/gdb"
 
 	tenantrepo "recruit/server/internal/repository/tenant"
 )
+
+const timeLayout = "2006-01-02 15:04:05"
 
 // Filter 是求职者列表查询条件。
 type Filter struct {
@@ -239,5 +242,12 @@ func LogStatusChange(ctx context.Context, tenantID, userID, operatorAdminID int6
 		"new_status":        newStatus,
 		"reason":            reason,
 	})
+	return err
+}
+
+// UpdateProfile 按主键增量更新求职者资料（nickname/mobile/email）。
+func UpdateProfile(ctx context.Context, id int64, data map[string]any) error {
+	data["updated_at"] = time.Now().UTC().Format(timeLayout)
+	_, err := tenantrepo.Update(ctx, "user", data, "id", id)
 	return err
 }

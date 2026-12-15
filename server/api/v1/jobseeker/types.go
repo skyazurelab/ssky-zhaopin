@@ -61,3 +61,10 @@ type StatusRequest struct {
 	Status string  `json:"status"`
 	Reason *string `json:"reason"`
 }
+
+// UpdateRequest 是修改求职者资料的请求。
+type UpdateRequest struct {
+	Nickname *string `json:"nickname"`
+	Mobile   *string `json:"mobile"`
+	Email    *string `json:"email"`
+}

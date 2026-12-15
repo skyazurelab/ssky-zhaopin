@@ -2,7 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { adminGetJobSeeker, adminSetJobSeekerStatus } from '@recruit/sdk'
+import { adminGetJobSeeker, adminSetJobSeekerStatus, adminUpdateJobSeeker } from '@recruit/sdk'
 import { adminClient } from '@/api/client'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
@@ -24,6 +24,9 @@ const acting = ref(false)
 const errorText = ref('')
 const trace = ref('')
 const banDialog = ref(false)
+const editDialog = ref(false)
+const editForm = ref({ nickname: '', mobile: '', email: '' })
+const editErrors = ref<Record<string, string>>({})
 
 async function load() {
   loading.value = true
@@ -35,6 +38,44 @@ async function load() {
     trace.value = errorTraceId(error)
   } finally {
     loading.value = false
+  }
+}
+
+function openEdit() {
+  if (!detail.value) return
+  editForm.value = {
+    nickname: detail.value.nickname ?? '',
+    mobile: detail.value.mobile ?? '',
+    email: detail.value.email ?? ''
+  }
+  editErrors.value = {}
+  editDialog.value = true
+}
+
+async function saveEdit() {
+  acting.value = true
+  editErrors.value = {}
+  try {
+    const body: Record<string, any> = {}
+    if (editForm.value.nickname !== detail.value?.nickname) body.nickname = editForm.value.nickname
+    if (editForm.value.mobile !== detail.value?.mobile) body.mobile = editForm.value.mobile
+    if (editForm.value.email !== detail.value?.email) body.email = editForm.value.email || null
+    if (Object.keys(body).length > 0) {
+      await adminUpdateJobSeeker(adminClient, { id, body })
+    }
+    ElMessage.success('资料已更新')
+    editDialog.value = false
+    await load()
+  } catch (error: any) {
+    if (error.data?.errors) {
+      for (const e of error.data.errors) {
+        editErrors.value[e.field] = e.message
+      }
+    } else {
+      ElMessage.error(errorMessage(error))
+    }
+  } finally {
+    acting.value = false
   }
 }
 
@@ -77,6 +118,9 @@ onMounted(load)
   <div class="page" v-loading="loading">
     <PageHeader :title="detail?.nickname || detail?.mobile || '求职者详情'" :description="detail ? `求职者 ID ${id}` : ''">
       <el-button @click="router.back()">返回</el-button>
+      <PermissionButton code="user.update" type="primary" plain @click="openEdit">
+        编辑资料
+      </PermissionButton>
       <PermissionButton
         v-if="detail && detail.status !== 'disabled'"
         code="user.status"
@@ -137,6 +181,27 @@ onMounted(load)
       :loading="acting"
       @confirm="confirmBan"
     />
+
+    <el-dialog v-model="editDialog" title="编辑资料" width="480px" :close-on-click-modal="false">
+      <el-form label-width="80px">
+        <el-form-item label="昵称">
+          <el-input v-model="editForm.nickname" placeholder="2-40字" :class="{ 'is-error': editErrors.nickname }" />
+          <div v-if="editErrors.nickname" class="field-error">{{ editErrors.nickname }}</div>
+        </el-form-item>
+        <el-form-item label="手机号">
+          <el-input v-model="editForm.mobile" placeholder="11位手机号" :class="{ 'is-error': editErrors.mobile }" />
+          <div v-if="editErrors.mobile" class="field-error">{{ editErrors.mobile }}</div>
+        </el-form-item>
+        <el-form-item label="邮箱">
+          <el-input v-model="editForm.email" placeholder="选填，留空则清除" :class="{ 'is-error': editErrors.email }" />
+          <div v-if="editErrors.email" class="field-error">{{ editErrors.email }}</div>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="editDialog = false">取消</el-button>
+        <el-button type="primary" :loading="acting" @click="saveEdit">保存</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -152,5 +217,15 @@ h3 {
 
 .mt8 {
   margin-top: 8px;
+}
+
+.field-error {
+  color: var(--el-color-danger);
+  font-size: 12px;
+  margin-top: 4px;
+}
+
+.is-error :deep(.el-input__wrapper) {
+  box-shadow: 0 0 0 1px var(--el-color-danger) inset;
 }
 </style>

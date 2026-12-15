@@ -2,7 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { adminListJobSeekers, adminSetJobSeekerStatus } from '@recruit/sdk'
+import { adminListJobSeekers, adminSetJobSeekerStatus, adminUpdateJobSeeker } from '@recruit/sdk'
 import { adminClient } from '@/api/client'
 import PageHeader from '@/components/PageHeader.vue'
 import DataTable, { type TableColumn } from '@/components/DataTable.vue'
@@ -25,6 +25,9 @@ const acting = ref(false)
 const countsLoaded = ref(false)
 const counts = ref({ total: 0, active: 0, disabled: 0, with_resume: 0 })
 const banDialog = ref<{ open: boolean; row: Record<string, any> | null }>({ open: false, row: null })
+const editDialog = ref<{ open: boolean; row: Record<string, any> | null }>({ open: false, row: null })
+const editForm = ref({ nickname: '', mobile: '', email: '' })
+const editErrors = ref<Record<string, string>>({})
 
 const columns: TableColumn[] = [
   { prop: 'id', label: 'ID', width: 80 },
@@ -79,6 +82,45 @@ function resetFilters() {
   hasResume.value = ''
   router.replace({ query: {} })
   reload()
+}
+
+function openEdit(row: Record<string, any>) {
+  editForm.value = {
+    nickname: row.nickname ?? '',
+    mobile: row.mobile ?? '',
+    email: row.email ?? ''
+  }
+  editErrors.value = {}
+  editDialog.value = { open: true, row }
+}
+
+async function saveEdit() {
+  const row = editDialog.value.row
+  if (!row) return
+  acting.value = true
+  editErrors.value = {}
+  try {
+    const body: Record<string, any> = {}
+    if (editForm.value.nickname !== row.nickname) body.nickname = editForm.value.nickname
+    if (editForm.value.mobile !== row.mobile) body.mobile = editForm.value.mobile
+    if (editForm.value.email !== row.email) body.email = editForm.value.email || null
+    if (Object.keys(body).length > 0) {
+      await adminUpdateJobSeeker(adminClient, { id: row.id, body })
+    }
+    ElMessage.success('资料已更新')
+    editDialog.value = { open: false, row: null }
+    await load()
+  } catch (error: any) {
+    if (error.data?.errors) {
+      for (const e of error.data.errors) {
+        editErrors.value[e.field] = e.message
+      }
+    } else {
+      ElMessage.error(errorMessage(error))
+    }
+  } finally {
+    acting.value = false
+  }
 }
 
 async function confirmBan(reason: string) {
@@ -171,6 +213,7 @@ onMounted(load)
         <template #cell-created_at="{ row }">{{ formatDateTime(row.created_at) }}</template>
         <template #actions="{ row }">
           <el-button link type="primary" @click="router.push(`/recruit/job-seekers/${row.id}`)">详情</el-button>
+          <PermissionButton code="user.update" link type="primary" @click="openEdit(row)">编辑</PermissionButton>
           <PermissionButton
             v-if="row.status !== 'disabled'"
             code="user.status"
@@ -196,11 +239,42 @@ onMounted(load)
       :loading="acting"
       @confirm="confirmBan"
     />
+
+    <el-dialog v-model="editDialog.open" title="编辑资料" width="480px" :close-on-click-modal="false">
+      <el-form label-width="80px">
+        <el-form-item label="昵称">
+          <el-input v-model="editForm.nickname" placeholder="2-40字" :class="{ 'is-error': editErrors.nickname }" />
+          <div v-if="editErrors.nickname" class="field-error">{{ editErrors.nickname }}</div>
+        </el-form-item>
+        <el-form-item label="手机号">
+          <el-input v-model="editForm.mobile" placeholder="11位手机号" :class="{ 'is-error': editErrors.mobile }" />
+          <div v-if="editErrors.mobile" class="field-error">{{ editErrors.mobile }}</div>
+        </el-form-item>
+        <el-form-item label="邮箱">
+          <el-input v-model="editForm.email" placeholder="选填，留空则清除" :class="{ 'is-error': editErrors.email }" />
+          <div v-if="editErrors.email" class="field-error">{{ editErrors.email }}</div>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="editDialog = { open: false, row: null }">取消</el-button>
+        <el-button type="primary" :loading="acting" @click="saveEdit">保存</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <style scoped>
 .muted {
   color: var(--app-text-sub);
+}
+
+.field-error {
+  color: var(--el-color-danger);
+  font-size: 12px;
+  margin-top: 4px;
+}
+
+.is-error :deep(.el-input__wrapper) {
+  box-shadow: 0 0 0 1px var(--el-color-danger) inset;
 }
 </style>

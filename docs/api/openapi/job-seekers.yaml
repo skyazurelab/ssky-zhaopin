@@ -73,6 +73,41 @@ paths:
                 $ref: '#/components/schemas/JobSeekerDetail'
       x-permission: user.view
 
+    patch:
+      tags: [求职者管理]
+      operationId: adminUpdateJobSeeker
+      summary: 修改求职者资料
+      description: |
+        部分更新：只提交需要改的字段即可，未出现的字段保持不变。
+        `nickname`、`mobile`、`email` 均为可选；手机号需为 11 位数字，邮箱需合法格式。
+        昵称 2-40 字；邮箱为空字符串时视为清除。
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateRequest' }
+            example:
+              nickname: "张小明"
+              mobile: "13800138000"
+              email: "zhang@example.com"
+      responses:
+        '200':
+          description: 更新后的账号信息
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobSeeker'
+        '404':
+          description: 求职者不存在
+        '422':
+          description: 参数校验失败
+      x-permission: user.update
+
   /admin/v1/job-seekers/{id}/status:
     post:
       tags: [求职者管理]

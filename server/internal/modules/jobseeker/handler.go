@@ -51,6 +51,26 @@ func (h *handler) get(r *ghttp.Request) {
 	resp.Success(r, result)
 }
 
+// update 处理 PATCH /admin/v1/job-seekers/{id}。
+func (h *handler) update(r *ghttp.Request) {
+	id, err := parseID(r.Get("id").String())
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+	var req apijs.UpdateRequest
+	if err := decodeBody(r, &req); err != nil {
+		r.SetError(err)
+		return
+	}
+	result, err := h.svc.Update(r.Context(), id, req)
+	if err != nil {
+		r.SetError(err)
+		return
+	}
+	resp.Success(r, result)
+}
+
 // setStatus 处理 POST /admin/v1/job-seekers/{id}/status。
 func (h *handler) setStatus(r *ghttp.Request) {
 	id, err := parseID(r.Get("id").String())

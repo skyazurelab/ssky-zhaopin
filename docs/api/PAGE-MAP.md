@@ -83,7 +83,7 @@
 | 职位管理 | `GET|PATCH|DELETE /admin/v1/job-posts/{id}` | `JobPost` | — |
 | 企业审核 | `GET /admin/v1/companies`、`/{id}`、`POST /{id}/approve|reject`、`POST /admin/v1/company-reviews` | `AdminCompanyDetail`（profile/owner/auth/job_stats/package） | 一屏看完再批 |
 | 企业管理 | `PATCH /admin/v1/companies/{id}` | `Company` | 停用/注销副作用见状态机文档 |
-| 求职者 | `GET /admin/v1/job-seekers`、`GET /{id}`、`POST /{id}/status` | `JobSeeker`、`JobSeekerCounts` | 封禁即时踢下线（`ver` 递增），并隐藏其简历；`PATCH` 编辑未实现 |
+| 求职者 | `GET /admin/v1/job-seekers`、`GET /{id}`、`POST /{id}/status` | `JobSeeker`、`JobSeekerCounts` | 封禁即时踢下线（`ver` 递增）；`PATCH` 支持修改昵称/手机号/邮箱，校验失败回 422 |
 | 简历库 | `GET /admin/v1/resumes`、`GET|PATCH /{id}` | `ResumeSummary` | `status=blocked` 屏蔽 |
 | 投递记录 | `GET /admin/v1/applications`、`/{id}` | `ApplicationSummary` + 事件 | 只读排查 |
 | 面试记录 | `GET /admin/v1/interviews` | `InterviewSummary` | 只读 |

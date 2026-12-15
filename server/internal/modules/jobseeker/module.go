@@ -14,6 +14,7 @@ func init() {
 
 	middleware.BindPermission("GET", "/admin/v1/job-seekers", consts.PermUserList)
 	middleware.BindPermission("GET", "/admin/v1/job-seekers/:id", consts.PermUserView)
+	middleware.BindPermission("PATCH", "/admin/v1/job-seekers/:id", consts.PermUserUpdate)
 	middleware.BindPermission("POST", "/admin/v1/job-seekers/:id/status", consts.PermUserStatus)
 }
 
@@ -22,5 +23,6 @@ func Register(r *ghttp.RouterGroup) {
 	h := newHandler()
 	r.GET("/admin/v1/job-seekers", h.list)
 	r.GET("/admin/v1/job-seekers/:id", h.get)
+	r.PATCH("/admin/v1/job-seekers/:id", h.update)
 	r.POST("/admin/v1/job-seekers/:id/status", h.setStatus)
 }

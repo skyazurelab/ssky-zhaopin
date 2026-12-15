@@ -551,3 +551,88 @@ func TestJobSeekerCrossTenantIsolation(t *testing.T) {
 		t.Fatalf("tenant-b should not modify tenant-a user, got %d", res.StatusCode)
 	}
 }
+
+func TestUpdateJobSeeker(t *testing.T) {
+	env := newEnv(t)
+	admin := env.token(1, "1", consts.ScopeAdmin)
+
+	// 更新昵称
+	res, body := env.do("PATCH", "/admin/v1/job-seekers/1001", "tenant-a", admin, map[string]any{
+		"nickname": "新昵称",
+	})
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("update nickname: %d %+v", res.StatusCode, body)
+	}
+	updated := decodeData[apijs.JobSeeker](t, body)
+	if updated.Nickname != "新昵称" {
+		t.Fatalf("nickname not updated: got %q", updated.Nickname)
+	}
+
+	// 更新手机号
+	res, body = env.do("PATCH", "/admin/v1/job-seekers/1001", "tenant-a", admin, map[string]any{
+		"mobile": "13900139000",
+	})
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("update mobile: %d %+v", res.StatusCode, body)
+	}
+	updated = decodeData[apijs.JobSeeker](t, body)
+	if updated.Mobile != "13900139000" {
+		t.Fatalf("mobile not updated: got %q", updated.Mobile)
+	}
+
+	// 更新邮箱
+	res, body = env.do("PATCH", "/admin/v1/job-seekers/1001", "tenant-a", admin, map[string]any{
+		"email": "test@example.com",
+	})
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("update email: %d %+v", res.StatusCode, body)
+	}
+	updated = decodeData[apijs.JobSeeker](t, body)
+	if updated.Email == nil || *updated.Email != "test@example.com" {
+		t.Fatalf("email not updated: got %v", updated.Email)
+	}
+
+	// 清除邮箱（传空字符串）
+	res, body = env.do("PATCH", "/admin/v1/job-seekers/1001", "tenant-a", admin, map[string]any{
+		"email": "",
+	})
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("clear email: %d %+v", res.StatusCode, body)
+	}
+	updated = decodeData[apijs.JobSeeker](t, body)
+	if updated.Email != nil && *updated.Email != "" {
+		t.Fatalf("email not cleared: got %v", updated.Email)
+	}
+
+	// 校验失败：昵称太短
+	res, body = env.do("PATCH", "/admin/v1/job-seekers/1001", "tenant-a", admin, map[string]any{
+		"nickname": "a",
+	})
+	if res.StatusCode != http.StatusUnprocessableEntity || !fieldSet(t, body)["nickname"] {
+		t.Fatalf("short nickname should be 422, got %d %+v", res.StatusCode, body)
+	}
+
+	// 校验失败：非法手机号
+	res, body = env.do("PATCH", "/admin/v1/job-seekers/1001", "tenant-a", admin, map[string]any{
+		"mobile": "12345",
+	})
+	if res.StatusCode != http.StatusUnprocessableEntity || !fieldSet(t, body)["mobile"] {
+		t.Fatalf("invalid mobile should be 422, got %d %+v", res.StatusCode, body)
+	}
+
+	// 校验失败：非法邮箱
+	res, body = env.do("PATCH", "/admin/v1/job-seekers/1001", "tenant-a", admin, map[string]any{
+		"email": "not-an-email",
+	})
+	if res.StatusCode != http.StatusUnprocessableEntity || !fieldSet(t, body)["email"] {
+		t.Fatalf("invalid email should be 422, got %d %+v", res.StatusCode, body)
+	}
+
+	// 404：不存在的用户
+	res, _ = env.do("PATCH", "/admin/v1/job-seekers/9999", "tenant-a", admin, map[string]any{
+		"nickname": "不存在",
+	})
+	if res.StatusCode != http.StatusNotFound {
+		t.Fatalf("missing user should be 404, got %d", res.StatusCode)
+	}
+}
