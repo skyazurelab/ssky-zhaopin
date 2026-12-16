@@ -14,7 +14,7 @@ import StatusTag from '@/components/StatusTag.vue'
 import PermissionButton from '@/components/PermissionButton.vue'
 import { useTable } from '@/composables/useTable'
 import { MODERATION_STATUS } from '@/dict/status'
-import { formatDateTime } from '@/utils/format'
+import { formatDateTime, moderationPriorityLabel } from '@/utils/format'
 import { errorMessage } from '@/utils/error'
 
 const TARGET_LABEL: Record<string, string> = {
@@ -154,6 +154,7 @@ onMounted(() => queue.load())
           <span class="muted">{{ row.target_title || '' }}</span>
         </template>
         <template #cell-status="{ row }"><StatusTag :value="row.status" :dict="MODERATION_STATUS" /></template>
+        <template #cell-priority="{ row }">{{ moderationPriorityLabel(row.priority) }}</template>
         <template #cell-submitter="{ row }">{{ row.submitter?.nickname || row.submitter?.name || '系统' }}</template>
         <template #cell-created_at="{ row }">{{ formatDateTime(row.created_at) }}</template>
         <template #cell-reviewed_at="{ row }">{{ formatDateTime(row.reviewed_at) }}</template>
@@ -188,6 +189,7 @@ onMounted(() => queue.load())
           {{ TARGET_LABEL[row.target_type] || row.target_type }} #{{ row.target_id }}
         </template>
         <template #cell-status="{ row }"><StatusTag :value="row.status" :dict="MODERATION_STATUS" /></template>
+        <template #cell-priority="{ row }">{{ moderationPriorityLabel(row.priority) }}</template>
         <template #cell-submitter="{ row }">{{ row.submitter?.nickname || '系统' }}</template>
         <template #cell-created_at="{ row }">{{ formatDateTime(row.created_at) }}</template>
         <template #cell-reviewed_at="{ row }">{{ formatDateTime(row.reviewed_at) }}</template>

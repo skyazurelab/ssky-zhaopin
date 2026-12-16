@@ -7,7 +7,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import TraceId from '@/components/TraceId.vue'
 import { ORDER_STATUS } from '@/dict/status'
-import { formatDateTime, formatMoney } from '@/utils/format'
+import { formatDateTime, formatMoney, orderTypeLabel, payChannelLabel } from '@/utils/format'
 import { errorMessage, errorTraceId } from '@/utils/error'
 
 const route = useRoute()
@@ -48,12 +48,12 @@ onMounted(load)
         <div class="detail-item"><dt>状态</dt><dd><StatusTag :value="order.status" :dict="ORDER_STATUS" /></dd></div>
         <div class="detail-item"><dt>企业</dt><dd>{{ order.company_name || order.company_id || '—' }}</dd></div>
         <div class="detail-item"><dt>商品</dt><dd>{{ order.title }}</dd></div>
-        <div class="detail-item"><dt>类型</dt><dd>{{ order.type }}</dd></div>
+        <div class="detail-item"><dt>类型</dt><dd>{{ orderTypeLabel(order.type) }}</dd></div>
         <div class="detail-item"><dt>订单金额</dt><dd>{{ formatMoney(order.amount_cent) }}</dd></div>
         <div class="detail-item"><dt>优惠</dt><dd>{{ formatMoney(order.discount_cent) }}</dd></div>
         <div class="detail-item"><dt>应付</dt><dd>{{ formatMoney(order.payable_cent) }}</dd></div>
         <div class="detail-item"><dt>实付</dt><dd>{{ formatMoney(order.paid_cent) }}</dd></div>
-        <div class="detail-item"><dt>支付渠道</dt><dd>{{ order.channel || '—' }}</dd></div>
+        <div class="detail-item"><dt>支付渠道</dt><dd>{{ payChannelLabel(order.channel) }}</dd></div>
         <div class="detail-item"><dt>已退金额</dt><dd>{{ formatMoney(order.refund_amount_cent) }}</dd></div>
         <div class="detail-item"><dt>下单时间</dt><dd>{{ formatDateTime(order.created_at) }}</dd></div>
         <div class="detail-item"><dt>支付时间</dt><dd>{{ formatDateTime(order.paid_at) }}</dd></div>

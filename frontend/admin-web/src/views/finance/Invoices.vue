@@ -10,7 +10,7 @@ import StatusTag from '@/components/StatusTag.vue'
 import PermissionButton from '@/components/PermissionButton.vue'
 import { useTable } from '@/composables/useTable'
 import { INVOICE_STATUS } from '@/dict/status'
-import { formatDateTime, formatMoney } from '@/utils/format'
+import { formatDateTime, formatMoney, orderTypeLabel } from '@/utils/format'
 import { errorMessage } from '@/utils/error'
 
 const status = ref('')
@@ -117,6 +117,7 @@ onMounted(load)
       >
         <template #cell-amount_cent="{ row }">{{ formatMoney(row.amount_cent) }}</template>
         <template #cell-status="{ row }"><StatusTag :value="row.status" :dict="INVOICE_STATUS" /></template>
+        <template #cell-type="{ row }">{{ orderTypeLabel(row.type) }}</template>
         <template #cell-created_at="{ row }">{{ formatDateTime(row.created_at) }}</template>
         <template #actions="{ row }">
           <PermissionButton v-if="row.status === 'pending'" code="invoice.issue" link type="success" @click="openIssue(row)">开票</PermissionButton>

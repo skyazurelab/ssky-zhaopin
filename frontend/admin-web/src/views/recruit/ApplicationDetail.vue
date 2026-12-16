@@ -7,7 +7,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import TraceId from '@/components/TraceId.vue'
 import { APPLICATION_STATUS } from '@/dict/status'
-import { formatDateTime } from '@/utils/format'
+import { educationLabel, formatDateTime } from '@/utils/format'
 import { errorMessage, errorTraceId } from '@/utils/error'
 
 const route = useRoute()
@@ -65,7 +65,7 @@ onMounted(load)
           <div class="detail-item"><dt>简历</dt><dd>{{ detail.resume.title || '—' }}</dd></div>
           <div class="detail-item"><dt>姓名</dt><dd>{{ detail.resume.name || '—' }}</dd></div>
           <div class="detail-item"><dt>年龄</dt><dd>{{ detail.resume.age ?? '—' }}</dd></div>
-          <div class="detail-item"><dt>学历</dt><dd>{{ detail.resume.education_level || '—' }}</dd></div>
+          <div class="detail-item"><dt>学历</dt><dd>{{ educationLabel(detail.resume.education_level) }}</dd></div>
           <div class="detail-item"><dt>经验</dt><dd>{{ detail.resume.experience_years ?? '—' }} 年</dd></div>
           <div class="detail-item"><dt>期望城市</dt><dd>{{ detail.resume.expect_city || '—' }}</dd></div>
         </dl>

@@ -8,7 +8,7 @@ import DataTable, { type TableColumn } from '@/components/DataTable.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import { useTable } from '@/composables/useTable'
 import { INTERVIEW_STATUS } from '@/dict/status'
-import { formatDateTime } from '@/utils/format'
+import { formatDateTime, interviewTypeLabel } from '@/utils/format'
 
 const route = useRoute()
 const router = useRouter()
@@ -83,6 +83,7 @@ onMounted(load)
         <template #cell-company="{ row }">{{ row.company?.name ?? '—' }}</template>
         <template #cell-candidate="{ row }">{{ row.candidate?.realname || row.candidate?.nickname || '—' }}</template>
         <template #cell-scheduled_at="{ row }">{{ formatDateTime(row.scheduled_at) }}</template>
+        <template #cell-type="{ row }">{{ interviewTypeLabel(row.type) }}</template>
         <template #cell-status="{ row }"><StatusTag :value="row.status" :dict="INTERVIEW_STATUS" /></template>
         <template #cell-location="{ row }">{{ row.location || row.meeting_url || '—' }}</template>
         <template #actions="{ row }">

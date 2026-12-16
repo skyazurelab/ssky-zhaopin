@@ -52,6 +52,58 @@ export function educationLabel(value?: string | null, fallback = '—'): string 
   return EDUCATION_LABELS[value] || value
 }
 
+const INTERVIEW_TYPE_LABELS: Record<string, string> = {
+  onsite: '现场',
+  video: '视频',
+  phone: '电话'
+}
+
+/** 面试形式枚举 -> 中文名称；未知枚举原样返回，便于发现新增取值。 */
+export function interviewTypeLabel(value?: string | null, fallback = '—'): string {
+  if (!value) return fallback
+  return INTERVIEW_TYPE_LABELS[value] || value
+}
+
+const MODERATION_PRIORITY_LABELS: Record<string, string> = {
+  low: '低',
+  normal: '中',
+  high: '高'
+}
+
+/** 审核优先级枚举 -> 中文名称；未知枚举原样返回，便于发现新增取值。 */
+export function moderationPriorityLabel(value?: string | null, fallback = '—'): string {
+  if (!value) return fallback
+  return MODERATION_PRIORITY_LABELS[value] || value
+}
+
+const ORDER_TYPE_LABELS: Record<string, string> = {
+  package: '套餐',
+  boost: '职位推广',
+  refund: '退款'
+}
+
+/** 订单类型枚举 -> 中文名称；未知枚举原样返回，便于发现新增取值。 */
+export function orderTypeLabel(value?: string | null, fallback = '—'): string {
+  if (!value) return fallback
+  return ORDER_TYPE_LABELS[value] || value
+}
+
+const PAY_CHANNEL_LABELS: Record<string, string> = {
+  wechat: '微信支付',
+  wechat_jsapi: '微信支付（JSAPI）',
+  wechat_native: '微信支付（Native）',
+  wechat_h5: '微信支付（H5）',
+  alipay: '支付宝',
+  alipay_page: '支付宝（电脑网站）',
+  alipay_wap: '支付宝（手机网站）'
+}
+
+/** 支付渠道枚举 -> 中文名称；未知枚举原样返回，便于发现新增取值。 */
+export function payChannelLabel(value?: string | null, fallback = '—'): string {
+  if (!value) return fallback
+  return PAY_CHANNEL_LABELS[value] || value
+}
+
 export function formatSalary(salary?: { min_cent?: number; max_cent?: number; months?: number; negotiable?: boolean } | null): string {
   if (!salary) return '—'
   if (salary.negotiable) return '面议'
