@@ -10,7 +10,7 @@ import TraceId from '@/components/TraceId.vue'
 import PermissionButton from '@/components/PermissionButton.vue'
 import ReasonDialog from '@/components/ReasonDialog.vue'
 import { RESUME_STATUS } from '@/dict/status'
-import { formatDate, formatDateTime, formatSalary, maskMobile } from '@/utils/format'
+import { educationLabel, formatDate, formatDateTime, formatSalary, maskMobile } from '@/utils/format'
 import { errorMessage, errorTraceId } from '@/utils/error'
 
 const route = useRoute()
@@ -81,7 +81,7 @@ onMounted(load)
           <div class="detail-item"><dt>年龄</dt><dd>{{ resume.age ?? '—' }}</dd></div>
           <div class="detail-item"><dt>手机号</dt><dd>{{ maskMobile(resume.mobile) }}</dd></div>
           <div class="detail-item"><dt>邮箱</dt><dd>{{ resume.email || '—' }}</dd></div>
-          <div class="detail-item"><dt>学历</dt><dd>{{ resume.education_level || '—' }}</dd></div>
+          <div class="detail-item"><dt>学历</dt><dd>{{ educationLabel(resume.education_level) }}</dd></div>
           <div class="detail-item"><dt>工作经验</dt><dd>{{ resume.work_years ?? '—' }} 年</dd></div>
           <div class="detail-item"><dt>期望城市</dt><dd>{{ resume.current_city?.name || '—' }}</dd></div>
           <div class="detail-item">
@@ -104,7 +104,9 @@ onMounted(load)
         <el-table v-else :data="resume.educations" border size="small">
           <el-table-column prop="school" label="学校" min-width="160" />
           <el-table-column prop="major" label="专业" min-width="140" />
-          <el-table-column prop="degree" label="学历" width="110" />
+          <el-table-column label="学历" width="110">
+            <template #default="{ row }">{{ educationLabel(row.degree) }}</template>
+          </el-table-column>
           <el-table-column label="时间" width="200">
             <template #default="{ row }">{{ formatDate(row.start_on) }} ~ {{ formatDate(row.end_on) }}</template>
           </el-table-column>

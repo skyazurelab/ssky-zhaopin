@@ -31,6 +31,8 @@ const exporting = ref(false)
 const errorText = ref('')
 const trace = ref('')
 
+const FAIR_TYPE_LABEL: Record<string, string> = { online: '线上', offline: '线下', hybrid: '线上线下' }
+
 const columns: TableColumn[] = [
   { prop: 'id', label: 'ID', width: 70 },
   { prop: 'name', label: '姓名', minWidth: 120 },
@@ -49,6 +51,9 @@ async function loadDetail() {
   loading.value = true
   try {
     detail.value = await adminGetJobFair(adminClient, { id })
+    if (detail.value?.type) {
+      detail.value.type = FAIR_TYPE_LABEL[detail.value.type] || detail.value.type
+    }
   } catch (error) {
     errorText.value = errorMessage(error)
     trace.value = errorTraceId(error)

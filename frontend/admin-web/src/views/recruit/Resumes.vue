@@ -11,7 +11,7 @@ import PermissionButton from '@/components/PermissionButton.vue'
 import ReasonDialog from '@/components/ReasonDialog.vue'
 import { useTable } from '@/composables/useTable'
 import { RESUME_STATUS } from '@/dict/status'
-import { formatDateTime } from '@/utils/format'
+import { educationLabel, formatDateTime } from '@/utils/format'
 import { errorMessage } from '@/utils/error'
 
 const route = useRoute()
@@ -94,6 +94,7 @@ onMounted(load)
         <template #cell-title="{ row }">
           <router-link :to="`/recruit/resumes/${row.id}`">{{ row.title }}</router-link>
         </template>
+        <template #cell-education_level="{ row }">{{ educationLabel(row.education_level) }}</template>
         <template #cell-city="{ row }">{{ row.current_city?.name || row.expect?.city_code || '—' }}</template>
         <template #cell-is_public="{ row }">{{ row.is_public ? '公开' : '仅自己' }}</template>
         <template #cell-status="{ row }"><StatusTag :value="row.status" :dict="RESUME_STATUS" /></template>

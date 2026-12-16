@@ -37,6 +37,21 @@ export function truncate(text?: string | null, max = 40): string {
   return text.length > max ? `${text.slice(0, max)}…` : text
 }
 
+const EDUCATION_LABELS: Record<string, string> = {
+  none: '学历不限',
+  high_school: '高中',
+  associate: '大专',
+  bachelor: '本科',
+  master: '硕士',
+  doctor: '博士'
+}
+
+/** 学历枚举 -> 中文名称；未知枚举原样返回，便于发现新增取值。 */
+export function educationLabel(value?: string | null, fallback = '—'): string {
+  if (!value) return fallback
+  return EDUCATION_LABELS[value] || value
+}
+
 export function formatSalary(salary?: { min_cent?: number; max_cent?: number; months?: number; negotiable?: boolean } | null): string {
   if (!salary) return '—'
   if (salary.negotiable) return '面议'

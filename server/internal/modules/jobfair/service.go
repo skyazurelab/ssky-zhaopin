@@ -13,6 +13,7 @@ import (
 	"recruit/server/internal/consts"
 	"recruit/server/internal/model"
 	repo "recruit/server/internal/repository/jobfair"
+	regionrepo "recruit/server/internal/repository/region"
 	resp "recruit/server/internal/response"
 )
 
@@ -570,7 +571,7 @@ func toSummary(row model.JobFair) apijf.Summary {
 		ID:             row.ID,
 		Title:          row.Title,
 		Type:           row.Type,
-		City:           optionalString(row.CityCode),
+		City:           resolveCityName(context.Background(), row.CityCode),
 		Venue:          optionalString(row.Venue),
 		StartAt:        formatDBTimePtr(row.StartAt),
 		EndAt:          formatDBTimePtr(row.EndAt),
@@ -578,6 +579,20 @@ func toSummary(row model.JobFair) apijf.Summary {
 		CoverURL:       optionalString(row.CoverImage),
 		Status:         row.Status,
 	}
+}
+
+func resolveCityName(ctx context.Context, code string) *string {
+	if code == "" {
+		return nil
+	}
+	rows, err := regionrepo.ByCodes(ctx, []string{code})
+	if err != nil || len(rows) == 0 {
+		return &code
+	}
+	if r, ok := rows[code]; ok && r.Name != "" {
+		return &r.Name
+	}
+	return &code
 }
 
 func toSignup(ctx context.Context, row model.EventSignup) (*apijf.Signup, error) {
