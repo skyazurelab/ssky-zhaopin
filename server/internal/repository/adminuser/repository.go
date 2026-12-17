@@ -12,6 +12,7 @@ import (
 
 	"recruit/server/internal/model"
 	tenantrepo "recruit/server/internal/repository/tenant"
+	"recruit/server/internal/dialect"
 	tenantctx "recruit/server/internal/tenant"
 )
 
@@ -32,7 +33,8 @@ func ListUsers(ctx context.Context, f UserFilter) ([]model.AdminUser, int, error
 		m := tenantrepo.Model(ctx, "admin_user").Unscoped()
 		if f.Keyword != "" {
 			keyword := "%" + f.Keyword + "%"
-			m = m.Where("(username LIKE ? OR name LIKE ? OR phone LIKE ?)", keyword, keyword, keyword)
+			d := dialect.ForDB(tenantrepo.DB())
+			m = m.Where("("+d.Like("username")+" OR "+d.Like("name")+" OR "+d.Like("phone")+")", keyword, keyword, keyword)
 		}
 		if f.Status != "" {
 			m = m.Where("status", f.Status)

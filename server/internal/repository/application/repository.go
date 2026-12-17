@@ -19,6 +19,7 @@ import (
 	"github.com/gogf/gf/v2/frame/g"
 
 	tenantrepo "recruit/server/internal/repository/tenant"
+	"recruit/server/internal/dialect"
 	tenantctx "recruit/server/internal/tenant"
 )
 
@@ -265,8 +266,9 @@ func ListForCompany(ctx context.Context, f CompanyFilter) ([]Record, int, error)
 	}
 	if keyword := strings.TrimSpace(f.Keyword); keyword != "" {
 		like := "%" + keyword + "%"
+		d := dialect.ForDB(tenantrepo.DB())
 		base = base.Where(
-			"user_id IN (SELECT user_id FROM resume WHERE tenant_id = ? AND (name LIKE ? OR mobile LIKE ?))",
+			"user_id IN (SELECT user_id FROM resume WHERE tenant_id = ? AND ("+d.Like("name")+" OR "+d.Like("mobile")+"))",
 			tenantctx.ID(ctx), like, like,
 		)
 	}
@@ -320,10 +322,11 @@ func ListForAdmin(ctx context.Context, f AdminFilter) ([]Record, int, error) {
 	if keyword := strings.TrimSpace(f.Keyword); keyword != "" {
 		like := "%" + keyword + "%"
 		tenantID := tenantctx.ID(ctx)
+		d := dialect.ForDB(tenantrepo.DB())
 		base = base.Where(
-			"(job_id IN (SELECT id FROM job WHERE tenant_id = ? AND title LIKE ?) "+
-				"OR company_id IN (SELECT id FROM company WHERE tenant_id = ? AND (name LIKE ? OR short_name LIKE ?)) "+
-				"OR user_id IN (SELECT id FROM user WHERE tenant_id = ? AND nickname LIKE ?))",
+			"(job_id IN (SELECT id FROM job WHERE tenant_id = ? AND "+d.Like("title")+") "+
+				"OR company_id IN (SELECT id FROM company WHERE tenant_id = ? AND ("+d.Like("name")+" OR "+d.Like("short_name")+")) "+
+				"OR user_id IN (SELECT id FROM user WHERE tenant_id = ? AND "+d.Like("nickname")+"))",
 			tenantID, like, tenantID, like, like, tenantID, like,
 		)
 	}

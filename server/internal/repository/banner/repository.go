@@ -10,6 +10,7 @@ import (
 
 	"github.com/gogf/gf/v2/database/gdb"
 
+	"recruit/server/internal/dialect"
 	"recruit/server/internal/model"
 	tenantrepo "recruit/server/internal/repository/tenant"
 )
@@ -133,7 +134,8 @@ func filtered(ctx context.Context, f Filter) *gdb.Model {
 	}
 	if f.Keyword != "" {
 		like := "%" + strings.TrimSpace(f.Keyword) + "%"
-		m = m.Where("(title LIKE ? OR subtitle LIKE ?)", like, like)
+		d := dialect.ForDB(tenantrepo.DB())
+		m = m.Where("("+d.Like("title")+" OR "+d.Like("subtitle")+")", like, like)
 	}
 	return m
 }

@@ -30,3 +30,9 @@ tmp_*
 
 # keep example env
 !.env.example
+
+# one-off local admin scripts (not part of the build)
+server/hack/reset-admin-*/
+server/hack/seed-admin/
+server/hack/seed-demo/
+server/hack/set-*/

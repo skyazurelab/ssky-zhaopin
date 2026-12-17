@@ -11,6 +11,7 @@ import (
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 
+	"recruit/server/internal/dialect"
 	"recruit/server/internal/metrics"
 	"recruit/server/internal/model"
 	"recruit/server/internal/repository/quota"
@@ -134,7 +135,8 @@ func ListOrders(ctx context.Context, f OrderFilter) ([]model.PaymentOrder, int, 
 		}
 		if f.Keyword != "" {
 			kw := "%" + f.Keyword + "%"
-			m = m.Where("(order_no LIKE ? OR buyer_id IN (SELECT id FROM company WHERE tenant_id = ? AND name LIKE ?))", kw, tid, kw)
+			d := dialect.ForDB(tenantrepo.DB())
+			m = m.Where("("+d.Like("order_no")+" OR buyer_id IN (SELECT id FROM company WHERE tenant_id = ? AND "+d.Like("name")+"))", kw, tid, kw)
 		}
 		return m
 	}

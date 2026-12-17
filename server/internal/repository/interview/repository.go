@@ -16,6 +16,7 @@ import (
 	"github.com/gogf/gf/v2/frame/g"
 
 	tenantrepo "recruit/server/internal/repository/tenant"
+	"recruit/server/internal/dialect"
 )
 
 const (
@@ -641,15 +642,8 @@ func MarkNoShow(ctx context.Context, now string) (int64, error) {
 	model := tenantrepo.Model(ctx, table).Unscoped().
 		Data(g.Map{"status": "no_show", "updated_at": now}).
 		WhereIn("status", []string{"pending", "confirmed"})
-	driver := ""
-	if config := tenantrepo.DB().GetConfig(); config != nil {
-		driver = strings.ToLower(strings.TrimSpace(config.Type))
-	}
-	if driver == "mysql" {
-		model = model.Where("DATE_ADD(scheduled_at, INTERVAL duration_minutes + 120 MINUTE) <= ?", now)
-	} else {
-		model = model.Where("datetime(scheduled_at, '+' || (duration_minutes + 120) || ' minutes') <= ?", now)
-	}
+	d := dialect.ForDB(tenantrepo.DB())
+	model = model.Where(d.DateAddMinutes("scheduled_at", "duration_minutes + 120")+" <= ?", now)
 	result, err := model.Update()
 	if err != nil {
 		return 0, err

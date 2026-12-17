@@ -10,6 +10,7 @@ import (
 
 	"github.com/gogf/gf/v2/database/gdb"
 
+	"recruit/server/internal/dialect"
 	"recruit/server/internal/model"
 	tenantrepo "recruit/server/internal/repository/tenant"
 )
@@ -224,7 +225,8 @@ func feedbackQuery(ctx context.Context, f FeedbackFilter) *gdb.Model {
 		m = m.Where("status", f.Status)
 	}
 	if f.Keyword != "" {
-		m = m.Where("content LIKE ?", "%"+strings.TrimSpace(f.Keyword)+"%")
+		d := dialect.ForDB(tenantrepo.DB())
+		m = m.Where(d.Like("content"), "%"+strings.TrimSpace(f.Keyword)+"%")
 	}
 	if f.FilterSLA {
 		if f.SLABreached {

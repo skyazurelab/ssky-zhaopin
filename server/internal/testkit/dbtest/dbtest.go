@@ -1,9 +1,8 @@
-// Package dbtest 为测试提供 sqlite / MySQL 双驱动数据库。
+// Package dbtest 为测试提供 sqlite / MySQL / PostgreSQL 多驱动数据库。
 //
-// 默认行为与历史一致：每个测试创建独立 sqlite 临时库。
-// 设置 RECRUIT_TEST_DRIVER=mysql 且提供 RECRUIT_TEST_MYSQL_DSN 后，
-// 按测试包创建独立 schema，执行 docs/db/ddl 下的真实 MySQL DDL，
-// 并在每个测试开始前清空全部表，保证用例之间互不影响。
+// 默认行为：每个测试创建独立 sqlite 临时库。
+// 设置 RECRUIT_TEST_DRIVER=mysql 且提供 RECRUIT_TEST_DSN 后，按测试包创建独立 schema，执行 docs/db/ddl 下的真实 MySQL DDL。
+// 设置 RECRUIT_TEST_DRIVER=pgsql 且提供 RECRUIT_TEST_DSN 后，使用 PG DDL。
 package dbtest
 
 import (
@@ -21,36 +20,39 @@ import (
 	"time"
 
 	_ "github.com/gogf/gf/contrib/drivers/mysql/v2"
+	_ "github.com/gogf/gf/contrib/drivers/pgsql/v2"
 	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 )
 
-const (
-	driverEnv = "RECRUIT_TEST_DRIVER"
-	dsnEnv    = "RECRUIT_TEST_MYSQL_DSN"
-	collation = "utf8mb4_0900_ai_ci"
-)
+const driverEnv = "RECRUIT_TEST_DRIVER"
+const dsnEnv = "RECRUIT_TEST_DSN"
 
 var (
 	schemasMu sync.Mutex
 	schemas   = map[string]bool{}
 )
 
-// IsMySQL 报告当前测试是否运行在 MySQL 驱动上。
-func IsMySQL() bool {
-	return strings.EqualFold(strings.TrimSpace(os.Getenv(driverEnv)), "mysql")
+// DriverName 返回当前测试使用的方言名称。
+func DriverName() string {
+	name := strings.TrimSpace(os.Getenv(driverEnv))
+	if name == "" {
+		return "sqlite"
+	}
+	return name
 }
 
-// Open 返回当前测试使用的数据库连接。sqlite 使用临时文件，MySQL 使用包级 schema。
+// IsMySQL 报告当前测试是否运行在 MySQL 驱动上。
+func IsMySQL() bool { return DriverName() == "mysql" }
+
+// Open 返回当前测试使用的数据库连接。
 func Open(t *testing.T) gdb.DB {
 	t.Helper()
+	driver := DriverName()
 
-	if !IsMySQL() {
+	if driver == "sqlite" {
 		path := filepath.Join(t.TempDir(), "test.db")
-		db, err := gdb.New(gdb.ConfigNode{
-			Type: "sqlite",
-			Link: fmt.Sprintf("sqlite::@file(%s)", filepath.ToSlash(path)),
-		})
+		db, err := gdb.New(gdb.ConfigNode{Type: "sqlite", Link: fmt.Sprintf("sqlite::@file(%s)", filepath.ToSlash(path))})
 		if err != nil {
 			t.Fatalf("open sqlite: %v", err)
 		}
@@ -60,13 +62,8 @@ func Open(t *testing.T) gdb.DB {
 
 	link := strings.TrimSpace(os.Getenv(dsnEnv))
 	if link == "" {
-		t.Fatalf("%s is required when %s=mysql", dsnEnv, driverEnv)
+		t.Fatalf("%s is required when %s is set to %s", dsnEnv, driverEnv, driver)
 	}
-	if !strings.HasPrefix(link, "mysql:") {
-		link = "mysql:" + link
-	}
-	link = ensureParam(link, "multiStatements", "true")
-	link = ensureParam(link, "parseTime", "true")
 
 	_, file, _, ok := runtime.Caller(1)
 	if !ok {
@@ -79,25 +76,25 @@ func Open(t *testing.T) gdb.DB {
 	provisioned := schemas[schema]
 	schemasMu.Unlock()
 	if !provisioned {
-		provision(t, link, schema, callerDir)
+		provision(t, link, schema, callerDir, driver)
 		schemasMu.Lock()
 		schemas[schema] = true
 		schemasMu.Unlock()
 	}
 
-	db, err := gdb.New(gdb.ConfigNode{Type: "mysql", Link: withDatabase(link, schema)})
+	db, err := gdb.New(gdb.ConfigNode{Type: driver, Link: withDatabase(link, schema)})
 	if err != nil {
-		t.Fatalf("open mysql schema %s: %v", schema, err)
+		t.Fatalf("open %s schema %s: %v", driver, schema, err)
 	}
 	t.Cleanup(func() { _ = db.Close(context.Background()) })
 	truncateAll(t, db)
 	return db
 }
 
-// ApplySchema 执行测试自带的 sqlite DDL；MySQL 模式由真实 DDL 建表，直接跳过。
+// ApplySchema 执行测试自带的 sqlite DDL；非 sqlite 模式由真实 DDL 建表，直接跳过。
 func ApplySchema(t *testing.T, db gdb.DB, statements ...string) {
 	t.Helper()
-	if IsMySQL() {
+	if DriverName() != "sqlite" {
 		return
 	}
 	for i, stmt := range statements {
@@ -108,10 +105,9 @@ func ApplySchema(t *testing.T, db gdb.DB, statements ...string) {
 }
 
 // TimeValue 把测试里的时间字符串转成当前驱动可写入的值。
-// sqlite 列是 TEXT，保留原字符串；MySQL 列是 DATETIME，必须传 time.Time。
 func TimeValue(t *testing.T, value string) any {
 	t.Helper()
-	if !IsMySQL() {
+	if DriverName() == "sqlite" {
 		return value
 	}
 	for _, layout := range []string{"2006-01-02 15:04:05", time.RFC3339, "2006-01-02"} {
@@ -122,30 +118,30 @@ func TimeValue(t *testing.T, value string) any {
 	return value
 }
 
-func provision(t *testing.T, link, schema, callerDir string) {
+func provision(t *testing.T, link, schema, callerDir, driver string) {
 	t.Helper()
 	ctx := context.Background()
-
-	admin, err := gdb.New(gdb.ConfigNode{Type: "mysql", Link: withDatabase(link, "")})
+	admin, err := gdb.New(gdb.ConfigNode{Type: driver, Link: withDatabase(link, "")})
 	if err != nil {
-		t.Fatalf("connect mysql server: %v", err)
+		t.Fatalf("connect %s server: %v", driver, err)
 	}
 	defer admin.Close(ctx)
 
-	if _, err := admin.Exec(ctx, "DROP DATABASE IF EXISTS `"+schema+"`"); err != nil {
+	q := quoteIdent(schema, driver)
+	if _, err := admin.Exec(ctx, "DROP SCHEMA IF EXISTS "+q); err != nil {
 		t.Fatalf("drop schema %s: %v", schema, err)
 	}
-	if _, err := admin.Exec(ctx, "CREATE DATABASE `"+schema+"` CHARACTER SET utf8mb4 COLLATE "+collation); err != nil {
+	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+q); err != nil {
 		t.Fatalf("create schema %s: %v", schema, err)
 	}
 
-	db, err := gdb.New(gdb.ConfigNode{Type: "mysql", Link: withDatabase(link, schema)})
+	db, err := gdb.New(gdb.ConfigNode{Type: driver, Link: withDatabase(link, schema)})
 	if err != nil {
 		t.Fatalf("connect schema %s: %v", schema, err)
 	}
 	defer db.Close(ctx)
 
-	ddlDir, err := findDDLDir(callerDir)
+	ddlDir, err := findDDLDir(callerDir, driver)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +172,9 @@ func provision(t *testing.T, link, schema, callerDir string) {
 func truncateAll(t *testing.T, db gdb.DB) {
 	t.Helper()
 	ctx := context.Background()
-	rows, err := db.GetAll(ctx, "SHOW TABLES")
+	driver := db.GetConfig().Type
+	showSQL := showTablesSQL(driver)
+	rows, err := db.GetAll(ctx, showSQL)
 	if err != nil {
 		t.Fatalf("show tables: %v", err)
 	}
@@ -186,16 +184,17 @@ func truncateAll(t *testing.T, db gdb.DB) {
 			if name == "" {
 				continue
 			}
-			// TRUNCATE 是 DDL，空表也执行会明显拖慢用例。先探测是否有行，
-			// 只清空有数据的表；被 TRUNCATE 过的表自增值已回到 1。
-			nonEmpty, err := db.GetValue(ctx, "SELECT EXISTS(SELECT 1 FROM `"+name+"` LIMIT 1)")
+			quoted := quoteIdent(name, driver)
+			existsSQL := existsSQL(driver, quoted)
+			nonEmpty, err := db.GetValue(ctx, existsSQL)
 			if err != nil {
 				t.Fatalf("probe %s: %v", name, err)
 			}
 			if nonEmpty.Int() == 0 {
 				continue
 			}
-			if _, err := db.Exec(ctx, "TRUNCATE TABLE `"+name+"`"); err != nil {
+			truncSQL := truncateSQL(driver, quoted)
+			if _, err := db.Exec(ctx, truncSQL); err != nil {
 				t.Fatalf("truncate %s: %v", name, err)
 			}
 		}
@@ -207,10 +206,14 @@ func schemaName(dir string) string {
 	return "recruit_t_" + hex.EncodeToString(sum[:])[:12]
 }
 
-func findDDLDir(start string) (string, error) {
+func findDDLDir(start string, driver string) (string, error) {
 	dir := start
 	for i := 0; i < 10; i++ {
-		candidate := filepath.Join(dir, "docs", "db", "ddl")
+		subdir := "ddl"
+		if driver != "mysql" && driver != "sqlite" {
+			subdir = filepath.Join("ddl", driver)
+		}
+		candidate := filepath.Join(dir, "docs", "db", subdir)
 		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
 			return candidate, nil
 		}
@@ -237,17 +240,6 @@ func withDatabase(link, database string) string {
 	return head + database + query
 }
 
-func ensureParam(link, key, value string) string {
-	if strings.Contains(link, key+"=") {
-		return link
-	}
-	sep := "?"
-	if strings.Contains(link, "?") {
-		sep = "&"
-	}
-	return link + sep + key + "=" + value
-}
-
 func splitSQL(raw string) []string {
 	var out []string
 	var builder strings.Builder
@@ -271,4 +263,39 @@ func splitSQL(raw string) []string {
 		out = append(out, stmt)
 	}
 	return out
+}
+
+func quoteIdent(name, driver string) string {
+	switch driver {
+	case "mysql":
+		return "`" + name + "`"
+	default:
+		return `"` + name + `"`
+	}
+}
+
+func showTablesSQL(driver string) string {
+	switch driver {
+	case "mysql":
+		return "SHOW TABLES"
+	case "pgsql":
+		return "SELECT tablename FROM pg_tables WHERE schemaname = current_schema() ORDER BY tablename"
+	default:
+		return "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+	}
+}
+
+func existsSQL(driver, quotedTable string) string {
+	return "SELECT EXISTS(SELECT 1 FROM " + quotedTable + " LIMIT 1)"
+}
+
+func truncateSQL(driver, quotedTable string) string {
+	switch driver {
+	case "mysql":
+		return "TRUNCATE TABLE " + quotedTable
+	case "pgsql":
+		return "TRUNCATE TABLE " + quotedTable + " RESTART IDENTITY CASCADE"
+	default:
+		return "DELETE FROM " + quotedTable
+	}
 }

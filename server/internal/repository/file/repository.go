@@ -14,6 +14,7 @@ import (
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 
+	"recruit/server/internal/dialect"
 	tenantrepo "recruit/server/internal/repository/tenant"
 )
 
@@ -77,7 +78,8 @@ func List(ctx context.Context, f Filter) ([]File, int, error) {
 			m = m.Where("owner_type", f.OwnerType)
 		}
 		if keyword := sanitizeKeyword(f.Keyword); keyword != "" {
-			m = m.Where("name LIKE ?", "%"+keyword+"%")
+			d := dialect.ForDB(tenantrepo.DB())
+			m = m.Where(d.Like("name"), "%"+keyword+"%")
 		}
 		return m
 	}

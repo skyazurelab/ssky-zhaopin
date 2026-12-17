@@ -21,6 +21,7 @@ import (
 	"recruit/server/internal/model"
 	regionrepo "recruit/server/internal/repository/region"
 	tenantrepo "recruit/server/internal/repository/tenant"
+	"recruit/server/internal/dialect"
 	tenantctx "recruit/server/internal/tenant"
 )
 
@@ -121,7 +122,8 @@ func applyFilter(m *gdb.Model, ctx context.Context, f ListFilter) *gdb.Model {
 	}
 	if keyword := strings.TrimSpace(f.Keyword); keyword != "" {
 		like := "%" + escapeLike(keyword) + "%"
-		m = m.Where("(name LIKE ? OR short_name LIKE ?)", like, like)
+		d := dialect.ForDB(tenantrepo.DB())
+		m = m.Where("("+d.Like("name")+" OR "+d.Like("short_name")+")", like, like)
 	}
 	if f.IndustryID > 0 {
 		m = m.Where("industry_id", f.IndustryID)

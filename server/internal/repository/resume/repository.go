@@ -17,6 +17,7 @@ import (
 
 	quotarepo "recruit/server/internal/repository/quota"
 	tenantrepo "recruit/server/internal/repository/tenant"
+	"recruit/server/internal/dialect"
 	tenantctx "recruit/server/internal/tenant"
 )
 
@@ -192,8 +193,9 @@ func CountByUser(ctx context.Context, userID int64) (int, error) {
 func ListByUser(ctx context.Context, userID int64, keyword string, page, pageSize int) ([]Resume, int, error) {
 	base := scoped(ctx).Where("user_id", userID)
 	if keyword = strings.TrimSpace(keyword); keyword != "" {
+		d := dialect.ForDB(tenantrepo.DB())
 		like := "%" + keyword + "%"
-		base = base.Where("(title LIKE ? OR name LIKE ?)", like, like)
+		base = base.Where(d.Like("title")+" OR "+d.Like("name"), like, like)
 	}
 	total, err := base.Count()
 	if err != nil {
@@ -227,8 +229,9 @@ type AdminFilter struct {
 func ListForAdmin(ctx context.Context, f AdminFilter) ([]Resume, int, error) {
 	base := scoped(ctx)
 	if keyword := strings.TrimSpace(f.Keyword); keyword != "" {
+		d := dialect.ForDB(tenantrepo.DB())
 		like := "%" + keyword + "%"
-		base = base.Where("(name LIKE ? OR mobile LIKE ? OR title LIKE ?)", like, like, like)
+		base = base.Where(d.Like("name")+" OR "+d.Like("mobile")+" OR "+d.Like("title"), like, like, like)
 	}
 	if f.Status != "" {
 		base = base.Where("status", f.Status)
@@ -281,8 +284,9 @@ var educationRank = map[string]int{
 func ListTalents(ctx context.Context, f TalentFilter) ([]Resume, int, error) {
 	base := activeAccountOnly(ctx, scoped(ctx)).Where("is_public", 1).Where("status", "active")
 	if keyword := strings.TrimSpace(f.Keyword); keyword != "" {
+		d := dialect.ForDB(tenantrepo.DB())
 		like := "%" + keyword + "%"
-		base = base.Where("(title LIKE ? OR name LIKE ? OR self_intro LIKE ?)", like, like, like)
+		base = base.Where(d.Like("title")+" OR "+d.Like("name")+" OR "+d.Like("self_intro"), like, like, like)
 	}
 	if f.CityCode != "" {
 		base = base.Where("(current_city_code = ? OR expect_city_code = ?)", f.CityCode, f.CityCode)

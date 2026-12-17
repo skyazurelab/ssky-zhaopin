@@ -11,6 +11,7 @@ import (
 
 	"recruit/server/internal/model"
 	tenantstore "recruit/server/internal/repository/tenant"
+	"recruit/server/internal/dialect"
 )
 
 // TenantFilter 是平台租户列表条件。
@@ -66,7 +67,8 @@ func tenantQuery(ctx context.Context, f TenantFilter) *gdb.Model {
 	m := tenantstore.ModelWithoutScope(ctx, "tenant").WhereNull("deleted_at")
 	if keyword := strings.TrimSpace(f.Keyword); keyword != "" {
 		like := "%" + keyword + "%"
-		m = m.Where("(name LIKE ? OR code LIKE ? OR primary_domain LIKE ?)", like, like, like)
+		d := dialect.ForDB(tenantstore.DB())
+		m = m.Where("("+d.Like("name")+" OR "+d.Like("code")+" OR "+d.Like("primary_domain")+")", like, like, like)
 	}
 	if status := strings.TrimSpace(f.Status); status != "" {
 		m = m.Where("status", status)

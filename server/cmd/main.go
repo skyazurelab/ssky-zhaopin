@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	_ "github.com/gogf/gf/contrib/drivers/mysql/v2"
+	_ "github.com/gogf/gf/contrib/drivers/pgsql/v2"
 	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/net/ghttp"
@@ -70,6 +71,10 @@ func main() {
 	}
 	if err := jobs.RegisterSubscriptionExpiry(context.Background()); err != nil {
 		g.Log().Fatalf(context.Background(), "register subscription expiry job: %v", err)
+	}
+
+	if name := bootstrap.DriverName(); name != "" {
+		g.Log().Infof(context.Background(), "database dialect=%s", name)
 	}
 
 	s.Run()

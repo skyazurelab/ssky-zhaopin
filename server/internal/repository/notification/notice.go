@@ -14,6 +14,7 @@ import (
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 
+	"recruit/server/internal/dialect"
 	tenantrepo "recruit/server/internal/repository/tenant"
 )
 
@@ -83,7 +84,8 @@ func ListNotices(ctx context.Context, f NoticeFilter) ([]Notice, int, error) {
 		base = base.Where("target_type", f.TargetType)
 	}
 	if f.Keyword != "" {
-		base = base.Where("title LIKE ?", "%"+f.Keyword+"%")
+		d := dialect.ForDB(tenantrepo.DB())
+		base = base.Where(d.Like("title"), "%"+f.Keyword+"%")
 	}
 	if f.CreatedFrom != "" {
 		base = base.Where("created_at >= ?", f.CreatedFrom)

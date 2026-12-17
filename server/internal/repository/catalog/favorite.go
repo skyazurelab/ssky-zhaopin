@@ -8,6 +8,7 @@ import (
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 
+	"recruit/server/internal/dialect"
 	"recruit/server/internal/model"
 	tenantrepo "recruit/server/internal/repository/tenant"
 	tenantctx "recruit/server/internal/tenant"
@@ -45,8 +46,9 @@ func applyFavoriteJobFilter(ctx context.Context, m *gdb.Model, f FavoriteListFil
 	)
 	if keyword := strings.TrimSpace(f.Keyword); keyword != "" {
 		like := "%" + escapeLike(keyword) + "%"
+		d := dialect.ForDB(tenantrepo.DB())
 		m = m.Where(
-			"target_id IN (SELECT id FROM job WHERE tenant_id = ? AND deleted_at IS NULL AND title LIKE ?)",
+			"target_id IN (SELECT id FROM job WHERE tenant_id = ? AND deleted_at IS NULL AND "+d.Like("title")+")",
 			tenantctx.ID(ctx), like,
 		)
 	}

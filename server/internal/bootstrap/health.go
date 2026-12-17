@@ -8,6 +8,7 @@ import (
 
 	"recruit/server/internal/cachex"
 	"recruit/server/internal/consts"
+	"recruit/server/internal/dialect"
 	"recruit/server/internal/repository/platform"
 	resp "recruit/server/internal/response"
 	tenantctx "recruit/server/internal/tenant"
@@ -53,5 +54,20 @@ func readyz(r *ghttp.Request) {
 		})
 		return
 	}
-	resp.Success(r, g.Map{"status": "ready", "db": "up", "cache": "up", "cache_driver": driver})
+	resp.Success(r, g.Map{
+		"status":       "ready",
+		"db":           "up",
+		"db_driver":    DriverName(),
+		"cache":        "up",
+		"cache_driver": driver,
+	})
+}
+
+// DriverName 返回当前主库方言名称，供启动日志与诊断使用。
+func DriverName() string {
+	db := g.DB()
+	if db == nil {
+		return ""
+	}
+	return dialect.ForDB(db).Name()
 }

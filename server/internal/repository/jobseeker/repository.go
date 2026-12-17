@@ -14,6 +14,7 @@ import (
 
 	"github.com/gogf/gf/v2/database/gdb"
 
+	"recruit/server/internal/dialect"
 	tenantrepo "recruit/server/internal/repository/tenant"
 )
 
@@ -91,7 +92,8 @@ func defaultResumeSQL(tenantID int64) string {
 func applyFilters(m *gdb.Model, f Filter) *gdb.Model {
 	if f.Keyword != "" {
 		keyword := "%" + escapeLike(f.Keyword) + "%"
-		m = m.Where("(user.mobile LIKE ? OR user.nickname LIKE ? OR user.email LIKE ?)", keyword, keyword, keyword)
+		d := dialect.ForDB(tenantrepo.DB())
+		m = m.Where("("+d.Like("user.mobile")+" OR "+d.Like("user.nickname")+" OR "+d.Like("user.email")+")", keyword, keyword, keyword)
 	}
 	if f.Status != "" {
 		m = m.Where("user.status", f.Status)

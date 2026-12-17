@@ -12,6 +12,7 @@ import (
 
 	"recruit/server/internal/model"
 	tenantrepo "recruit/server/internal/repository/tenant"
+	"recruit/server/internal/dialect"
 )
 
 const timeLayout = "2006-01-02 15:04:05"
@@ -48,7 +49,8 @@ func List(ctx context.Context, f Filter) ([]model.Article, int, error) {
 		}
 		if f.Keyword != "" {
 			keyword := "%" + f.Keyword + "%"
-			m = m.Where("(title LIKE ? OR summary LIKE ?)", keyword, keyword)
+			d := dialect.ForDB(tenantrepo.DB())
+			m = m.Where("("+d.Like("title")+" OR "+d.Like("summary")+")", keyword, keyword)
 		}
 		return m
 	}

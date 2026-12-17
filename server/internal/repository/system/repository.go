@@ -10,6 +10,7 @@ import (
 
 	"github.com/gogf/gf/v2/database/gdb"
 
+	"recruit/server/internal/dialect"
 	"recruit/server/internal/model"
 	tenantrepo "recruit/server/internal/repository/tenant"
 )
@@ -104,7 +105,8 @@ func operationQuery(ctx context.Context, f OperationLogFilter) *gdb.Model {
 		m = m.Where("permission_code", f.PermissionCode)
 	}
 	if f.PermissionLike != "" {
-		m = m.Where("permission_code LIKE ?", f.PermissionLike+"%")
+		d := dialect.ForDB(tenantrepo.DB())
+		m = m.Where(d.Like("permission_code"), f.PermissionLike+"%")
 	}
 	if f.TargetID > 0 {
 		m = m.Where("target_id", f.TargetID)

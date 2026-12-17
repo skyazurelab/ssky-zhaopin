@@ -10,6 +10,7 @@ import (
 
 	"github.com/gogf/gf/v2/database/gdb"
 
+	"recruit/server/internal/dialect"
 	"recruit/server/internal/model"
 	tenantrepo "recruit/server/internal/repository/tenant"
 )
@@ -54,7 +55,8 @@ func ListTasks(ctx context.Context, f TaskFilter) ([]model.ModerationTask, int, 
 			m = m.Where("priority", f.Priority)
 		}
 		if f.Keyword != "" {
-			m = m.Where("target_title LIKE ?", "%"+f.Keyword+"%")
+			d := dialect.ForDB(tenantrepo.DB())
+			m = m.Where(d.Like("target_title"), "%"+f.Keyword+"%")
 		}
 		if f.ReviewerID > 0 {
 			m = m.Where("reviewer_id", f.ReviewerID)
@@ -173,7 +175,8 @@ func ListWords(ctx context.Context, f WordFilter) ([]model.SensitiveWord, int, e
 	query := func() *gdb.Model {
 		m := tenantrepo.Model(ctx, "sensitive_word").Unscoped()
 		if f.Keyword != "" {
-			m = m.Where("keyword LIKE ?", "%"+f.Keyword+"%")
+			d := dialect.ForDB(tenantrepo.DB())
+			m = m.Where(d.Like("keyword"), "%"+f.Keyword+"%")
 		}
 		if f.Category != "" {
 			m = m.Where("category", f.Category)

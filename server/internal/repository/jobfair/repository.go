@@ -10,6 +10,7 @@ import (
 
 	"github.com/gogf/gf/v2/database/gdb"
 
+	"recruit/server/internal/dialect"
 	"recruit/server/internal/model"
 	tenantrepo "recruit/server/internal/repository/tenant"
 )
@@ -43,7 +44,8 @@ func ListFairs(ctx context.Context, f FairFilter) ([]model.JobFair, int, error) 
 		}
 		if f.Keyword != "" {
 			keyword := "%" + f.Keyword + "%"
-			m = m.Where("(title LIKE ? OR venue LIKE ?)", keyword, keyword)
+			d := dialect.ForDB(tenantrepo.DB())
+			m = m.Where("("+d.Like("title")+" OR "+d.Like("venue")+")", keyword, keyword)
 		}
 		if f.Upcoming {
 			m = m.Where("start_at >= ?", time.Now().UTC().Format(timeLayout))
@@ -175,7 +177,8 @@ func signupQuery(ctx context.Context, f SignupFilter) *gdb.Model {
 	}
 	if f.Keyword != "" {
 		keyword := "%" + f.Keyword + "%"
-		m = m.Where("(name LIKE ? OR phone LIKE ?)", keyword, keyword)
+		d := dialect.ForDB(tenantrepo.DB())
+		m = m.Where("("+d.Like("name")+" OR "+d.Like("phone")+")", keyword, keyword)
 	}
 	return m
 }

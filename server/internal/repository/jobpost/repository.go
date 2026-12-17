@@ -20,6 +20,7 @@ import (
 	quotarepo "recruit/server/internal/repository/quota"
 	regionrepo "recruit/server/internal/repository/region"
 	tenantrepo "recruit/server/internal/repository/tenant"
+	"recruit/server/internal/dialect"
 	tenantctx "recruit/server/internal/tenant"
 )
 
@@ -174,8 +175,9 @@ func applyListFilter(m *gdb.Model, ctx context.Context, f ListFilter) *gdb.Model
 	}
 	if keyword := strings.TrimSpace(f.Keyword); keyword != "" {
 		like := "%" + escapeLike(keyword) + "%"
+		d := dialect.ForDB(tenantrepo.DB())
 		m = m.Where(
-			"(title LIKE ? OR company_id IN (SELECT id FROM company WHERE tenant_id = ? AND (name LIKE ? OR short_name LIKE ?)))",
+			"("+d.Like("title")+" OR company_id IN (SELECT id FROM company WHERE tenant_id = ? AND ("+d.Like("name")+" OR "+d.Like("short_name")+")))",
 			like, tenantctx.ID(ctx), like, like,
 		)
 	}

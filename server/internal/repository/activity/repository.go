@@ -10,6 +10,7 @@ import (
 
 	"github.com/gogf/gf/v2/database/gdb"
 
+	"recruit/server/internal/dialect"
 	"recruit/server/internal/model"
 	tenantrepo "recruit/server/internal/repository/tenant"
 	tenantctx "recruit/server/internal/tenant"
@@ -37,7 +38,8 @@ func ListLiveRooms(ctx context.Context, f LiveFilter) ([]model.LiveRoom, int, er
 		}
 		if f.Keyword != "" {
 			keyword := "%" + f.Keyword + "%"
-			m = m.Where("(title LIKE ? OR host_name LIKE ?)", keyword, keyword)
+			d := dialect.ForDB(tenantrepo.DB())
+			m = m.Where("("+d.Like("title")+" OR "+d.Like("host_name")+")", keyword, keyword)
 		}
 		return m
 	}
