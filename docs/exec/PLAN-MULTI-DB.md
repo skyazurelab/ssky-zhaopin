@@ -223,3 +223,66 @@ $ go test ./...                                                     # 全绿
 
 ---
 *Last updated: 2026-12-17 17:40*
+
+## 7. CI 红因定位与修复（2026-12-17 21:40）
+
+首次拿到 CI job 日志（`GET /actions/runs/{id}/logs` 返回 200），定位到两类根因**都不是 DDL 本身**，
+而是测试基建与生成器缺陷，共 294 条失败 / 每个 job：
+
+### 7.1 PG：DSN 格式不被 gdb 接受（阻断，294 条）
+
+```
+connect pgsql server: invalid link configuration:
+pgsql:host=127.0.0.1 port=5432 user=recruit *** dbname=recruit_test sslmode=disable
+```
+
+gdb 的 `linkPattern` 只接受 `type:user:pass@tcp(host:port)/dbname?param`，而 CI 传的是 libpq
+关键字式。所有包在 `gdb.New` 处就失败，一条 DDL 都没执行。
+
+修复（`internal/testkit/dbtest`）：
+
+- 新增 `normalizeLink`：关键字式自动转 gdb link（`sslmode` 等参数进 `Extra`），两种写法都支持；
+- `DriverName` 收敛别名（`postgres` / `kingbase` / `opengauss` / `gaussdb` → `pgsql`）；
+- PG 隔离单位改为 **schema**：`configNode` 保留 DSN 的 database，用 `Namespace`（`search_path`）
+  指向按测试包生成的 schema；原实现「改 dbname」在 PG 上会连到不存在的库；
+- `DROP SCHEMA` 在 PG 下加 `CASCADE`。
+
+### 7.2 MySQL：测试账号缺建库权限
+
+```
+drop schema recruit_t_xxx: Error 1044 (42000): Access denied for user 'recruit'@'%'
+```
+
+`dbtest` 为每个测试包 `DROP/CREATE DATABASE`，而服务镜像只给 `MYSQL_USER` 授了 `MYSQL_DATABASE`。
+修复：CI 增加 `Grant schema privileges` 步骤（`docker exec` 进 mysql 容器执行 `GRANT ALL ON *.*`）。
+
+### 7.3 生成器缺陷（PG DDL 实际不可执行）
+
+日志暴露后才逐条验证生成物，发现 4 个此前静态检查漏掉的问题：
+
+| # | 问题 | 影响 | 修复 |
+| --- | --- | --- | --- |
+| G1 | `CREATE TABLE ...)` **没有分号** | 与下一条 `COMMENT ON` / `CREATE TABLE` 粘连成非法 SQL | 生成器为每条语句补 `;` |
+| G2 | 索引名跨表重名（26 个名字冲突，如 `idx_tenant_id_created_at` 出现 50 次） | PG 索引名在 schema 内全局唯一，第二条即 `relation already exists` | `pg_index_name(table, name)` 加表名前缀，超 63 字节截断 + 8 位哈希；`DROP INDEX` 同步 |
+| G3 | `SET NAMES utf8mb4` 原样保留 | PG 无此语法 | 生成器丢弃 MySQL 专有 SET |
+| G4 | `UPDATE ... SUBSTRING_INDEX(...) AS UNSIGNED` | PG 无此函数 | 改写为 `split_part(...)` + `CAST(... AS integer)` |
+
+### 7.4 新增校验（防止同类回归）
+
+- `check_ddl_consistency.py`：索引名按同一前缀规则换算后比对；PG 索引名全局唯一；每条语句必须以 `;`
+  结束；**安装 pglast 时用 PostgreSQL 官方语法解析全部 PG DDL**（当前 397 条语句全部通过）。
+- CI 新增 `check-ddl` job：重新生成 PG DDL 后 `git diff --exit-code`，确保「MySQL 唯一事实源」不被绕过。
+
+### 7.5 验证结果（本地）
+
+```
+$ python tools/db/check_ddl_consistency.py      # 含 pglast 语法解析
+OK. 69 tables consistent between MySQL and PG.
+$ go run ./hack/migrate --dry-run --driver pgsql
+dry-run: 8 files, 397 statements; database not touched
+$ go test ./...                                  # sqlite 全绿
+```
+
+---
+
+*Last updated: 2026-12-17 21:40*

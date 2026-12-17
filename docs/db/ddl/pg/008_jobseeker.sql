@@ -11,11 +11,11 @@ CREATE TABLE "user_status_log" (
   "reason" varchar(500) NOT NULL DEFAULT '' ,
   "created_at" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ,
   PRIMARY KEY ("id")
-)
+);
 COMMENT ON TABLE "user_status_log" IS '求职者账号状态变更日志';
 
 -- 索引（PG 不支持表内 KEY，统一拆为独立 CREATE INDEX）
 
-CREATE INDEX "idx_tenant_id_user_id" ON "user_status_log" ("tenant_id", "user_id");
+CREATE INDEX "user_status_log_idx_tenant_id_user_id" ON "user_status_log" ("tenant_id", "user_id");
 
-CREATE INDEX "idx_tenant_id_created_at" ON "user_status_log" ("tenant_id", "created_at");
+CREATE INDEX "user_status_log_idx_tenant_id_created_at" ON "user_status_log" ("tenant_id", "created_at");

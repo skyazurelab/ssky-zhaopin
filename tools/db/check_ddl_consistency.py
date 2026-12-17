@@ -6,13 +6,17 @@
 如果有任何不一致，打印差异并退出码 1；CI 应拦截。
 
 扩展检查项（2026-12-17 新增）：
-  - 索引名集合一致性（MySQL KEY / UNIQUE KEY ↔ PG CREATE [UNIQUE] INDEX）
+  - 索引名集合一致性（MySQL KEY / UNIQUE KEY ↔ PG CREATE [UNIQUE] INDEX，
+    PG 索引名带表名前缀，见 gen_ddl.pg_index_name）
   - PG DDL 中不得出现裸 `KEY` / `UNIQUE KEY`（必须拆为独立语句）
+  - PG 索引名 schema 内全局唯一（MySQL 只要求表内唯一）
+  - 每条 PG 语句必须以 ; 结束（否则会和下一条粘连）
   - 列类型标准化后的一致性（bigint unsigned → bigint, tinyint → smallint 等）
-  - NOT NULL / DEFAULT 约束一致性
+  - 已安装 pglast 时，用 PostgreSQL 语法解析全部 PG DDL
 """
 from __future__ import annotations
 
+import hashlib
 import re
 import sys
 from pathlib import Path
@@ -20,6 +24,22 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 MYSQL_DIR = ROOT / "docs" / "db" / "ddl"
 PG_DIR = ROOT / "docs" / "db" / "ddl" / "pg"
+
+PG_IDENT_MAX = 63
+
+
+def pg_index_name(table: str, name: str) -> str:
+    """与 tools/db/gen_ddl.py 的 pg_index_name 保持一致。
+
+    MySQL 索引名表内唯一，PG 索引名 schema 内全局唯一，生成时统一加表名前缀。
+    """
+    if not table:
+        return name
+    combined = f"{table}_{name}"
+    if len(combined) <= PG_IDENT_MAX:
+        return combined
+    digest = hashlib.sha256(combined.encode("utf-8")).hexdigest()[:8]
+    return f"{combined[: PG_IDENT_MAX - 9]}_{digest}"
 
 TABLE_RE = re.compile(r"CREATE\s+TABLE\s+[`\"']?(\w+)[`\"']?\s*\(", re.IGNORECASE)
 COL_RE = re.compile(r"^\s+[`\"']?(\w+)[`\"']?\s+\w+", re.MULTILINE)
@@ -134,6 +154,72 @@ def parse_indexes_pg(sql_dir: Path) -> dict[str, set[str]]:
     return indexes
 
 
+def check_pg_index_names_global(sql_dir: Path) -> list[str]:
+    """PG 索引名在 schema 内必须全局唯一（MySQL 只要求表内唯一）。"""
+    errors: list[str] = []
+    seen: dict[str, str] = {}
+    for f in sorted(sql_dir.glob("*.sql")):
+        raw = f.read_text(encoding="utf-8")
+        for i, line in enumerate(raw.split("\n"), 1):
+            m = PG_INDEX_RE.match(line.strip())
+            if not m:
+                continue
+            name = m.group("name").lower()
+            if name in seen:
+                errors.append(
+                    f"{f.name}:{i}: duplicate index name '{name}' already used by {seen[name]}"
+                )
+                continue
+            seen[name] = f"{f.name}:{i}"
+    for f in sorted(sql_dir.glob("*.sql")):
+        for i, line in enumerate(f.read_text(encoding="utf-8").split("\n"), 1):
+            m = re.match(r'^DROP\s+INDEX\s+(?:IF\s+EXISTS\s+)?[`"\']?(\w+)[`"\']?', line.strip(), re.IGNORECASE)
+            if m:
+                name = m.group(1).lower()
+                if name not in seen:
+                    errors.append(f"{f.name}:{i}: DROP INDEX '{name}' refers to an unknown index")
+    return errors
+
+
+def check_pg_syntax(sql_dir: Path) -> list[str]:
+    """用 PostgreSQL 官方语法（通过 pglast）解析 PG DDL。
+
+    未安装 pglast 时跳过（本地可不装）；CI 的 check-ddl job 会安装并要求通过。
+    """
+    try:
+        from pglast import parser  # type: ignore[import-not-found]
+    except ImportError:
+        print("note: pglast 未安装，跳过 PG 语法解析校验（pip install pglast 可启用）")
+        return []
+
+    errors: list[str] = []
+    for f in sorted(sql_dir.glob("*.sql")):
+        raw = f.read_text(encoding="utf-8")
+        try:
+            parser.parse_sql(raw)
+        except Exception as exc:  # noqa: BLE001 - 解析器的异常类型由 pglast 决定
+            errors.append(f"{f.name}: PG syntax error: {exc}")
+    return errors
+
+
+def check_statement_terminators_pg(sql_dir: Path) -> list[str]:
+    """PG DDL 每个语句必须以 ; 结束，否则会与下一条语句粘连成非法 SQL。"""
+    errors: list[str] = []
+    for f in sorted(sql_dir.glob("*.sql")):
+        lines = f.read_text(encoding="utf-8").split("\n")
+        for i, line in enumerate(lines, 1):
+            stripped = line.strip()
+            if not stripped or stripped.startswith("--"):
+                continue
+            # CREATE TABLE 的收尾括号必须带分号
+            if stripped == ")":
+                errors.append(f"{f.name}:{i}: statement not terminated: bare ')' should be ');'")
+        last = next((l.strip() for l in reversed(lines) if l.strip()), "")
+        if last and not last.endswith(";"):
+            errors.append(f"{f.name}: last statement not terminated: {last[:60]}")
+    return errors
+
+
 def check_no_bare_key_pg(sql_dir: Path) -> list[str]:
     """检查 PG DDL 中没有裸 KEY / UNIQUE KEY（必须在表外）。"""
     errors: list[str] = []
@@ -210,7 +296,8 @@ def main() -> None:
     mysql_idx = parse_indexes_mysql(MYSQL_DIR)
     pg_idx = parse_indexes_pg(PG_DIR)
     for table in sorted(set(mysql_idx.keys()) | set(pg_idx.keys())):
-        mi = mysql_idx.get(table, set())
+        # 生成器给每个索引加了表名前缀（PG 全局唯一），比对时按同样规则换算
+        mi = {pg_index_name(table, name) for name in mysql_idx.get(table, set())}
         pi = pg_idx.get(table, set())
         miss = mi - pi
         extra = pi - mi
@@ -223,6 +310,11 @@ def main() -> None:
     bare_key_errors = check_no_bare_key_pg(PG_DIR)
     if bare_key_errors:
         errors.extend(bare_key_errors)
+
+    # 索引名全局唯一 + 语句终止符 + PG 语法解析（需 pglast）
+    errors.extend(check_pg_index_names_global(PG_DIR))
+    errors.extend(check_statement_terminators_pg(PG_DIR))
+    errors.extend(check_pg_syntax(PG_DIR))
 
     # 列类型一致性
     mysql_cols = parse_columns_with_types(MYSQL_DIR)

@@ -14,11 +14,15 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import re
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3] / "ssky-zhaopin"
+ROOT = Path(__file__).resolve().parents[2]
 DDL_DIR = ROOT / "docs" / "db" / "ddl"
+
+# PostgreSQL 标识符上限 63 字节。
+PG_IDENT_MAX = 63
 
 # ---------- 类型映射表（PG） ----------
 # 注意顺序：先把带 unsigned 的长类型吃掉，再处理无符号与整型宽度。
@@ -61,6 +65,17 @@ STRIP_RULES = [
     (r"\bON\s+UPDATE\s+CURRENT_TIMESTAMP(?:\(\d*\))?", ""),
 ]
 
+# ---------- MySQL 函数 → PG 等价改写（用于 UPDATE 类数据修复语句） ----------
+MYSQL_FUNC_PG: list[tuple[str, str]] = [
+    # SUBSTRING_INDEX(s, sep, n) 在 n>0 时等价于 split_part(s, sep, n)
+    (
+        r"\bSUBSTRING_INDEX\s*\(\s*([^,]+?)\s*,\s*('[^']*')\s*,\s*(\d+)\s*\)",
+        r"split_part(\1, \2, \3)",
+    ),
+    (r"\bCAST\s*\((.+?)\s+AS\s+UNSIGNED\s*\)", r"CAST(\1 AS integer)"),
+    (r"\bIFNULL\s*\(", "COALESCE("),
+]
+
 INDEX_LINE_RE = re.compile(
     r"^(?P<indent>\s*)(?P<kind>UNIQUE\s+KEY|UNIQUE\s+INDEX|KEY|INDEX)\s+"
     r"""(?:"(?P<qname>[^"]+)"|'(?P<sname>[^']+)'|(?P<name>\w+))\s*\((?P<cols>[^)]*)\)\s*(?:USING\s+\w+)?,?\s*$""",
@@ -94,6 +109,21 @@ def _split_cols(cols: str) -> str:
 
 def _pg_cols(cols: str) -> str:
     return ", ".join(f'"{c}"' for c in _split_cols(cols).split(", ") if c)
+
+
+def pg_index_name(table: str, name: str) -> str:
+    """MySQL 索引名是表内唯一，PG 索引名在 schema 内全局唯一，统一加表名前缀。
+
+    例：`file` 上的 `uk_tenant_id_object_key` → `file_uk_tenant_id_object_key`。
+    超过 63 字节时截断并追加 8 位哈希，保证确定性（同输入同输出）。
+    """
+    if not table:
+        return name
+    combined = f"{table}_{name}"
+    if len(combined) <= PG_IDENT_MAX:
+        return combined
+    digest = hashlib.sha256(combined.encode("utf-8")).hexdigest()[:8]
+    return f"{combined[: PG_IDENT_MAX - 9]}_{digest}"
 
 
 def _apply_type_map(sql: str, mapping: list[tuple[str, str]]) -> str:
@@ -170,7 +200,7 @@ def _convert_create_table_pg(block: str, state: _State) -> str:
         m_idx = INDEX_LINE_RE.match(stripped)
         if m_idx:
             # 索引名可能在三种组里：qname (双引号), sname (单引号), name (无引号)
-            name = m_idx.group("qname") or m_idx.group("sname") or m_idx.group("name")
+            name = pg_index_name(table, m_idx.group("qname") or m_idx.group("sname") or m_idx.group("name"))
             cols = _pg_cols(m_idx.group("cols"))
             kind = m_idx.group("kind").upper()
             if "UNIQUE" in kind:
@@ -205,7 +235,7 @@ def _convert_create_table_pg(block: str, state: _State) -> str:
         state.add(table, stmt)
 
     inner_text = "\n".join(constraints)
-    out = f"{head}({inner_text}\n)"
+    out = f"{head}({inner_text}\n);"
     if comment_stmt:
         out += "\n" + comment_stmt
     return out
@@ -269,7 +299,7 @@ def _convert_create_table_sqlite(block: str, state: _State) -> str:
             continue
         constraints[-1] = re.sub(r",\s*$", "", constraints[-1])
         break
-    return f"{head}({chr(10).join(constraints)}\n)"
+    return f"{head}({chr(10).join(constraints)}\n);"
 
 
 def _convert_alter_pg(stmt: str, state: _State) -> str:
@@ -318,7 +348,7 @@ def _convert_alter_pg(stmt: str, state: _State) -> str:
             re.IGNORECASE,
         )
         if m_add:
-            name = m_add.group("qname") or m_add.group("sname") or m_add.group("name")
+            name = pg_index_name(table, m_add.group("qname") or m_add.group("sname") or m_add.group("name"))
             cols = _pg_cols(m_add.group("cols"))
             if "UNIQUE" in m_add.group("kind").upper():
                 extra.append(f'CREATE UNIQUE INDEX "{name}" ON "{table}" ({cols});')
@@ -327,7 +357,7 @@ def _convert_alter_pg(stmt: str, state: _State) -> str:
             continue
         m_drop = re.match(r'^DROP\s+INDEX\s+(?:"(?P<qname>[^"]+)"|\'(?P<sname>[^\']+)\'|(?P<name>\w+))\s*$', act, re.IGNORECASE)
         if m_drop:
-            drop_name = m_drop.group("qname") or m_drop.group("sname") or m_drop.group("name")
+            drop_name = pg_index_name(table, m_drop.group("qname") or m_drop.group("sname") or m_drop.group("name"))
             extra.append(f'DROP INDEX IF EXISTS "{drop_name}";')
             continue
         kept.append(act)
@@ -348,15 +378,22 @@ def _convert_statement_pg(stmt: str, state: _State) -> str:
     s = stmt.strip()
     if not s:
         return ""
+    if re.match(r"^SET\s+(NAMES|CHARSET|CHARACTER\s+SET)\b", s, re.IGNORECASE):
+        # MySQL 专有语句：PG 由驱动按 UTF8 建连，不需要 SET NAMES。
+        return ""
     if re.match(r"^CREATE\s+TABLE\b", s, re.IGNORECASE):
         return _convert_create_table_pg(s, state)
     if re.match(r"^ALTER\s+TABLE\b", s, re.IGNORECASE):
         return _convert_alter_pg(s, state)
-    # 其它语句（例如 UPDATE 数据修复）：仅去反引号、类型/JSON 处理
+    # 其它语句（例如 UPDATE 数据修复）：去反引号、类型/JSON/函数改写，并补终止符
     s = s.replace("`", "")
     s = re.sub(r"\bjson\b(?!\w)", "jsonb", s, flags=re.IGNORECASE)
     s = _apply_type_map(s, TYPE_MAP_PG)
     s = _strip_common(s)
+    s = _apply_type_map(s, MYSQL_FUNC_PG)
+    s = s.rstrip()
+    if not s.endswith(";"):
+        s += ";"
     return s
 
 
@@ -372,13 +409,29 @@ def _iter_statements(raw: str) -> list[str]:
                 buf.append(line)
             continue
         buf.append(line)
-        # 判断本行是否结束（考虑字符串内分号）
+        # 判断本行是否结束（考虑字符串内的分号）
+        in_str = _quotes_open(stripped, in_str)
         if not in_str and stripped.endswith(";"):
             stmts.append("\n".join(buf).rstrip().rstrip(";"))
             buf = []
     if "".join(buf).strip():
         stmts.append("\n".join(buf).strip())
     return stmts
+
+
+def _quotes_open(line: str, in_str: bool) -> bool:
+    """统计单引号（'' 视为转义），返回行尾是否仍在字符串内。"""
+    i = 0
+    while i < len(line):
+        if line[i] != "'":
+            i += 1
+            continue
+        if in_str and i + 1 < len(line) and line[i + 1] == "'":
+            i += 2
+            continue
+        in_str = not in_str
+        i += 1
+    return in_str
 
 
 def convert_mysql_file_to_pg(raw: str) -> str:

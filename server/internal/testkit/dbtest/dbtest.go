@@ -1,8 +1,11 @@
 // Package dbtest 为测试提供 sqlite / MySQL / PostgreSQL 多驱动数据库。
 //
 // 默认行为：每个测试创建独立 sqlite 临时库。
-// 设置 RECRUIT_TEST_DRIVER=mysql 且提供 RECRUIT_TEST_DSN 后，按测试包创建独立 schema，执行 docs/db/ddl 下的真实 MySQL DDL。
-// 设置 RECRUIT_TEST_DRIVER=pgsql 且提供 RECRUIT_TEST_DSN 后，使用 PG DDL。
+// 设置 RECRUIT_TEST_DRIVER=mysql 且提供 RECRUIT_TEST_DSN 后，按测试包创建独立 database，
+// 执行 docs/db/ddl 下的真实 MySQL DDL。
+// 设置 RECRUIT_TEST_DRIVER=pgsql（或 postgres / kingbase / opengauss）且提供 RECRUIT_TEST_DSN 后，
+// 在同一 database 内按测试包创建独立 schema（search_path），执行 docs/db/ddl/pg 下的 PG DDL。
+// RECRUIT_TEST_DSN 既可用 gdb 的 link 格式，也可用 libpq 关键字式，见 normalizeLink。
 package dbtest
 
 import (
@@ -33,13 +36,18 @@ var (
 	schemas   = map[string]bool{}
 )
 
-// DriverName 返回当前测试使用的方言名称。
+// DriverName 返回当前测试使用的方言名称，别名收敛为 sqlite / mysql / pgsql。
 func DriverName() string {
-	name := strings.TrimSpace(os.Getenv(driverEnv))
-	if name == "" {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(driverEnv))) {
+	case "", "sqlite", "sqlite3":
 		return "sqlite"
+	case "mysql", "tidb", "oceanbase":
+		return "mysql"
+	case "pgsql", "postgres", "postgresql", "kingbase", "kingbasees", "opengauss", "gaussdb":
+		return "pgsql"
+	default:
+		return strings.ToLower(strings.TrimSpace(os.Getenv(driverEnv)))
 	}
-	return name
 }
 
 // IsMySQL 报告当前测试是否运行在 MySQL 驱动上。
@@ -60,7 +68,7 @@ func Open(t *testing.T) gdb.DB {
 		return db
 	}
 
-	link := strings.TrimSpace(os.Getenv(dsnEnv))
+	link := normalizeLink(driver, strings.TrimSpace(os.Getenv(dsnEnv)))
 	if link == "" {
 		t.Fatalf("%s is required when %s is set to %s", dsnEnv, driverEnv, driver)
 	}
@@ -82,7 +90,7 @@ func Open(t *testing.T) gdb.DB {
 		schemasMu.Unlock()
 	}
 
-	db, err := gdb.New(gdb.ConfigNode{Type: driver, Link: withDatabase(link, schema)})
+	db, err := gdb.New(configNode(driver, link, schema))
 	if err != nil {
 		t.Fatalf("open %s schema %s: %v", driver, schema, err)
 	}
@@ -121,21 +129,26 @@ func TimeValue(t *testing.T, value string) any {
 func provision(t *testing.T, link, schema, callerDir, driver string) {
 	t.Helper()
 	ctx := context.Background()
-	admin, err := gdb.New(gdb.ConfigNode{Type: driver, Link: withDatabase(link, "")})
+	admin, err := gdb.New(configNode(driver, link, ""))
 	if err != nil {
 		t.Fatalf("connect %s server: %v", driver, err)
 	}
 	defer admin.Close(ctx)
 
 	q := quoteIdent(schema, driver)
-	if _, err := admin.Exec(ctx, "DROP SCHEMA IF EXISTS "+q); err != nil {
+	dropSQL := "DROP SCHEMA IF EXISTS " + q
+	if driver == "pgsql" {
+		// 上一次运行残留的表/序列随 schema 一起删除，避免受依赖顺序影响。
+		dropSQL += " CASCADE"
+	}
+	if _, err := admin.Exec(ctx, dropSQL); err != nil {
 		t.Fatalf("drop schema %s: %v", schema, err)
 	}
 	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+q); err != nil {
 		t.Fatalf("create schema %s: %v", schema, err)
 	}
 
-	db, err := gdb.New(gdb.ConfigNode{Type: driver, Link: withDatabase(link, schema)})
+	db, err := gdb.New(configNode(driver, link, schema))
 	if err != nil {
 		t.Fatalf("connect schema %s: %v", schema, err)
 	}
@@ -224,6 +237,100 @@ func findDDLDir(start string, driver string) (string, error) {
 		dir = parent
 	}
 	return "", fmt.Errorf("docs/db/ddl not found from %s", start)
+}
+
+// configNode 按驱动构造连接配置。
+//
+// MySQL 的隔离单位是 database，直接换 link 里的 dbname；
+// PostgreSQL 的隔离单位是 schema，保持 DSN 指定的 database，用 search_path
+// （ConfigNode.Namespace）指向按测试包生成的 schema。
+func configNode(driver, link, schema string) gdb.ConfigNode {
+	if driver == "pgsql" {
+		return gdb.ConfigNode{Type: driver, Link: link, Namespace: schema}
+	}
+	return gdb.ConfigNode{Type: driver, Link: withDatabase(link, schema)}
+}
+
+// normalizeLink 把 libpq 关键字式 DSN 转成 gdb 要求的 link 格式。
+//
+// gdb 只接受 type:username:password@protocol(host:port)/dbname?param1=value1，
+// 而 psql / pgx 文档里常见的是关键字式：
+//
+//	pgsql:host=127.0.0.1 port=5432 user=recruit password=recruit dbname=recruit_test sslmode=disable
+//	→ pgsql:recruit:recruit@tcp(127.0.0.1:5432)/recruit_test?sslmode=disable
+//
+// 已经是 gdb 格式（含 "@"）的 link 原样返回；其余无法识别的也原样返回，
+// 由 gdb 报出明确错误，避免在这里吞掉配置问题。
+func normalizeLink(driver, link string) string {
+	link = strings.TrimSpace(link)
+	prefix := strings.ToLower(driver) + ":"
+	if link == "" || !strings.HasPrefix(strings.ToLower(link), prefix) {
+		return link
+	}
+	body := link[len(prefix):]
+	// 关键字式一定以 "key=value" 开头；gdb 格式是 "user:pass@protocol(host)/db"。
+	// 用首 token 判断，避免密码里带 @ 或 ( 时误判。
+	first := body
+	if i := strings.IndexAny(body, " \t"); i >= 0 {
+		first = body[:i]
+	}
+	eq := strings.Index(first, "=")
+	if eq <= 0 || strings.ContainsAny(first[:eq], ":@()") {
+		return link
+	}
+
+	var (
+		values = make(map[string]string, 8)
+		extras []string
+	)
+	for _, field := range strings.Fields(body) {
+		idx := strings.Index(field, "=")
+		if idx <= 0 {
+			continue
+		}
+		key := strings.ToLower(field[:idx])
+		value := strings.Trim(field[idx+1:], `'"`)
+		if isLinkCoreKey(key) {
+			values[key] = value
+			continue
+		}
+		extras = append(extras, key+"="+value)
+	}
+
+	host := firstNonEmpty(values["host"], values["hostaddr"], "127.0.0.1")
+	if port := values["port"]; port != "" {
+		host += ":" + port
+	}
+	normalized := fmt.Sprintf(
+		"%s:%s:%s@tcp(%s)/%s",
+		driver,
+		firstNonEmpty(values["user"], values["username"]),
+		firstNonEmpty(values["password"], values["pass"]),
+		host,
+		firstNonEmpty(values["dbname"], values["database"]),
+	)
+	if len(extras) > 0 {
+		normalized += "?" + strings.Join(extras, "&")
+	}
+	return normalized
+}
+
+func isLinkCoreKey(key string) bool {
+	switch key {
+	case "user", "username", "password", "pass", "host", "hostaddr", "port", "dbname", "database":
+		return true
+	default:
+		return false
+	}
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 func withDatabase(link, database string) string {
