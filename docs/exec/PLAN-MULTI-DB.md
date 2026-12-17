@@ -188,3 +188,38 @@ OK. 69 tables consistent between MySQL and PG.
 
 ---
 *Last updated: 2026-12-17 16:30*
+
+## 6. B4 / B5 完成记录（2026-12-17 17:40）
+
+### B4：tinyint 布尔与 DATE() 语义单测
+
+新增 `server/internal/testkit/dbtest/semantics_test.go`，在真实驱动下断言：
+
+- `TestTinyintFlagReadBack`：写入 0/1 后读回必须是整数（不得被驱动映射成 bool），覆盖 PG `smallint` 与 MySQL/SQLite 的差异。
+- `TestDateFuncReturnsYMD`：`DATE(created_at)` 在各库读回统一为 `YYYY-MM-DD`（PG 返回 date 类型、SQLite 返回 TEXT）。
+
+本地 SQLite 验证通过；MySQL/PG 由 CI 矩阵覆盖。
+
+### B5：`hack/migrate` 方言化
+
+- 新增 `--driver`（mysql/pgsql/sqlite），留空则从 DSN 前缀推断（含 kingbase/opengauss/gaussdb 别名）。
+- pgsql 读 `docs/db/ddl/pg`，mysql/sqlite 读 `docs/db/ddl`。
+- `schema_migration` 台账按方言建表：PG 用 `TIMESTAMP`，MySQL/SQLite 用 `DATETIME`。
+- 引入 `contrib/drivers/pgsql` 驱动；`openDB` 显式设置 `Type`。
+- 新增单测：`TestDriverFromDSN`、`TestLedgerDDLByDriver`、`TestNormalizeDriver`。
+
+验证：
+
+```
+$ go run ./hack/migrate --dry-run                                   # mysql: 8 files
+$ go run ./hack/migrate --dry-run --driver pgsql                    # pgsql: 8 files, 327 statements
+$ go test ./...                                                     # 全绿
+```
+
+### 剩余
+
+- CI pgsql / mysql 矩阵仍红（`20dff86` 与本次提交均失败，日志需登录查看）——需拿到 `Run tests` 输出定位根因。
+- 达梦/金仓待 PG 全绿后启动。
+
+---
+*Last updated: 2026-12-17 17:40*
