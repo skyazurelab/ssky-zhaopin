@@ -62,6 +62,8 @@
 
 > **状态（2026-12-17）**：第 1–3 项已完成，`go build ./cmd/... ./internal/...` 与
 > `go test ./internal/dialect/... ./internal/repository/...` 通过；第 4、5 项待本地 PG 实例可用后补测。
+> **2026-12-17 复查补充**：SQLite 全量 `go test ./...` 通过；DDL 一致性检查通过（69 表）；本机无 Docker，
+> PG 实跑转为 CI 矩阵验证。同时发现以下 5 个阻塞项，需在阶段三收尾前修复（详见"§2.1 阻塞项清单"）。
 
 1. `interview/repository.go` 的 `DATE_ADD` 通过 `dialect.DateAddExpr()` 分发（PG 用 `scheduled_at + make_interval(mins => ...)`）。
 2. `dbtest.go` 的 `SHOW TABLES` / `TRUNCATE` / 建库语句改用 `dialect`，并支持 `RECRUIT_TEST_DRIVER=pgsql`。
@@ -85,6 +87,35 @@
 
 > 建议路径：**PG → 金仓/OpenGauss → 达梦**（复用度递减，成本递增）。
 
+### 2.1 阻塞项清单（2026-12-17 复查）
+
+| # | 级别 | 问题 | 位置 | 影响 | 修复方案 |
+| --- | --- | --- | --- | --- | --- |
+| B1 | Blocker | PG DDL 中 `KEY idx_xxx (...)` 原样保留，PG 不支持表内 `KEY` 语法，DDL 无法执行 | `tools/db/gen_ddl.py:56`、全部 `docs/db/ddl/pg/*.sql` | PG 建表直接失败，CI pgsql 矩阵必然红 | 生成器把 `KEY`/`UNIQUE KEY` 拆为独立 `CREATE [UNIQUE] INDEX ... ON`；`ON UPDATE CURRENT_TIMESTAMP` 丢失需确认应用层全量显式写 `updated_at`（Q1） |
+| B2 | Major | `UNIQUE KEY name (cols)` → `UNIQUE name (cols)`，PG 需 `CONSTRAINT name UNIQUE (cols)` | 同上 | 同上 | 转换时改写为 `CONSTRAINT <name> UNIQUE (<cols>)` |
+| B3 | Major | 一致性检查只比对表/列集合，未覆盖索引、类型、NOT NULL/DEFAULT | `tools/db/check_ddl_consistency.py` | B1 类问题无法被 CI 拦截 | 扩展解析：索引名/列顺序、标准化列类型、默认值；加"PG DDL 可被 pg 解析"的语法校验 |
+| B4 | Major | `tinyint(1) NOT NULL DEFAULT 0` → `smallint(1)`，Go 侧按 `bool`/`int` 读取 | `docs/db/ddl/pg/007_m16.sql:9` 等 | 需确认 `gconv.Bool("0")`→false 正常；JSON 输出若是 `uint` 会跨库不一致 | 生成器将 `tinyint(1)` 映射为 `smallint`（去精度）并记录"0/1 语义"；补 model 层单测 |
+| B5 | Major | 生产迁移入口 `hack/migrate` 默认只读 `docs/db/ddl`（MySQL 目录），无方言判定 | `server/hack/migrate/main.go:296` | PG 环境无法用现有迁移工具建库，只能靠测试 dbtest | 新增 `--driver` 参数按方言选 `ddl/pg`；`schema_migration` 台账建表语句亦需方言化 |
+
+**新增待确认项（需人工拍板，不自行假设）**：
+
+- Q1：`ON UPDATE CURRENT_TIMESTAMP` 在 PG 下用触发器还是纯应用层维护？倾向应用层，但需全量扫描 `UPDATE` 是否都写 `updated_at`。
+- Q2：时间列在 PG 下用 `timestamptz` 还是 `timestamp`？现生成器保留 `datetime`，需映射并核对 `loc=UTC` 是否贯穿。
+- Q3：`json` → `jsonb` 后，模型层是否依赖键顺序/重复键（一般无，需确认 `moderation`/`platform` 的 `json` 使用）。
+- Q4：`DATE(end_at)`、`DATE(created_at)` 在 PG 可用，但返回 `date` 类型，`Trend` 的 `row["d"].String()` 格式（`2026-12-17` vs `... 00:00:00`）需补断言。
+- Q5：`ILIKE` 已统一，但 `ORDER BY` collation 差异会让中英文排序跨库不同，是否接受（一般可接受）。
+
+### 2.2 下一步执行顺序（建议）
+
+1. **修 B1/B2**：改 `gen_ddl.py`，重新生成 `docs/db/ddl/pg/*.sql`，本地用 `pglast`/`psql` 语法校验（无 Docker 时至少静态校验）。
+2. **修 B3**：扩展一致性检查，加入"PG DDL 中不得出现裸 `KEY` / `UNIQUE <name>`"规则，防回归。
+3. **修 B5**：`hack/migrate` 增加 `--driver`，CI pgsql job 用它建库后跑 E2E 冒烟。
+4. **补 B4/Q4 单测**：tinyint 布尔语义、`DATE()` 输出格式。
+5. **跑 CI pgsql 矩阵**：本机无 Docker，依赖 GitHub Actions 实跑；红则按报错逐条修。
+6. **达梦/金仓**：PG 全绿后再启动，复用 `dialect` 接口。
+
+> 依赖关系：第 5 步依赖 1–3；第 6 步依赖第 5 步。
+
 ## 3. 交付与验收
 
 1. **CI 矩阵**：`go test ./...` 分别在 `sqlite` / `mysql` / `pgsql` 三种 `RECRUIT_TEST_DRIVER` 下跑通（84 个包）。
@@ -102,3 +133,58 @@
 
 ---
 *Created: 2026-12-17*
+
+---
+
+## 5. 执行记录（2026-12-17 16:30 更新）
+
+### B1/B2 修复完成
+
+**`tools/db/gen_ddl.py` 重写要点：**
+
+- `INDEX_LINE_RE` 正则支持带引号的索引名（`` `idx_xxx` `` / `"idx_xxx"`）
+- `_convert_create_table_pg`：在 CREATE TABLE 内扫描 `KEY`/`UNIQUE KEY` 行，拆为独立 `CREATE [UNIQUE] INDEX ... ON "table" (...)` 语句，追加在表定义之后
+- `_convert_alter_pg`：`ALTER TABLE ... ADD KEY` / `DROP INDEX` 同样转换；`ADD UNIQUE KEY` → `CREATE UNIQUE INDEX`
+- 类型映射：`bigint unsigned` → `bigint`、`tinyint(1)` → `smallint`、`datetime` → `timestamp`、`json` → `jsonb`
+- `ON UPDATE CURRENT_TIMESTAMP` 被剥离（应用层维护 `updated_at`）
+
+**生成结果验证：**
+
+```
+$ python -I tools/db/gen_ddl.py --target pgsql --out docs/db/ddl/pg
+  001_platform.sql -> docs\db\ddl\pg\001_platform.sql
+  ... (8 files)
+Done.
+
+$ python -I tools/db/check_ddl_consistency.py
+OK. 69 tables consistent between MySQL and PG.
+```
+
+### B3 一致性检查器扩展
+
+**新增规则：**
+
+- 索引名集合一致性：MySQL `KEY idx_xxx` ↔ PG `CREATE INDEX "idx_xxx"`
+- ALTER TABLE 中的 `ADD KEY` / `ADD UNIQUE KEY` 也纳入比对
+- PG DDL 裸 `KEY` / `UNIQUE KEY` 拦截（必须在表外）
+- 列类型标准化后比对（`bigint unsigned` → `bigint` 等等价映射）
+
+### 剩余阻塞项状态
+
+| # | 状态 | 说明 |
+| --- | --- | --- |
+| B1 | ✅ 已修复 | PG DDL `KEY` 拆分逻辑完成 |
+| B2 | ✅ 已修复 | `UNIQUE KEY` → `CONSTRAINT` / `CREATE UNIQUE INDEX` |
+| B3 | ✅ 已完成 | 一致性检查器扩展，CI 可拦截回归 |
+| B4 | ⏳ 待补单测 | `tinyint(1)` 布尔语义、JSON 输出格式 |
+| B5 | ⏳ 待改 migrate | `hack/migrate` 增加 `--driver` 参数 |
+
+### 下一步
+
+1. **跑 CI pgsql 矩阵**：本机无 Docker，依赖 GitHub Actions 实跑验证
+2. **补 B4 单测**：tinyint 布尔语义、`DATE()` 输出格式断言
+3. **修 B5**：`hack/migrate --driver pgsql` 支持生产迁移
+4. **达梦/金仓**：PG 全绿后再启动
+
+---
+*Last updated: 2026-12-17 16:30*
