@@ -99,6 +99,65 @@ func Open(t *testing.T) gdb.DB {
 	return db
 }
 
+// NeedsSchema 报告测试是否需要在连接上自建表结构。
+// sqlite 每个测试一个临时库，必须自建；MySQL / PostgreSQL 由真实 DDL 建好。
+func NeedsSchema() bool { return DriverName() == "sqlite" }
+
+// SyncIdentity 把当前库各表的 identity 序列推进到 MAX(id) 之后。
+//
+// MySQL 的 AUTO_INCREMENT 在显式写入 id 时会把计数器推到 max(id)+1；
+// PostgreSQL 的 identity 序列不会。于是用显式 id 播种夹具后，紧随其后的
+// 自增插入会从 1 开始并撞上主键：
+//
+//	pq: duplicate key value violates unique constraint "agreement_pkey"
+//
+// 凡是用显式 id 播种的用例，播种结束后调用一次即可（sqlite / MySQL 为空操作）。
+func SyncIdentity(t *testing.T, db gdb.DB) {
+	t.Helper()
+	if DriverName() != "pgsql" {
+		return
+	}
+	ctx := context.Background()
+	rows, err := db.GetAll(ctx, `SELECT table_name, column_name FROM information_schema.columns
+		WHERE table_schema = current_schema() AND is_identity = 'YES'
+		ORDER BY table_name, column_name`)
+	if err != nil {
+		t.Fatalf("list identity columns: %v", err)
+	}
+	for _, row := range rows {
+		table := row["table_name"].String()
+		column := row["column_name"].String()
+		// setval(seq, n, false)：下一次 nextval 返回 n，即 MAX(id)+1；空表从 1 开始。
+		stmt := fmt.Sprintf(
+			`SELECT setval(pg_get_serial_sequence(%s, '%s'), COALESCE(MAX(%s), 0) + 1, false) FROM %s`,
+			quoteLiteral(quoteIdent(table, "pgsql")), column, quoteIdent(column, "pgsql"), quoteIdent(table, "pgsql"),
+		)
+		if _, err = db.Exec(ctx, stmt); err != nil {
+			t.Fatalf("sync identity %s.%s: %v", table, column, err)
+		}
+	}
+}
+
+// RenameTable 把表 from 改名为 to，用于「让某张表不可用」的负向用例。
+// MySQL 用 RENAME TABLE，PostgreSQL 用 ALTER TABLE ... RENAME TO。
+func RenameTable(t *testing.T, db gdb.DB, from, to string) {
+	t.Helper()
+	ctx := context.Background()
+	driver := db.GetConfig().Type
+	var stmt string
+	switch driver {
+	case "mysql":
+		stmt = fmt.Sprintf("RENAME TABLE %s TO %s", quoteIdent(from, driver), quoteIdent(to, driver))
+	case "pgsql":
+		stmt = fmt.Sprintf("ALTER TABLE %s RENAME TO %s", quoteIdent(from, driver), quoteIdent(to, driver))
+	default:
+		t.Fatalf("RenameTable not supported on %s", driver)
+	}
+	if _, err := db.Exec(ctx, stmt); err != nil {
+		t.Fatalf("rename %s to %s: %v", from, to, err)
+	}
+}
+
 // ApplySchema 执行测试自带的 sqlite DDL；非 sqlite 模式由真实 DDL 建表，直接跳过。
 func ApplySchema(t *testing.T, db gdb.DB, statements ...string) {
 	t.Helper()
@@ -219,13 +278,21 @@ func schemaName(dir string) string {
 	return "recruit_t_" + hex.EncodeToString(sum[:])[:12]
 }
 
+// ddlSubdir 返回各驱动对应的 DDL 目录（相对 docs/db）。
+// PostgreSQL 目录名是 pg（与 gen_ddl.py / hack/migrate 保持一致）。
+func ddlSubdir(driver string) string {
+	switch driver {
+	case "pgsql":
+		return filepath.Join("ddl", "pg")
+	default:
+		return "ddl"
+	}
+}
+
 func findDDLDir(start string, driver string) (string, error) {
 	dir := start
+	subdir := ddlSubdir(driver)
 	for i := 0; i < 10; i++ {
-		subdir := "ddl"
-		if driver != "mysql" && driver != "sqlite" {
-			subdir = filepath.Join("ddl", driver)
-		}
 		candidate := filepath.Join(dir, "docs", "db", subdir)
 		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
 			return candidate, nil
@@ -236,7 +303,7 @@ func findDDLDir(start string, driver string) (string, error) {
 		}
 		dir = parent
 	}
-	return "", fmt.Errorf("docs/db/ddl not found from %s", start)
+	return "", fmt.Errorf("%s not found from %s", filepath.Join("docs", "db", subdir), start)
 }
 
 // configNode 按驱动构造连接配置。
@@ -379,6 +446,12 @@ func quoteIdent(name, driver string) string {
 	default:
 		return `"` + name + `"`
 	}
+}
+
+// quoteLiteral 把标识符转成 SQL 字符串字面量，供 pg_get_serial_sequence 之类的
+// 文本参数使用（例："agreement" → '"agreement"'）。
+func quoteLiteral(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
 }
 
 func showTablesSQL(driver string) string {

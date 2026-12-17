@@ -286,3 +286,52 @@ $ go test ./...                                  # sqlite 全绿
 ---
 
 *Last updated: 2026-12-17 21:40*
+
+## 8. PG 测试夹具与 identity 序列（2026-12-17 22:30）
+
+修完 7.1–7.3 后，PG 仍有一类失败，且不表现在建表阶段：
+
+```
+POST /admin/v1/agreements → 500 {"code":50001,"msg":"协议写入失败"}
+insert into "agreement"(...) returning "id":
+  pq: duplicate key value violates unique constraint "agreement_pkey"
+```
+
+### 8.1 根因：MySQL 与 PG 的自增推进规则不同
+
+| 行为 | MySQL | PostgreSQL |
+| --- | --- | --- |
+| 显式写 `id = 1..8` | `AUTO_INCREMENT` 计数器推进到 9 | identity 序列**不动**，仍从 1 开始 |
+| 之后第一条自增插入 | 取 9，正常 | 取 1，撞主键 |
+
+测试夹具普遍用显式 id 播种（23 个测试文件、240 处），所以在 PG 下几乎每个模块包
+的"播种后创建"用例都会 500。
+
+### 8.2 修复（`internal/testkit/dbtest`）
+
+| 新增 | 作用 |
+| --- | --- |
+| `SyncIdentity(t, db)` | 把当前 schema 内所有 identity 列按 `setval(seq, MAX(id)+1, false)` 推进到最大值之后；sqlite / MySQL 为空操作 |
+| `NeedsSchema()` | 报告是否需要在连接上自建表（仅 sqlite 为真），替换测试里散落的 `IsMySQL()` 判断 |
+| `RenameTable(t, db, from, to)` | 让表暂时不可用的负向用例：MySQL `RENAME TABLE`、PG `ALTER TABLE ... RENAME TO` |
+
+调用点：各模块 `newEnv` 播种结束后、`testkit.SeedAdminPermission` 末尾（也会显式写
+admin id）、以及 reminder / jobs / company 三个自己建库的包。
+
+同时修掉两处 PG 隐患：`jobs`、`reminder` 原来写的是 `if dbtest.IsMySQL() { return db }`，
+PG 模式下会继续执行 sqlite 建表语句（`AUTOINCREMENT`）直接报错。
+
+### 8.3 生产路径同样需要（待补）
+
+`hack/migrate --seed` 往 PG 导入种子数据时同样不会推进序列，导入后必须执行同样的
+`setval`，否则线上第一个自增写入就会撞主键。计划在 migrate 收尾时补一次（待 CI 全绿后提交）。
+
+### 8.4 本地验证
+
+- `go test`（sqlite 全量 + 目标包）：通过。
+- PGlite（PG 16 WASM）单包验证：夹具播种后可正常自增插入（PGlite 不识别 `search_path`
+  启动参数，仅能验证 DDL 与 identity 语义，隔离性仍由 CI 的真实 PG 覆盖）。
+
+---
+
+*Last updated: 2026-12-17 22:30*

@@ -3,7 +3,6 @@
 
 用法：
     python tools/db/gen_ddl.py --target pgsql --out docs/db/ddl/pg
-    python tools/db/gen_ddl.py --target sqlite --out docs/db/ddl/sqlite
 
 约束：
   - 以 MySQL 文件为唯一事实源；转换后需跑一致性测试。
@@ -39,20 +38,6 @@ TYPE_MAP_PG: list[tuple[str, str]] = [
     (r"\bmediumtext\b", "text"),
 ]
 
-TYPE_MAP_SQLITE: list[tuple[str, str]] = [
-    (r"\bbigint\s*(?:\s+unsigned)?\b", "INTEGER"),
-    (r"\bint\s*(?:\s+unsigned)?\b", "INTEGER"),
-    (r"\bsmallint\b", "INTEGER"),
-    (r"\btinyint\b", "INTEGER"),
-    (r"\blongtext\b", "TEXT"),
-    (r"\bmediumtext\b", "TEXT"),
-    (r"\bvarchar\((\d+)\)\b", r"TEXT"),
-    (r"\bjson\b", "TEXT"),
-    (r"\bdecimal\b.*", "REAL"),
-    (r"\bdate\b", "TEXT"),
-    (r"\bdatetime\b", "TEXT"),
-    (r"\btimestamp\b", "TEXT"),
-]
 
 # ---------- 通用清理规则 ----------
 STRIP_RULES = [
@@ -67,10 +52,11 @@ STRIP_RULES = [
 
 # ---------- MySQL 函数 → PG 等价改写（用于 UPDATE 类数据修复语句） ----------
 MYSQL_FUNC_PG: list[tuple[str, str]] = [
-    # SUBSTRING_INDEX(s, sep, n) 在 n>0 时等价于 split_part(s, sep, n)
+    # SUBSTRING_INDEX(s, sep, n) 在 n>0 时等价于 split_part(s, sep, n)。
+    # MySQL 会隐式把首参转成字符串，PG 必须显式 CAST，否则整型列直接报函数不存在。
     (
         r"\bSUBSTRING_INDEX\s*\(\s*([^,]+?)\s*,\s*('[^']*')\s*,\s*(\d+)\s*\)",
-        r"split_part(\1, \2, \3)",
+        r"split_part(CAST(\1 AS text), \2, \3)",
     ),
     (r"\bCAST\s*\((.+?)\s+AS\s+UNSIGNED\s*\)", r"CAST(\1 AS integer)"),
     (r"\bIFNULL\s*\(", "COALESCE("),
@@ -241,67 +227,6 @@ def _convert_create_table_pg(block: str, state: _State) -> str:
     return out
 
 
-def _convert_create_table_sqlite(block: str, state: _State) -> str:
-    body = block.replace("`", '"')
-    body = re.sub(r"\bAUTO_INCREMENT\b", "AUTOINCREMENT", body, flags=re.IGNORECASE)
-    body = _apply_type_map(body, TYPE_MAP_SQLITE)
-    body = _strip_common(body)
-    # SQLite 同样不接受表内 KEY 定义，拆出为独立 CREATE INDEX。
-    head_end = body.index("(")
-    head = body[:head_end]
-    rest = body[head_end + 1:]
-    depth = 1
-    in_str = False
-    tail_start = -1
-    i = 0
-    while i < len(rest):
-        ch = rest[i]
-        if in_str:
-            if ch == "'":
-                if i + 1 < len(rest) and rest[i + 1] == "'":
-                    i += 2
-                    continue
-                in_str = False
-        elif ch == "'":
-            in_str = True
-        elif ch == "(":
-            depth += 1
-        elif ch == ")":
-            depth -= 1
-            if depth == 0:
-                tail_start = i
-                break
-        i += 1
-    if tail_start < 0:
-        return body
-
-    table = (AUTO_INC_RE.search(block).group("table") if AUTO_INC_RE.search(block) else "")
-    inner = rest[:tail_start]
-    constraints: list[str] = []
-    for line in inner.split("\n"):
-        stripped = line.strip()
-        if not stripped or stripped.startswith("--"):
-            constraints.append(line)
-            continue
-        m_idx = INDEX_LINE_RE.match(stripped)
-        if m_idx:
-            name = m_idx.group("qname") or m_idx.group("sname") or m_idx.group("name")
-            cols = _split_cols(m_idx.group("cols"))
-            kind = m_idx.group("kind").upper()
-            cols_quoted = ", ".join(f'"{c}"' for c in cols.split(", "))
-            unique = "UNIQUE " if "UNIQUE" in kind else ""
-            state.add(table, f'CREATE {unique}INDEX "{name}" ON "{table}" ({cols_quoted});')
-            continue
-        constraints.append(line)
-    while constraints:
-        if constraints[-1].strip() == "" or constraints[-1].strip().startswith("--"):
-            constraints.pop()
-            continue
-        constraints[-1] = re.sub(r",\s*$", "", constraints[-1])
-        break
-    return f"{head}({chr(10).join(constraints)}\n);"
-
-
 def _convert_alter_pg(stmt: str, state: _State) -> str:
     """ALTER TABLE：ADD KEY/INDEX 拆为 CREATE INDEX；DROP INDEX 拆为 DROP INDEX。"""
     m = re.search(r"^ALTER\s+TABLE\s+`?(?P<table>\w+)`?\s+(?P<actions>.*)$", stmt, re.IGNORECASE | re.DOTALL)
@@ -464,39 +389,8 @@ def convert_mysql_file_to_pg(raw: str) -> str:
     return "\n\n".join(part for part in out if part.strip()) + "\n"
 
 
-def convert_mysql_file_to_sqlite(raw: str) -> str:
-    state = _State()
-    out: list[str] = []
-    header: list[str] = []
-    for line in raw.split("\n"):
-        if line.strip().startswith("--") or not line.strip():
-            header.append(line)
-        else:
-            break
-    header_text = "\n".join(header).rstrip()
-    if header_text:
-        out.append(header_text)
-    for stmt in _iter_statements(raw):
-        s = stmt.strip()
-        if not s:
-            continue
-        if re.match(r"^CREATE\s+TABLE\b", s, re.IGNORECASE):
-            out.append(_convert_create_table_sqlite(s, state))
-        else:
-            s = s.replace("`", '"')
-            s = _apply_type_map(s, TYPE_MAP_SQLITE)
-            s = _strip_common(s)
-            out.append(s)
-    if state.indexes:
-        out.append("")
-        for table, stmts in state.indexes.items():
-            out.extend(stmts)
-    return "\n\n".join(part for part in out if part.strip()) + "\n"
-
-
 CONVERTERS = {
     "pgsql": convert_mysql_file_to_pg,
-    "sqlite": convert_mysql_file_to_sqlite,
 }
 
 
