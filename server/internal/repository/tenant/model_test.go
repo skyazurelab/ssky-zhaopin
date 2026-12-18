@@ -4,6 +4,7 @@ import (
 	"context"
 	"recruit/server/internal/testkit/dbtest"
 	"testing"
+	"time"
 
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
@@ -146,3 +147,132 @@ func TestReadWithoutTenantContextIsEmpty(t *testing.T) {
 		t.Fatalf("read without tenant context should be empty, got %d", got)
 	}
 }
+
+// injectUpdatedAt 单元测试：通过实际数据库写入验证 helper 行为。
+func TestInjectUpdatedAtExplicitPreserved(t *testing.T) {
+	db := setup(t)
+	ctx := tenantCtx(1, "test")
+	dbtest.ApplySchema(t, db, `CREATE TABLE job_updatedat_test (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		tenant_id INTEGER NOT NULL DEFAULT 0,
+		title TEXT NOT NULL,
+		updated_at TEXT
+	)`)
+
+	explicitTime := "2024-06-15 10:30:00"
+	id, err := tenantrepo.Create(ctx, "job_updatedat_test", g.Map{"title": "original"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	data := g.Map{"title": "modified", "updated_at": explicitTime}
+	_, err = tenantrepo.Update(ctx, "job_updatedat_test", data, "id", id)
+	if err != nil {
+		t.Fatalf("update: %v", err)
+	}
+
+	var row struct {
+		Title     string `orm:"title"`
+		UpdatedAt string `orm:"updated_at"`
+	}
+	err = tenantrepo.ModelWithoutScope(ctx, "job_updatedat_test").Where("id", id).Scan(&row)
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	if row.UpdatedAt != explicitTime {
+		t.Fatalf("explicit updated_at changed from %q to %q", explicitTime, row.UpdatedAt)
+	}
+}
+
+func TestInjectUpdatedAtMissingFilled(t *testing.T) {
+	db := setup(t)
+	ctx := tenantCtx(1, "test")
+	dbtest.ApplySchema(t, db, `CREATE TABLE job_updatedat_fill_test (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		tenant_id INTEGER NOT NULL DEFAULT 0,
+		title TEXT NOT NULL,
+		updated_at TEXT
+	)`)
+
+	id, err := tenantrepo.Create(ctx, "job_updatedat_fill_test", g.Map{"title": "original"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	time.Sleep(time.Second) // 确保注入的时间晚于创建时间
+	data := g.Map{"title": "modified"}
+	_, err = tenantrepo.Update(ctx, "job_updatedat_fill_test", data, "id", id)
+	if err != nil {
+		t.Fatalf("update: %v", err)
+	}
+
+	var row struct {
+		Title     string `orm:"title"`
+		UpdatedAt string `orm:"updated_at"`
+	}
+	err = tenantrepo.ModelWithoutScope(ctx, "job_updatedat_fill_test").Where("id", id).Scan(&row)
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	if row.UpdatedAt == "" {
+		t.Fatal("updated_at was not injected")
+	}
+	if row.UpdatedAt <= "2024-01-01" {
+		t.Fatalf("injected updated_at %q looks like default value", row.UpdatedAt)
+	}
+}
+
+// 补 updated_at 不得改变 Where 条件与 RowsAffected 语义：
+// 条件不再匹配时仍返回 0 行（状态机/并发 409 判定依赖此法）。
+func TestUpdateInjectionKeepsWhereSemantics(t *testing.T) {
+	db := setup(t)
+	ctx := tenantCtx(1, "test")
+	dbtest.ApplySchema(t, db, `CREATE TABLE job_where_test (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		tenant_id INTEGER NOT NULL DEFAULT 0,
+		status TEXT NOT NULL DEFAULT 'active',
+		updated_at TEXT
+	)`)
+
+	id, err := tenantrepo.Create(ctx, "job_where_test", g.Map{"status": "active"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	affected, err := tenantrepo.Model(ctx, "job_where_test").Unscoped().
+		Data(g.Map{"status": "disabled"}).
+		Where("id", id).
+		Where("status", "active").
+		UpdateAndGetAffected()
+	if err != nil {
+		t.Fatalf("first update: %v", err)
+	}
+	if affected != 1 {
+		t.Fatalf("first conditional update affected %d, want 1", affected)
+	}
+
+	// 再次以旧状态为条件应命中 0 行：条件原样保留，未被 updated_at 影响。
+	affected, err = tenantrepo.Model(ctx, "job_where_test").Unscoped().
+		Data(g.Map{"status": "disabled"}).
+		Where("id", id).
+		Where("status", "active").
+		UpdateAndGetAffected()
+	if err != nil {
+		t.Fatalf("second update: %v", err)
+	}
+	if affected != 0 {
+		t.Fatalf("repeat conditional update affected %d, want 0", affected)
+	}
+
+	// 跨租户更新同样为 0 行。
+	otherCtx := tenantCtx(2, "other")
+	affected, err = tenantrepo.Update(otherCtx, "job_where_test", g.Map{"status": "hacked"}, "id", id)
+	if err != nil {
+		t.Fatalf("cross-tenant update: %v", err)
+	}
+	if affected != 0 {
+		t.Fatalf("cross-tenant update affected %d, want 0", affected)
+	}
+}
+
+const dbTimeLayout = "2006-01-02 15:04:05"
