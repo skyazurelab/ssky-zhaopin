@@ -21,6 +21,10 @@ import re
 import sys
 from pathlib import Path
 
+# Windows 控制台默认不是 UTF-8；固定输出编码，避免中文差异信息打印时抛 UnicodeEncodeError。
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
 ROOT = Path(__file__).resolve().parents[2]
 MYSQL_DIR = ROOT / "docs" / "db" / "ddl"
 PG_DIR = ROOT / "docs" / "db" / "ddl" / "pg"

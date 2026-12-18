@@ -323,20 +323,21 @@ def _convert_statement_pg(stmt: str, state: _State) -> str:
 
 
 def _iter_statements(raw: str) -> list[str]:
-    """按 ; 拆分 SQL 语句，跳过 -- 行注释。"""
+    """按 ; 拆分 SQL 语句，跳过 -- / # 行注释与 /* */ 块注释中的分号。"""
     stmts: list[str] = []
     buf: list[str] = []
     in_str = False
+    in_block = False
     for line in raw.split("\n"):
         stripped = line.strip()
-        if not stripped or stripped.startswith("--"):
+        if not in_str and not in_block and (not stripped or stripped.startswith("--")):
             if buf:
                 buf.append(line)
             continue
         buf.append(line)
-        # 判断本行是否结束（考虑字符串内的分号）
-        in_str = _quotes_open(stripped, in_str)
-        if not in_str and stripped.endswith(";"):
+        # 判断本行是否结束（考虑字符串与块注释内的分号）
+        in_str, in_block = _scan_state(line, in_str, in_block)
+        if not in_str and not in_block and stripped.endswith(";"):
             stmts.append("\n".join(buf).rstrip().rstrip(";"))
             buf = []
     if "".join(buf).strip():
@@ -344,18 +345,50 @@ def _iter_statements(raw: str) -> list[str]:
     return stmts
 
 
-def _quotes_open(line: str, in_str: bool) -> bool:
-    """统计单引号（'' 视为转义），返回行尾是否仍在字符串内。"""
+def _scan_state(line: str, in_str: bool, in_block: bool) -> tuple[bool, bool]:
+    """扫描一行，返回行尾是否仍在字符串 / 块注释内。
+
+    规则与 MySQL 默认一致：单引号字符串内支持 \\' 与 '' 转义；
+    -- 与 # 从行内任意位置开始行注释；/* */ 可跨行。
+    """
     i = 0
     while i < len(line):
-        if line[i] != "'":
+        c = line[i]
+        if in_block:
+            if c == "*" and i + 1 < len(line) and line[i + 1] == "/":
+                in_block = False
+                i += 2
+            else:
+                i += 1
+            continue
+        if in_str:
+            if c == "\\" and i + 1 < len(line):
+                i += 2
+                continue
+            if c == "'" and i + 1 < len(line) and line[i + 1] == "'":
+                i += 2
+                continue
+            if c == "'":
+                in_str = False
             i += 1
             continue
-        if in_str and i + 1 < len(line) and line[i + 1] == "'":
+        if c == "-" and i + 1 < len(line) and line[i + 1] == "-":
+            break
+        if c == "#":
+            break
+        if c == "/" and i + 1 < len(line) and line[i + 1] == "*":
+            in_block = True
             i += 2
             continue
-        in_str = not in_str
+        if c == "'":
+            in_str = True
         i += 1
+    return in_str, in_block
+
+
+def _quotes_open(line: str, in_str: bool) -> bool:
+    """统计单引号（\\' 与 '' 视为转义），返回行尾是否仍在字符串内。"""
+    in_str, _ = _scan_state(line, in_str, False)
     return in_str
 
 

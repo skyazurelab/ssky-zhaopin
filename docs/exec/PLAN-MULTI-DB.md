@@ -321,10 +321,14 @@ admin id）、以及 reminder / jobs / company 三个自己建库的包。
 同时修掉两处 PG 隐患：`jobs`、`reminder` 原来写的是 `if dbtest.IsMySQL() { return db }`，
 PG 模式下会继续执行 sqlite 建表语句（`AUTOINCREMENT`）直接报错。
 
-### 8.3 生产路径同样需要（待补）
+### 8.3 生产路径同样需要（已完成）
 
 `hack/migrate --seed` 往 PG 导入种子数据时同样不会推进序列，导入后必须执行同样的
-`setval`，否则线上第一个自增写入就会撞主键。计划在 migrate 收尾时补一次（待 CI 全绿后提交）。
+`setval`，否则线上第一个自增写入就会撞主键。
+
+实现见 §9.3：迁移/播种结束后由 `hack/migrate` 调用 `dbcfg.SyncIdentity`；该 helper
+同时被 `dbtest.SyncIdentity` 复用，SQL 生成与标识符引用只有一份实现。所有 identity 列
+合并进单个 `DO $$ ... $$` 块执行（原有 dbtest 实现是每列一次往返，约 67 次）。
 
 ### 8.4 本地验证
 
@@ -394,6 +398,79 @@ DDL consistency     success
 至此阶段三（运行时方言适配）的阻塞项 B1–B5 与后续发现的 identity / 保留字问题全部关闭，
 可以进入阶段四（金仓 / OpenGauss / 达梦）。仍待人工确认的 Q1–Q5 不影响本阶段结论。
 
+## 10. Q1 现状摸查：UPDATE 是否显式写 updated_at（2026-12-18）
+
+> 本节只记录现状，供人工决策；未为此批量修改业务代码。
+
+### 10.1 口径
+
+- 范围：`server/internal` 下非测试 Go 代码。
+- 计数单位：实际发出 UPDATE 的执行点——gdb `Model(...).Update()`（含链式写法）
+  以及唯一一处手写 `UPDATE` SQL；服务层仅转发请求的 `svc.Update` 不计。
+- 判定：该 UPDATE 的 data 映射是否包含 `updated_at`。公共包装函数（如
+  `tenantrepo.Update(ctx, table, data, ...)`、`platform.UpdateTenant`）按其调用点下钻：
+  包装函数自身不注入时，以调用方是否写入为准。
+
+### 10.2 汇总
+
+| 项 | 数量 |
+| --- | ---: |
+| UPDATE 执行点总数 | 60（gdb 59 + 手写 SQL 1） |
+| 显式写 `updated_at` | 35 |
+| 依赖 MySQL `ON UPDATE CURRENT_TIMESTAMP` | 25 |
+
+25 处中有 7 处是平台侧通用 update 包装，被 14 条业务调用路径共享（下表标 `*`）；
+按业务路径计，缺失 `updated_at` 的路径共 32 条。
+
+### 10.3 依赖 `ON UPDATE` 的 25 处执行点
+
+| 文件:行 | 更新对象 | 说明 |
+| --- | --- | --- |
+| `repository/jobseeker/repository.go:245` | `user` | 后台改求职者账号状态 |
+| `repository/order/repository.go:475` | `company_package_order` | 取消订阅 |
+| `repository/order/repository.go:624` | `payment_order` | `GrantPackage` 标记 `biz_synced_at` |
+| `repository/order/repository.go:762` | `job` | `RedeemBoostCredit` 写 `is_top/topped_until` |
+| `repository/order/repository.go:794` | `payment_order` | `GrantBoost` 标记 `biz_synced_at` |
+| `repository/order/repository.go:825` | `job_top_order` | 置顶单生效 |
+| `repository/order/repository.go:831` | `job` | 置顶生效 |
+| `repository/order/repository.go:1098` | `payment_order` | 支付成功状态迁移 |
+| `repository/order/repository.go:1114` | `payment_order` | 记录支付回调报文 |
+| `repository/order/repository.go:1124` | `job_top_order` | 关闭待生效置顶单 |
+| `repository/platform/lifecycle.go:83` | `tenant` | 租户生命周期推进 |
+| `repository/platform/lifecycle.go:172` | `tenant_subscription` | 同步订阅状态 |
+| `repository/platform/repository.go:151` `*` | `tenant` | `UpdateTenant`，6 条调用路径均未写 |
+| `repository/platform/repository.go:280` `*` | `tenant_domain` | `UpdateDomain`，2 条路径均未写 |
+| `repository/platform/repository.go:301` | `tenant_domain` | 清除主域名标记 |
+| `repository/platform/repository.go:310` | `tenant_domain` | 设置主域名标记 |
+| `repository/platform/repository.go:378` `*` | `package` | `UpdatePackage`，1 条路径未写 |
+| `repository/platform/repository.go:453` `*` | `tenant_quota` | `UpdateQuota`，1 条路径未写 |
+| `repository/platform/repository.go:465` | `tenant_quota` | 回写实时用量 |
+| `repository/platform/repository.go:519` `*` | `tenant_subscription` | `UpdateSubscription`，1 条路径未写 |
+| `repository/platform/repository.go:596` `*` | `tenant_wechat` | `UpsertWechat` 更新分支，2 条路径未写 |
+| `repository/platform/repository.go:741` `*` | `platform_impersonation_log` | `UpdateImpersonation`：吊销路径未写；消费票据路径显式写 |
+| `repository/platform/repository.go:751` | `platform_impersonation_log` | 过期票据置 expired |
+| `repository/platform/repository.go:883` | `tenant` | `GrantSubscriptionBundle` 更新有效期 |
+| `repository/platform/repository.go:908` | `tenant_quota` | `GrantSubscriptionBundle` 重置上限 |
+
+### 10.4 需要留意的「靠调用方自觉」包装
+
+以下包装自身不写 `updated_at`，当前所有调用方都显式写入，因此暂未列入上表，
+但后续新增调用点容易遗漏：`company.Update` / `UpdateMember` / `EnableMemberWithQuota`、
+`jobpost.Update` / `UpdateWithQuota`、`resume.Update`、`auth.UpdateUser` /
+`UpdateResume`，以及 `tenant.Update` 这个最终落到 gdb 的通用入口。
+
+### 10.5 影响与待决策项
+
+PG DDL 由生成器移除 `ON UPDATE CURRENT_TIMESTAMP`，上述 25 处 UPDATE 在 PG 下不会推进
+`updated_at`（列默认值只在 INSERT 时生效）。可选处理方式：
+
+1. 在列出的执行点/调用点补 `updated_at`（与 MySQL 下 `ON UPDATE` 的取值一致）；
+2. 为 PG 生成 `BEFORE UPDATE` 触发器（DDL 侧统一维护，需同步改生成器与一致性检查）；
+3. 接受这些路径的 `updated_at` 不更新（仅当确认它们不参与排序/增量同步）。
+
+建议优先处理平台租户/配额/订阅与订单支付链路（表格前半部分），它们可能被后台按
+`updated_at` 排序或用于运营排查。最终取舍由人工确认后再改业务代码。
+
 ---
 
-*Last updated: 2026-12-18 10:05*
+*Last updated: 2026-12-18 12:00*
