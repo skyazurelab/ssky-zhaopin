@@ -380,6 +380,20 @@ ok  recruit/server/internal/dbcfg
 ok  recruit/server/hack/migrate
 ```
 
+### 9.5 CI 结果（`5e8d2a7`，PR #1）
+
+四个矩阵全部通过，PG 从 294 条失败清零：
+
+```
+Test (SQLite)       success
+Test (MySQL)        success
+Test (PostgreSQL)   success
+DDL consistency     success
+```
+
+至此阶段三（运行时方言适配）的阻塞项 B1–B5 与后续发现的 identity / 保留字问题全部关闭，
+可以进入阶段四（金仓 / OpenGauss / 达梦）。仍待人工确认的 Q1–Q5 不影响本阶段结论。
+
 ---
 
-*Last updated: 2026-12-18 09:30*
+*Last updated: 2026-12-18 10:05*
