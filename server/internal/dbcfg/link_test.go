@@ -45,6 +45,48 @@ func TestNormalizeLink(t *testing.T) {
 			link:   "",
 			want:   "",
 		},
+		{
+			name:   "single-quoted password with spaces",
+			driver: "pgsql",
+			link:   "pgsql:host=127.0.0.1 user=u password='p a ss' dbname=recruit",
+			want:   "pgsql:u:p a ss@tcp(127.0.0.1)/recruit",
+		},
+		{
+			name:   "double-quoted password with spaces and equals",
+			driver: "pgsql",
+			link:   `pgsql:host=h user=u password="a=b c" dbname=db`,
+			want:   "pgsql:u:a=b c@tcp(h)/db",
+		},
+		{
+			name:   "missing dbname keeps link without trailing slash",
+			driver: "pgsql",
+			link:   "pgsql:host=db.local port=5432 user=u password=p",
+			want:   "pgsql:u:p@tcp(db.local:5432)",
+		},
+		{
+			name:   "multiple spaces between fields",
+			driver: "pgsql",
+			link:   "pgsql:host=127.0.0.1   port=5432    user=u   dbname=recruit_test",
+			want:   "pgsql:u:@tcp(127.0.0.1:5432)/recruit_test",
+		},
+		{
+			name:   "unquoted value containing equals",
+			driver: "pgsql",
+			link:   "pgsql:host=h user=u password=a=b dbname=db sslmode=disable",
+			want:   "pgsql:u:a=b@tcp(h)/db?sslmode=disable",
+		},
+		{
+			name:   "escaped quote inside quoted value",
+			driver: "pgsql",
+			link:   `pgsql:host=h user=u password='a\'b' dbname=db`,
+			want:   "pgsql:u:a'b@tcp(h)/db",
+		},
+		{
+			name:   "gdb link with equals in password untouched",
+			driver: "pgsql",
+			link:   "pgsql:u:p=ss@tcp(h:5432)/db",
+			want:   "pgsql:u:p=ss@tcp(h:5432)/db",
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
