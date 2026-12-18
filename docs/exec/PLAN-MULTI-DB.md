@@ -335,3 +335,51 @@ PG 模式下会继续执行 sqlite 建表语句（`AUTOINCREMENT`）直接报错
 ---
 
 *Last updated: 2026-12-17 22:30*
+
+## 9. PG 第二轮：保留字与方言引用（2026-12-18 09:30）
+
+identity 修好后 PG 矩阵从 294 条失败降到 13 条，全部集中在 `jobseeker` 与 `resume`
+两个包的"求职者列表 / 人才库"查询，日志里能直接拿到 SQL：
+
+```
+ERROR: syntax error at or near "." at character 12
+STATEMENT: SELECT user.id,user.mobile,... FROM "user" LEFT JOIN (...) lr ON ...
+
+ERROR: syntax error at or near "`" at character 90
+STATEMENT: ... user_id NOT IN (SELECT id FROM `user` WHERE tenant_id = $2 ...)
+```
+
+### 9.1 根因
+
+1. **`user` 是 PostgreSQL 保留字**。`Fields("user.id", ...)` 里以字符串传入的字段
+   不会经过 gdb 的 `QuoteString`，原样拼进 SQL；PG 下 `user.id` 直接语法错误
+   （MySQL 只把 `user` 当普通标识符，所以一直没暴露）。
+2. **手写 SQL 片段用了 MySQL 反引号**（`resume` 的人才库可见性子查询）。
+3. `SUM(user.status = 'active')` 只有 MySQL 认，PG 的布尔值不能 `SUM`。
+
+### 9.2 修复
+
+| 位置 | 改动 |
+| --- | --- |
+| `repository/jobseeker` | `Fields("user.x")` → `FieldsPrefix("user", ...)`（gdb 按方言加引号）；JOIN 条件与 `Like()` 片段改用 `dialect.Quote("user")`；`Where("status")`/`Where("id")` 交给 gdb 自动加表前缀 |
+| `repository/resume` | 子查询里的 `` `user` `` → `dialect.Quote("user")` |
+| `repository/jobseeker` 汇总 | `SUM(...)` → `SUM(CASE WHEN ... THEN 1 ELSE 0 END)` |
+
+### 9.3 生产路径补齐
+
+- `internal/dbcfg`：把 DSN 归一化（libpq 关键字式 → gdb link）从 `dbtest` 提到公共包，
+  `hack/migrate --dsn "pgsql:host=..."` 现在能直接用（此前会报 invalid link）。
+- `hack/migrate`：迁移/播种结束后对 PG 执行一次 `setval`（同 §8.3），输出同步的序列数。
+
+### 9.4 验证
+
+```
+$ go test ./...                       # sqlite 全量通过
+$ go test ./internal/dbcfg/... ./hack/migrate/...
+ok  recruit/server/internal/dbcfg
+ok  recruit/server/hack/migrate
+```
+
+---
+
+*Last updated: 2026-12-18 09:30*

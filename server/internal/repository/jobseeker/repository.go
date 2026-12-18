@@ -20,6 +20,10 @@ import (
 
 const timeLayout = "2006-01-02 15:04:05"
 
+// userTable 是账号表名。user 在 PostgreSQL 是保留字，所有拼接进 SQL 的引用
+// 都必须按方言加引号（MySQL `user`、PG "user"），否则 PG 直接语法错误。
+const userTable = "user"
+
 // Filter 是求职者列表查询条件。
 type Filter struct {
 	Keyword   string
@@ -93,10 +97,11 @@ func applyFilters(m *gdb.Model, f Filter) *gdb.Model {
 	if f.Keyword != "" {
 		keyword := "%" + escapeLike(f.Keyword) + "%"
 		d := dialect.ForDB(tenantrepo.DB())
-		m = m.Where("("+d.Like("user.mobile")+" OR "+d.Like("user.nickname")+" OR "+d.Like("user.email")+")", keyword, keyword, keyword)
+		quoted := d.Quote(userTable)
+		m = m.Where("("+d.Like(quoted+".mobile")+" OR "+d.Like(quoted+".nickname")+" OR "+d.Like(quoted+".email")+")", keyword, keyword, keyword)
 	}
 	if f.Status != "" {
-		m = m.Where("user.status", f.Status)
+		m = m.Where("status", f.Status)
 	}
 	if f.HasResume != nil {
 		if *f.HasResume {
@@ -110,11 +115,14 @@ func applyFilters(m *gdb.Model, f Filter) *gdb.Model {
 
 // baseQuery 返回带 SELECT 字段的查询（用于 Scan）。
 func baseQuery(ctx context.Context, f Filter) *gdb.Model {
-	m := tenantrepo.Model(ctx, "user").Unscoped().
-		LeftJoin(defaultResumeSQL(f.TenantID)+" lr", "lr.user_id = user.id").
+	d := dialect.ForDB(tenantrepo.DB())
+	m := tenantrepo.Model(ctx, userTable).Unscoped().
+		LeftJoin(defaultResumeSQL(f.TenantID)+" lr", "lr.user_id = "+d.Quote(userTable)+".id").
+		FieldsPrefix(userTable,
+			"id", "mobile", "nickname", "avatar", "gender",
+			"status", "email", "last_login_at", "created_at",
+		).
 		Fields(
-			"user.id", "user.mobile", "user.nickname", "user.avatar", "user.gender",
-			"user.status", "user.email", "user.last_login_at", "user.created_at",
 			"lr.resume_id", "lr.resume_title", "lr.education_level", "lr.work_years",
 			"lr.job_status", "lr.expect_city_code", "lr.resume_status", "lr.resume_updated_at",
 		)
@@ -123,8 +131,9 @@ func baseQuery(ctx context.Context, f Filter) *gdb.Model {
 
 // countQuery 返回不带 SELECT 字段的查询（用于 Count）。
 func countQuery(ctx context.Context, f Filter) *gdb.Model {
-	m := tenantrepo.Model(ctx, "user").Unscoped().
-		LeftJoin(defaultResumeSQL(f.TenantID)+" lr", "lr.user_id = user.id")
+	d := dialect.ForDB(tenantrepo.DB())
+	m := tenantrepo.Model(ctx, userTable).Unscoped().
+		LeftJoin(defaultResumeSQL(f.TenantID)+" lr", "lr.user_id = "+d.Quote(userTable)+".id")
 	return applyFilters(m, f)
 }
 
@@ -138,7 +147,7 @@ func List(ctx context.Context, f Filter) ([]Row, int, Counts, error) {
 	rows := make([]Row, 0)
 	if total > 0 {
 		if err = baseQuery(ctx, f).
-			OrderDesc("user.id").
+			OrderDesc("id").
 			Page(f.Page, f.PageSize).
 			Scan(&rows); err != nil {
 			return nil, 0, Counts{}, err
@@ -156,9 +165,12 @@ func List(ctx context.Context, f Filter) ([]Row, int, Counts, error) {
 // 口径与列表筛选保持一致，顶部卡片不会出现 total 与 counts.total 打架。
 func counts(ctx context.Context, f Filter) (Counts, error) {
 	var out Counts
+	// SUM(condition) 只有 MySQL 认；PG 的布尔值不能 SUM，统一用 CASE 表达式。
+	d := dialect.ForDB(tenantrepo.DB())
+	quoted := d.Quote(userTable)
 	col := countQuery(ctx, f).Fields("COUNT(*) AS total",
-		"SUM(user.status = 'active') AS active",
-		"SUM(user.status = 'disabled') AS disabled")
+		"SUM(CASE WHEN "+quoted+".status = 'active' THEN 1 ELSE 0 END) AS active",
+		"SUM(CASE WHEN "+quoted+".status = 'disabled' THEN 1 ELSE 0 END) AS disabled")
 	one, err := col.One()
 	if err != nil {
 		return out, err
@@ -192,15 +204,18 @@ func counts(ctx context.Context, f Filter) (Counts, error) {
 // Get 返回单个求职者（账号 + 默认简历）。
 func Get(ctx context.Context, id int64) (*Row, error) {
 	var row Row
-	err := tenantrepo.Model(ctx, "user").Unscoped().
-		LeftJoin(defaultResumeSQL(0)+" lr", "lr.user_id = user.id").
+	d := dialect.ForDB(tenantrepo.DB())
+	err := tenantrepo.Model(ctx, userTable).Unscoped().
+		LeftJoin(defaultResumeSQL(0)+" lr", "lr.user_id = "+d.Quote(userTable)+".id").
+		FieldsPrefix(userTable,
+			"id", "mobile", "nickname", "avatar", "gender",
+			"status", "email", "last_login_at", "created_at",
+		).
 		Fields(
-			"user.id", "user.mobile", "user.nickname", "user.avatar", "user.gender",
-			"user.status", "user.email", "user.last_login_at", "user.created_at",
 			"lr.resume_id", "lr.resume_title", "lr.education_level", "lr.work_years",
 			"lr.job_status", "lr.expect_city_code", "lr.resume_status", "lr.resume_updated_at",
 		).
-		Where("user.id", id).
+		Where("id", id).
 		Scan(&row)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

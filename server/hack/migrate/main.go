@@ -36,6 +36,8 @@ import (
 	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
+
+	"recruit/server/internal/dbcfg"
 )
 
 const (
@@ -174,7 +176,39 @@ func main() {
 			fatal(err)
 		}
 	}
+	// PG 的 identity 序列不会因为显式 id 插入而推进（MySQL 的 AUTO_INCREMENT 会），
+	// 种子数据导入后必须补一次 setval，否则线上第一条自增写入就撞主键。
+	if normalizeDriver(driver) == "pgsql" {
+		synced, syncErr := syncIdentities(ctx, db)
+		if syncErr != nil {
+			fatal(syncErr)
+		}
+		fmt.Printf("identity sequences synced: %d\n", synced)
+	}
 	fmt.Printf("migration done: applied=%d skipped=%d drift=0\n", len(state.Pending), len(state.Applied))
+}
+
+// syncIdentities 把当前 schema 内所有 identity 序列推进到 MAX(id) 之后，
+// 返回处理的列数。空表把下一次 nextval 设为 1。
+func syncIdentities(ctx context.Context, db gdb.DB) (int, error) {
+	rows, err := db.GetAll(ctx, `SELECT table_name, column_name FROM information_schema.columns
+		WHERE table_schema = current_schema() AND is_identity = 'YES'
+		ORDER BY table_name, column_name`)
+	if err != nil {
+		return 0, fmt.Errorf("list identity columns: %w", err)
+	}
+	for _, row := range rows {
+		table := row["table_name"].String()
+		column := row["column_name"].String()
+		stmt := fmt.Sprintf(
+			"SELECT setval(pg_get_serial_sequence('\"%s\"', '%s'), COALESCE(MAX(\"%s\"), 0) + 1, false) FROM \"%s\"",
+			table, column, column, table,
+		)
+		if _, err = db.Exec(ctx, stmt); err != nil {
+			return 0, fmt.Errorf("sync identity %s.%s: %w", table, column, err)
+		}
+	}
+	return len(rows), nil
 }
 
 func buildPlan(ddlDir, seedDir string) ([]migration, error) {
@@ -402,7 +436,8 @@ func openDB(dsn, driver string) (gdb.DB, error) {
 	if dsn == "" {
 		return g.DB(), nil
 	}
-	node := gdb.ConfigNode{Link: dsn, Type: driver}
+	// --dsn 允许 libpq 关键字式（pgsql:host=... dbname=...），gdb 只认 link 格式。
+	node := gdb.ConfigNode{Link: dbcfg.NormalizeLink(driver, dsn), Type: driver}
 	return gdb.New(node)
 }
 

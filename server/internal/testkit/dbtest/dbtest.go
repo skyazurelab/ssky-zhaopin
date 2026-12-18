@@ -5,7 +5,7 @@
 // 执行 docs/db/ddl 下的真实 MySQL DDL。
 // 设置 RECRUIT_TEST_DRIVER=pgsql（或 postgres / kingbase / opengauss）且提供 RECRUIT_TEST_DSN 后，
 // 在同一 database 内按测试包创建独立 schema（search_path），执行 docs/db/ddl/pg 下的 PG DDL。
-// RECRUIT_TEST_DSN 既可用 gdb 的 link 格式，也可用 libpq 关键字式，见 normalizeLink。
+// RECRUIT_TEST_DSN 既可用 gdb 的 link 格式，也可用 libpq 关键字式，见 dbcfg.NormalizeLink。
 package dbtest
 
 import (
@@ -26,6 +26,8 @@ import (
 	_ "github.com/gogf/gf/contrib/drivers/pgsql/v2"
 	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
+
+	"recruit/server/internal/dbcfg"
 )
 
 const driverEnv = "RECRUIT_TEST_DRIVER"
@@ -68,7 +70,7 @@ func Open(t *testing.T) gdb.DB {
 		return db
 	}
 
-	link := normalizeLink(driver, strings.TrimSpace(os.Getenv(dsnEnv)))
+	link := dbcfg.NormalizeLink(driver, strings.TrimSpace(os.Getenv(dsnEnv)))
 	if link == "" {
 		t.Fatalf("%s is required when %s is set to %s", dsnEnv, driverEnv, driver)
 	}
@@ -316,88 +318,6 @@ func configNode(driver, link, schema string) gdb.ConfigNode {
 		return gdb.ConfigNode{Type: driver, Link: link, Namespace: schema}
 	}
 	return gdb.ConfigNode{Type: driver, Link: withDatabase(link, schema)}
-}
-
-// normalizeLink 把 libpq 关键字式 DSN 转成 gdb 要求的 link 格式。
-//
-// gdb 只接受 type:username:password@protocol(host:port)/dbname?param1=value1，
-// 而 psql / pgx 文档里常见的是关键字式：
-//
-//	pgsql:host=127.0.0.1 port=5432 user=recruit password=recruit dbname=recruit_test sslmode=disable
-//	→ pgsql:recruit:recruit@tcp(127.0.0.1:5432)/recruit_test?sslmode=disable
-//
-// 已经是 gdb 格式（含 "@"）的 link 原样返回；其余无法识别的也原样返回，
-// 由 gdb 报出明确错误，避免在这里吞掉配置问题。
-func normalizeLink(driver, link string) string {
-	link = strings.TrimSpace(link)
-	prefix := strings.ToLower(driver) + ":"
-	if link == "" || !strings.HasPrefix(strings.ToLower(link), prefix) {
-		return link
-	}
-	body := link[len(prefix):]
-	// 关键字式一定以 "key=value" 开头；gdb 格式是 "user:pass@protocol(host)/db"。
-	// 用首 token 判断，避免密码里带 @ 或 ( 时误判。
-	first := body
-	if i := strings.IndexAny(body, " \t"); i >= 0 {
-		first = body[:i]
-	}
-	eq := strings.Index(first, "=")
-	if eq <= 0 || strings.ContainsAny(first[:eq], ":@()") {
-		return link
-	}
-
-	var (
-		values = make(map[string]string, 8)
-		extras []string
-	)
-	for _, field := range strings.Fields(body) {
-		idx := strings.Index(field, "=")
-		if idx <= 0 {
-			continue
-		}
-		key := strings.ToLower(field[:idx])
-		value := strings.Trim(field[idx+1:], `'"`)
-		if isLinkCoreKey(key) {
-			values[key] = value
-			continue
-		}
-		extras = append(extras, key+"="+value)
-	}
-
-	host := firstNonEmpty(values["host"], values["hostaddr"], "127.0.0.1")
-	if port := values["port"]; port != "" {
-		host += ":" + port
-	}
-	normalized := fmt.Sprintf(
-		"%s:%s:%s@tcp(%s)/%s",
-		driver,
-		firstNonEmpty(values["user"], values["username"]),
-		firstNonEmpty(values["password"], values["pass"]),
-		host,
-		firstNonEmpty(values["dbname"], values["database"]),
-	)
-	if len(extras) > 0 {
-		normalized += "?" + strings.Join(extras, "&")
-	}
-	return normalized
-}
-
-func isLinkCoreKey(key string) bool {
-	switch key {
-	case "user", "username", "password", "pass", "host", "hostaddr", "port", "dbname", "database":
-		return true
-	default:
-		return false
-	}
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if value != "" {
-			return value
-		}
-	}
-	return ""
 }
 
 func withDatabase(link, database string) string {
