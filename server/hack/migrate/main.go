@@ -127,7 +127,8 @@ func main() {
 
 	if *dryRun {
 		total := 0
-		fmt.Printf("migration plan (%d files) from %s [driver=%s]:\n", len(plan), dir, driver)
+		fmt.Printf("migration plan (%d files) from %s [driver=%s target=%s]:\n",
+			len(plan), dir, driver, connectionTarget(*dsnFlag, driver))
 		for _, item := range plan {
 			total += len(item.Statements)
 			fmt.Printf("  - %s (%d statements)\n", item.Version, len(item.Statements))
@@ -179,36 +180,13 @@ func main() {
 	// PG 的 identity 序列不会因为显式 id 插入而推进（MySQL 的 AUTO_INCREMENT 会），
 	// 种子数据导入后必须补一次 setval，否则线上第一条自增写入就撞主键。
 	if normalizeDriver(driver) == "pgsql" {
-		synced, syncErr := syncIdentities(ctx, db)
+		synced, syncErr := dbcfg.SyncIdentity(ctx, db)
 		if syncErr != nil {
 			fatal(syncErr)
 		}
 		fmt.Printf("identity sequences synced: %d\n", synced)
 	}
 	fmt.Printf("migration done: applied=%d skipped=%d drift=0\n", len(state.Pending), len(state.Applied))
-}
-
-// syncIdentities 把当前 schema 内所有 identity 序列推进到 MAX(id) 之后，
-// 返回处理的列数。空表把下一次 nextval 设为 1。
-func syncIdentities(ctx context.Context, db gdb.DB) (int, error) {
-	rows, err := db.GetAll(ctx, `SELECT table_name, column_name FROM information_schema.columns
-		WHERE table_schema = current_schema() AND is_identity = 'YES'
-		ORDER BY table_name, column_name`)
-	if err != nil {
-		return 0, fmt.Errorf("list identity columns: %w", err)
-	}
-	for _, row := range rows {
-		table := row["table_name"].String()
-		column := row["column_name"].String()
-		stmt := fmt.Sprintf(
-			"SELECT setval(pg_get_serial_sequence('\"%s\"', '%s'), COALESCE(MAX(\"%s\"), 0) + 1, false) FROM \"%s\"",
-			table, column, column, table,
-		)
-		if _, err = db.Exec(ctx, stmt); err != nil {
-			return 0, fmt.Errorf("sync identity %s.%s: %w", table, column, err)
-		}
-	}
-	return len(rows), nil
 }
 
 func buildPlan(ddlDir, seedDir string) ([]migration, error) {
@@ -432,13 +410,54 @@ func numericPrefix(name string) (int, bool) {
 	return value, err == nil
 }
 
+// errDSNRequired 表示非 MySQL 方言必须显式给出 --dsn。
+//
+// DDL 目录按 --driver 选择，而连接在 --dsn 为空时回落到 manifest 的
+// database.default（默认 MySQL）。若不拦截，`--driver pgsql` 会把 PG DDL
+// 打进默认 MySQL 库，因此这里只允许 MySQL 使用 manifest 默认连接。
+var errDSNRequired = errors.New("--dsn is required when --driver is not mysql")
+
 func openDB(dsn, driver string) (gdb.DB, error) {
+	driver = normalizeDriver(driver)
 	if dsn == "" {
+		if driver != "mysql" {
+			return nil, fmt.Errorf("%w (driver=%s); pass --dsn or omit --driver to use manifest database.default", errDSNRequired, driver)
+		}
 		return g.DB(), nil
 	}
 	// --dsn 允许 libpq 关键字式（pgsql:host=... dbname=...），gdb 只认 link 格式。
 	node := gdb.ConfigNode{Link: dbcfg.NormalizeLink(driver, dsn), Type: driver}
 	return gdb.New(node)
+}
+
+// connectionTarget 返回 dry-run 输出中的实际连接目标。
+// --dsn 为空时使用的是 manifest 的 database.default；否则打印归一化后的
+// link，并把密码替换为 ***，避免日志泄漏凭据。
+func connectionTarget(dsn, driver string) string {
+	if strings.TrimSpace(dsn) == "" {
+		return "manifest database.default"
+	}
+	return maskLinkPassword(dbcfg.NormalizeLink(driver, dsn))
+}
+
+// maskLinkPassword 把 gdb link 中 `type:user:password@` 的密码段替换为 ***。
+// 不是 gdb link 形态时原样返回（例如无法识别的 DSN）。
+func maskLinkPassword(link string) string {
+	at := strings.Index(link, "@")
+	if at < 0 {
+		return link
+	}
+	head := link[:at]
+	firstColon := strings.Index(head, ":")
+	if firstColon < 0 {
+		return link
+	}
+	secondColon := strings.Index(head[firstColon+1:], ":")
+	if secondColon < 0 {
+		return link
+	}
+	secondColon += firstColon + 1
+	return head[:secondColon+1] + "***" + link[at:]
 }
 
 // driverFromDSN 从连接串前缀推断方言，例如 "pgsql:host=..." / "mysql:..." / "sqlite::@file(...)"。
