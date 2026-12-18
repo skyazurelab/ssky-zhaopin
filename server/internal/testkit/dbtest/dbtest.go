@@ -55,9 +55,26 @@ func DriverName() string {
 // IsMySQL 报告当前测试是否运行在 MySQL 驱动上。
 func IsMySQL() bool { return DriverName() == "mysql" }
 
+// driverError 报告 RECRUIT_TEST_DRIVER 是否是受支持的方言。
+// 未知驱动（例如 dm）必须在入口显式失败，否则 DriverName 原样返回后
+// NeedsSchema()=false，测试会在「表不存在」处给出误导性的失败点。
+func driverError() error {
+	raw := strings.ToLower(strings.TrimSpace(os.Getenv(driverEnv)))
+	switch raw {
+	case "", "sqlite", "sqlite3", "mysql", "tidb", "oceanbase",
+		"pgsql", "postgres", "postgresql", "kingbase", "kingbasees", "opengauss", "gaussdb":
+		return nil
+	default:
+		return fmt.Errorf("%s=%q is not supported; use sqlite, mysql or pgsql", driverEnv, raw)
+	}
+}
+
 // Open 返回当前测试使用的数据库连接。
 func Open(t *testing.T) gdb.DB {
 	t.Helper()
+	if err := driverError(); err != nil {
+		t.Fatalf("%v", err)
+	}
 	driver := DriverName()
 
 	if driver == "sqlite" {
@@ -119,24 +136,9 @@ func SyncIdentity(t *testing.T, db gdb.DB) {
 	if DriverName() != "pgsql" {
 		return
 	}
-	ctx := context.Background()
-	rows, err := db.GetAll(ctx, `SELECT table_name, column_name FROM information_schema.columns
-		WHERE table_schema = current_schema() AND is_identity = 'YES'
-		ORDER BY table_name, column_name`)
-	if err != nil {
-		t.Fatalf("list identity columns: %v", err)
-	}
-	for _, row := range rows {
-		table := row["table_name"].String()
-		column := row["column_name"].String()
-		// setval(seq, n, false)：下一次 nextval 返回 n，即 MAX(id)+1；空表从 1 开始。
-		stmt := fmt.Sprintf(
-			`SELECT setval(pg_get_serial_sequence(%s, '%s'), COALESCE(MAX(%s), 0) + 1, false) FROM %s`,
-			quoteLiteral(quoteIdent(table, "pgsql")), column, quoteIdent(column, "pgsql"), quoteIdent(table, "pgsql"),
-		)
-		if _, err = db.Exec(ctx, stmt); err != nil {
-			t.Fatalf("sync identity %s.%s: %v", table, column, err)
-		}
+	// 查询 identity 列 + 单个 DO 块一次推进全部序列，实现与 hack/migrate 共用。
+	if _, err := dbcfg.SyncIdentity(context.Background(), db); err != nil {
+		t.Fatalf("sync identity sequences: %v", err)
 	}
 }
 
@@ -187,8 +189,19 @@ func TimeValue(t *testing.T, value string) any {
 	return value
 }
 
+// allowAnyDBEnv 显式放行非 _test 结尾的测试库（本地复用已有实例时使用）。
+const allowAnyDBEnv = "RECRUIT_TEST_ALLOW_ANY_DB"
+
+// provision 在真实库上重建隔离 schema/database。销毁动作不可逆，
+// 因此先确认连接串指向测试库：
+//   - PostgreSQL 会对整个 schema 执行 DROP SCHEMA ... CASCADE；
+//   - MySQL 会 DROP/CREATE DATABASE。
+//
+// 默认要求 DSN 的库名以 _test 结尾；确需指向其它库时设置
+// RECRUIT_TEST_ALLOW_ANY_DB=1 显式放行。
 func provision(t *testing.T, link, schema, callerDir, driver string) {
 	t.Helper()
+	assertTestDatabase(t, link, driver)
 	ctx := context.Background()
 	admin, err := gdb.New(configNode(driver, link, ""))
 	if err != nil {
@@ -241,6 +254,33 @@ func provision(t *testing.T, link, schema, callerDir, driver string) {
 			}
 		}
 	}
+}
+
+// assertTestDatabase 校验 link 里的库名以 _test 结尾，否则拒绝销毁。
+func assertTestDatabase(t *testing.T, link, driver string) {
+	t.Helper()
+	if os.Getenv(allowAnyDBEnv) == "1" {
+		return
+	}
+	database := databaseFromLink(link)
+	if strings.HasSuffix(database, "_test") {
+		return
+	}
+	t.Fatalf("refusing to drop/create on %s database %q: name does not end with _test; "+
+		"set %s=1 to override", driver, database, allowAnyDBEnv)
+}
+
+// databaseFromLink 取 gdb link 的库名：`type:user:pass@tcp(host)/dbname?params`。
+func databaseFromLink(link string) string {
+	idx := strings.Index(link, ")/")
+	if idx < 0 {
+		return ""
+	}
+	rest := link[idx+2:]
+	if q := strings.Index(rest, "?"); q >= 0 {
+		rest = rest[:q]
+	}
+	return rest
 }
 
 func truncateAll(t *testing.T, db gdb.DB) {
@@ -360,18 +400,7 @@ func splitSQL(raw string) []string {
 }
 
 func quoteIdent(name, driver string) string {
-	switch driver {
-	case "mysql":
-		return "`" + name + "`"
-	default:
-		return `"` + name + `"`
-	}
-}
-
-// quoteLiteral 把标识符转成 SQL 字符串字面量，供 pg_get_serial_sequence 之类的
-// 文本参数使用（例："agreement" → '"agreement"'）。
-func quoteLiteral(value string) string {
-	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
+	return dbcfg.QuoteIdent(driver, name)
 }
 
 func showTablesSQL(driver string) string {

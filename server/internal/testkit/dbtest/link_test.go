@@ -41,5 +41,32 @@ func TestDriverNameAliases(t *testing.T) {
 		if got := DriverName(); got != want {
 			t.Fatalf("DriverName(%q) = %q, want %q", input, got, want)
 		}
+		if err := driverError(); err != nil {
+			t.Fatalf("driverError(%q) = %v, want nil", input, err)
+		}
+	}
+}
+
+func TestDatabaseFromLink(t *testing.T) {
+	cases := map[string]string{
+		"pgsql:u:p@tcp(127.0.0.1:5432)/recruit_test?sslmode=disable": "recruit_test",
+		"mysql:u:p@tcp(127.0.0.1:3306)/recruit_test?parseTime=true":  "recruit_test",
+		"pgsql:u:p@tcp(127.0.0.1:5432)/recruit":                      "recruit",
+		"pgsql:u:p@tcp(127.0.0.1:5432)":                              "",
+	}
+	for link, want := range cases {
+		if got := databaseFromLink(link); got != want {
+			t.Fatalf("databaseFromLink(%q) = %q, want %q", link, got, want)
+		}
+	}
+}
+
+func TestUnknownDriverFailsAtEntry(t *testing.T) {
+	t.Setenv(driverEnv, "dm")
+	if err := driverError(); err == nil {
+		t.Fatal("driverError() = nil, want explicit unsupported-driver error")
+	}
+	if DriverName() != "dm" {
+		t.Fatalf("DriverName() = %q, want raw unknown value for the error message", DriverName())
 	}
 }
