@@ -398,9 +398,12 @@ DDL consistency     success
 至此阶段三（运行时方言适配）的阻塞项 B1–B5 与后续发现的 identity / 保留字问题全部关闭，
 可以进入阶段四（金仓 / OpenGauss / 达梦）。仍待人工确认的 Q1–Q5 不影响本阶段结论。
 
-## 10. Q1 现状摸查：UPDATE 是否显式写 updated_at（2026-12-18）
+## 10. Q1：UPDATE 是否显式写 updated_at（2026-12-18）
 
-> 本节只记录现状，供人工决策；未为此批量修改业务代码。
+> §10.1–§10.5 是方案决策前的摸查记录（代码行号按改动前的 `d32dc3d` 计）；
+> §10.6 是已采用的落地方案与验证结果。
+>
+> **已采用方案：公共 helper 统一补 `updated_at`**（不引入 PG 触发器，不改 DDL 产物）。
 
 ### 10.1 口径
 
@@ -471,6 +474,86 @@ PG DDL 由生成器移除 `ON UPDATE CURRENT_TIMESTAMP`，上述 25 处 UPDATE �
 建议优先处理平台租户/配额/订阅与订单支付链路（表格前半部分），它们可能被后台按
 `updated_at` 排序或用于运营排查。最终取舍由人工确认后再改业务代码。
 
+### 10.6 落地实现：公共 helper 统一补 `updated_at`（2026-12-18）
+
+人工已选定上文方式 1（应用层统一补 `updated_at`）。实现收敛到两个公共写入入口，
+不改 DDL、不加触发器。
+
+#### 10.6.1 两个公共入口
+
+| 入口 | 位置 | 覆盖范围 |
+| --- | --- | --- |
+| 租户作用域 Update hook | `server/internal/repository/tenant/model.go:102`（`tenantHook` 的 `Update`） | 所有经 `tenantrepo.Model(ctx, table)` 的更新：`tenantrepo.Update`（24 个调用点）、各域 `scoped` / `scopedModel` 包装（company / jobpost / resume / notification / interview / conversation / application / file）、以及直接 `tenantrepo.Model(...).Unscoped()` / `.TX(tx)` / `.Data(...).Update()` 的调用点（jobseeker / order / quota / auth / moderation / resume / company / interview / notification 等）。`.Unscoped()` 与 `.TX(tx)` 都会克隆模型而保留 hook，已验证。 |
+| 平台侧 `injectUpdatedAt` | `server/internal/repository/platform/repository.go:67`（同文件与 `lifecycle.go` 共 15 处调用） | 平台表不走租户 hook，需显式调用：7 个共享包装 `UpdateTenant`、`UpdateDomain`、`UpdatePackage`、`UpdateQuota`、`UpdateSubscription`、`UpsertWechat`（更新分支）、`UpdateImpersonation`；另有 `ClearPrimaryDomain`、`MarkPrimaryDomain`、`SetQuotaUsed`、`ExpireImpersonations`、`GrantSubscriptionBundle`（租户有效期 + 配额上限两处事务内更新）、`AdvanceTenantLifecycle`（租户状态 + 最近一期订阅）。 |
+
+两者共用同一语义：
+
+- 调用方显式传入 `updated_at`（字符串或 `time.Time`）→ **原值保留，不覆盖**。
+- 未传入或值为 `nil` → 写入 `time.Now().UTC().Format("2006-01-02 15:04:05")`，
+  与仓库既有 `const dbTimeLayout = "2006-01-02 15:04:05"` 一致。
+- 只增加 SET 列，**不改 WHERE、不改 RowsAffected 的读取方式**，状态机/并发判定语义不变。
+
+#### 10.6.2 覆盖情况
+
+- §10.3 的 25 处依赖 `ON UPDATE` 的执行点：全部覆盖。
+- §10.4 的「靠调用方自觉」包装（`company.Update` / `UpdateMember` /
+  `EnableMemberWithQuota`、`jobpost.Update` / `UpdateWithQuota`、`resume.Update`、
+  `auth.UpdateUser` / `UpdateResume`、`tenant.Update`）：因最终都走租户 Update hook，
+  即使调用方遗漏也会自动补上。
+- 7 个平台共享包装的 14 条业务调用路径全部覆盖；后续新增调用点自动生效。
+- 手写 SQL：`repository/activity/repository.go:103` 已显式写 `updated_at = ?`，确认无需改动。
+
+#### 10.6.3 特例与未纳入项
+
+| 项 | 处理 | 理由 |
+| --- | --- | --- |
+| `expiry/expiry.go:127` | 不改（已显式写 `updated_at`） | 直接持有 `gdb.DB`，不走租户 hook；原代码已带时间。 |
+| `jobseeker.UpdateStatus`、订单/支付状态机、取消订阅等 | 走 hook，仅多带 `updated_at` | 条件与外层 RowsAffected 判定保持原样；「已停用再停用」「重复取消」仍靠 `WHERE status = 旧值` 返回 0 行。 |
+| `user_status_log` | 不处理 | 全库唯一没有 `updated_at` 列的表，且只有 INSERT（`repository/jobseeker/repository.go:254`），无 UPDATE。 |
+| `SetQuotaUsed`（`tenant_quota.used_value` 计数器回写） | 仍补 `updated_at` | MySQL 现有 `ON UPDATE CURRENT_TIMESTAMP` 本来就会推进该列；补上是保持跨库一致，而非新增语义。若产品希望「仅回写用量不推进更新时间」，需另行决策。 |
+| `platform_impersonation_log` 过期标记 | 仍补 `updated_at` | 同上；消费票据路径本来就显式写，吊销/过期路径补齐后一致。 |
+| 平台审计/操作日志表（`platform_audit_log`、`tenant_operation_log`） | 不涉及 | 只有 INSERT，无 UPDATE。 |
+
+#### 10.6.4 时间语义核对（MySQL vs PG）
+
+- MySQL DDL：`updated_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP`；
+  连接串 `parseTime=True&loc=UTC`。
+- PG DDL（`gen_ddl.py` 产物）：`updated_at timestamp`（无时区），生成器已移除 `ON UPDATE`。
+- 应用层写入的是同一 UTC 字符串（秒级）。MySQL 以 `loc=UTC` 读出 `time.Time`，PG 的
+  `timestamp` 原样保存、原样读回。**结论：应用层统一写 UTC 后，MySQL 与 PG 读回一致。**
+- 补充：INSERT 未显式给 `updated_at` 时走列默认值 `CURRENT_TIMESTAMP`，两端都取
+  **数据库会话时区**的当前时间（`loc` 只影响解析，不影响服务端 `time_zone`）。这与本次
+  UPDATE 改造无关，属于既有行为；若生产与 CI 的会话时区统一为 UTC，则写入值也是 UTC。
+- 需要记录的差异：改造前，依赖 MySQL `ON UPDATE CURRENT_TIMESTAMP` 的路径取的是
+  **数据库会话/服务器时区**的当前时间，若生产 server `time_zone` 不是 UTC，写入值并非 UTC；
+  改造后这些路径统一为 UTC。历史数据中可能存在少量非 UTC 值，属既有数据问题，
+  本次不迁移（DDL 与数据变更需单独评审）。
+
+#### 10.6.5 剩余风险
+
+1. **MySQL `RowsAffected` 是「实际变更行数」**：若一次 UPDATE 除 `updated_at` 外字段
+   都没变化，改造前返回 0，改造后因 `updated_at` 变化返回 1。已核对的 409/并发判定都以
+   `WHERE 状态 = 旧值` 为前提，不受影响；但若后续新增「以 0 行判断无变化」的调用，
+   需要复核。SQLite 的 `changes()` 计的是匹配行数，本地单测无法暴露该差异，需 CI MySQL 矩阵确认。
+2. **平台侧新增更新点**不会自动注入，必须显式调用 `injectUpdatedAt`；建议后续把平台表
+   也挂统一 hook，或增加静态检查。
+3. `injectUpdatedAt` 只处理 `map[string]any`（含 `gdb.Map` 别名）；若未来出现
+   string/struct 形式的 update data，需要扩展。
+4. 本地仅验证 SQLite；MySQL / PG 矩阵依赖 CI。
+
+#### 10.6.6 验证
+
+- 新增单测（`server/internal/repository/tenant/model_test.go`）：
+  `TestInjectUpdatedAtExplicitPreserved`（显式值不被覆盖）、
+  `TestInjectUpdatedAtMissingFilled`（缺省补当前 UTC）、
+  `TestUpdateInjectionKeepsWhereSemantics`（条件不匹配仍 0 行、跨租户仍 0 行）。
+- 平台 helper 单测（`server/internal/repository/platform/updated_at_test.go`）：
+  `TestInjectUpdatedAtPreservesExplicit`、`TestInjectUpdatedAtFillsMissingAndNil`，
+  同时覆盖 `map[string]any` 与 `g.Map` 两种写法。
+- `go test ./...`（`RECRUIT_TEST_DRIVER` 默认 SQLite）全绿；
+  `jobseeker` / `order` / `platform` / `expiry` 相关包全绿，既有负向用例（重复停用、
+  重复取消、重复退款等断言 0 行/409）未做任何修改。
+
 ---
 
-*Last updated: 2026-12-18 12:00*
+*Last updated: 2026-12-18 15:00*
