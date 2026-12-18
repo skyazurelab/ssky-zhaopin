@@ -9,6 +9,7 @@ package tenant
 import (
 	"context"
 	"database/sql"
+	"time"
 
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/errors/gerror"
@@ -17,7 +18,10 @@ import (
 	tenantctx "recruit/server/internal/tenant"
 )
 
-const tenantColumn = "tenant_id"
+const (
+	tenantColumn = "tenant_id"
+	dbTimeLayout = "2006-01-02 15:04:05"
+)
 
 var (
 	dbProvider  = func() gdb.DB { return g.DB() }
@@ -99,6 +103,8 @@ func tenantHook() gdb.HookHandler {
 			if _, err := requireTenantID(ctx); err != nil {
 				return nil, err
 			}
+			// 统一补 updated_at：调用方显式给了则保留，否则用当前 UTC 时间。
+			injectUpdatedAt(in.Data)
 			return in.Next(ctx)
 		},
 		Delete: func(ctx context.Context, in *gdb.HookDeleteInput) (sql.Result, error) {
@@ -116,4 +122,16 @@ func requireTenantID(ctx context.Context) (int64, error) {
 		return 0, errNoTenant
 	}
 	return id, nil
+}
+
+// injectUpdatedAt 为数据映射补 updated_at：若未显式给出，则写入当前 UTC 时间。
+// 仅处理 map[string]any / gdb.Map 类型；string 等原始数据不做解析。
+func injectUpdatedAt(data any) {
+	// gdb.Map 即 map[string]any 的别名，一次类型断言即可覆盖两种写法。
+	if d, ok := data.(map[string]any); ok {
+		v, exists := d["updated_at"]
+		if !exists || v == nil {
+			d["updated_at"] = time.Now().UTC().Format(dbTimeLayout)
+		}
+	}
 }

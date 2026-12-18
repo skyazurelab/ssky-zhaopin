@@ -76,6 +76,7 @@ func AdvanceTenantLifecycle(ctx context.Context, tenantID int64, from, to string
 		if graceUntil != nil {
 			data["grace_until"] = *graceUntil
 		}
+		injectUpdatedAt(data)
 		result, err := tx.Model("tenant").Ctx(ctx).Unscoped().
 			Data(data).
 			Where("id", tenantID).
@@ -166,8 +167,10 @@ func syncLatestSubscription(ctx context.Context, tx gdb.TX, tenantID int64, to s
 	if target == "" || target == row.Status {
 		return nil
 	}
+	data := g.Map{"status": target}
+	injectUpdatedAt(data)
 	_, err = tx.Model("tenant_subscription").Ctx(ctx).
-		Data(g.Map{"status": target}).
+		Data(data).
 		Where("id", row.ID).
 		Update()
 	return err
