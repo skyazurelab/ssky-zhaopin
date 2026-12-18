@@ -94,14 +94,15 @@ func defaultResumeSQL(tenantID int64) string {
 }
 
 func applyFilters(m *gdb.Model, f Filter) *gdb.Model {
+	d := dialect.ForDB(tenantrepo.DB())
+	quoted := d.Quote(userTable)
 	if f.Keyword != "" {
 		keyword := "%" + escapeLike(f.Keyword) + "%"
-		d := dialect.ForDB(tenantrepo.DB())
-		quoted := d.Quote(userTable)
 		m = m.Where("("+d.Like(quoted+".mobile")+" OR "+d.Like(quoted+".nickname")+" OR "+d.Like(quoted+".email")+")", keyword, keyword, keyword)
 	}
 	if f.Status != "" {
-		m = m.Where("status", f.Status)
+		// user 是 PG 保留字，显式限定并引用，避免依赖 gdb 自动加前缀。
+		m = m.Where(quoted+".status = ?", f.Status)
 	}
 	if f.HasResume != nil {
 		if *f.HasResume {
@@ -146,8 +147,9 @@ func List(ctx context.Context, f Filter) ([]Row, int, Counts, error) {
 
 	rows := make([]Row, 0)
 	if total > 0 {
+		d := dialect.ForDB(tenantrepo.DB())
 		if err = baseQuery(ctx, f).
-			OrderDesc("id").
+			OrderDesc(d.Quote(userTable)+".id").
 			Page(f.Page, f.PageSize).
 			Scan(&rows); err != nil {
 			return nil, 0, Counts{}, err
@@ -215,7 +217,7 @@ func Get(ctx context.Context, id int64) (*Row, error) {
 			"lr.resume_id", "lr.resume_title", "lr.education_level", "lr.work_years",
 			"lr.job_status", "lr.expect_city_code", "lr.resume_status", "lr.resume_updated_at",
 		).
-		Where("id", id).
+		Where(d.Quote(userTable)+".id = ?", id).
 		Scan(&row)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
