@@ -163,6 +163,7 @@ func RenameTable(t *testing.T, db gdb.DB, from, to string) {
 }
 
 // ApplySchema 执行测试自带的 sqlite DDL；非 sqlite 模式由真实 DDL 建表，直接跳过。
+// 仅用于「临时库里缺少真实 DDL 已建好的结构」这一类补建场景。
 func ApplySchema(t *testing.T, db gdb.DB, statements ...string) {
 	t.Helper()
 	if DriverName() != "sqlite" {
@@ -171,6 +172,23 @@ func ApplySchema(t *testing.T, db gdb.DB, statements ...string) {
 	for i, stmt := range statements {
 		if _, err := db.Exec(context.Background(), stmt); err != nil {
 			t.Fatalf("apply schema statement %d: %v", i+1, err)
+		}
+	}
+}
+
+// CreateTable 在任何驱动上都真正执行建表语句，供测试自建临时表。
+//
+// 与 ApplySchema 的区别：
+//   - ApplySchema 只在 sqlite 下执行，语义是「给临时库补上真实 DDL 的结构」；
+//     MySQL / PostgreSQL 已由 provision 执行真实 DDL 建好表，所以直接跳过。
+//   - CreateTable 不做 NeedsSchema / 方言判断，语义是「测试自己建一张真实 DDL 里没有的临时表」。
+//     因此调用方必须根据 dbtest.DriverName() 传入当前驱动可用的 DDL，
+//     否则会在另一种驱动上因语法不兼容而失败。
+func CreateTable(t *testing.T, db gdb.DB, statements ...string) {
+	t.Helper()
+	for i, stmt := range statements {
+		if _, err := db.Exec(context.Background(), stmt); err != nil {
+			t.Fatalf("create table statement %d: %v", i+1, err)
 		}
 	}
 }
