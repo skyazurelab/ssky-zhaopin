@@ -422,8 +422,66 @@ def convert_mysql_file_to_pg(raw: str) -> str:
     return "\n\n".join(part for part in out if part.strip()) + "\n"
 
 
+
+
+# ---------- Dameng DM8 conversion (Oracle compatible mode) ----------
+
+TYPE_MAP_DM: list[tuple[str, str]] = [
+    (r"\bbigint\s+unsigned\b", "bigint"),
+    (r"\bint\s+unsigned\b", "integer"),
+    (r"\bsmallint\s+unsigned\b", "smallint"),
+    (r"\btinyint\s*\(\s*\d+\s*\)", "smallint"),
+    (r"\btinyint\b", "smallint"),
+    (r"\bmediumint\b", "integer"),
+    (r"\bdouble\b", "double precision"),
+    (r"\bdatetime\b", "timestamp"),
+    (r"\blongtext\b", "clob"),
+    (r"\bmediumtext\b", "clob"),
+    (r"\bjson\b(?!\w)", "clob"),
+]
+
+
+def _convert_create_table_dm(block: str) -> str:
+    body = block.replace("`", '"')
+    body = re.sub(r"\bAUTO_INCREMENT\b", "", body, flags=re.IGNORECASE)
+    body = _apply_type_map(body, TYPE_MAP_DM)
+    body = _strip_common(body)
+    body = re.sub(r"COMMENT\s+'[^']*'", "", body, flags=re.IGNORECASE)
+    return body
+
+
+def _convert_statement_dm(stmt: str) -> str:
+    stripped = stmt.strip()
+    if not stripped or stripped.startswith("--"):
+        return stmt
+    upper = stripped.upper()
+    if upper.startswith("CREATE TABLE"):
+        return _convert_create_table_dm(stripped)
+    if upper.startswith("ALTER TABLE"):
+        return stripped.replace("`", '"')
+    return stmt
+
+
+def convert_mysql_file_to_dm(raw: str) -> str:
+    out: list[str] = []
+    header: list[str] = []
+    for line in raw.split("\n"):
+        if line.strip().startswith("--") or not line.strip():
+            header.append(line)
+        else:
+            break
+    header_text = "\n".join(header).rstrip()
+    if header_text:
+        out.append(header_text)
+    for stmt in _iter_statements(raw):
+        converted = _convert_statement_dm(stmt)
+        if converted.strip():
+            out.append(converted)
+    return "\n\n".join(part for part in out if part.strip()) + "\n"
+
 CONVERTERS = {
     "pgsql": convert_mysql_file_to_pg,
+    "dm": convert_mysql_file_to_dm,
 }
 
 
