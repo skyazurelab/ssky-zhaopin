@@ -1,8 +1,11 @@
 // Package dbtest 为测试提供 sqlite / MySQL / PostgreSQL 多驱动数据库。
 //
 // 默认行为：每个测试创建独立 sqlite 临时库。
-// 设置 RECRUIT_TEST_DRIVER=mysql 且提供 RECRUIT_TEST_DSN 后，按测试包创建独立 schema，执行 docs/db/ddl 下的真实 MySQL DDL。
-// 设置 RECRUIT_TEST_DRIVER=pgsql 且提供 RECRUIT_TEST_DSN 后，使用 PG DDL。
+// 设置 RECRUIT_TEST_DRIVER=mysql 且提供 RECRUIT_TEST_DSN 后，按测试包创建独立 database，
+// 执行 docs/db/ddl 下的真实 MySQL DDL。
+// 设置 RECRUIT_TEST_DRIVER=pgsql（或 postgres / kingbase / opengauss）且提供 RECRUIT_TEST_DSN 后，
+// 在同一 database 内按测试包创建独立 schema（search_path），执行 docs/db/ddl/pg 下的 PG DDL。
+// RECRUIT_TEST_DSN 既可用 gdb 的 link 格式，也可用 libpq 关键字式，见 dbcfg.NormalizeLink。
 package dbtest
 
 import (
@@ -23,6 +26,8 @@ import (
 	_ "github.com/gogf/gf/contrib/drivers/pgsql/v2"
 	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
+
+	"recruit/server/internal/dbcfg"
 )
 
 const driverEnv = "RECRUIT_TEST_DRIVER"
@@ -33,21 +38,43 @@ var (
 	schemas   = map[string]bool{}
 )
 
-// DriverName 返回当前测试使用的方言名称。
+// DriverName 返回当前测试使用的方言名称，别名收敛为 sqlite / mysql / pgsql。
 func DriverName() string {
-	name := strings.TrimSpace(os.Getenv(driverEnv))
-	if name == "" {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(driverEnv))) {
+	case "", "sqlite", "sqlite3":
 		return "sqlite"
+	case "mysql", "tidb", "oceanbase":
+		return "mysql"
+	case "pgsql", "postgres", "postgresql", "kingbase", "kingbasees", "opengauss", "gaussdb":
+		return "pgsql"
+	default:
+		return strings.ToLower(strings.TrimSpace(os.Getenv(driverEnv)))
 	}
-	return name
 }
 
 // IsMySQL 报告当前测试是否运行在 MySQL 驱动上。
 func IsMySQL() bool { return DriverName() == "mysql" }
 
+// driverError 报告 RECRUIT_TEST_DRIVER 是否是受支持的方言。
+// 未知驱动（例如 dm）必须在入口显式失败，否则 DriverName 原样返回后
+// NeedsSchema()=false，测试会在「表不存在」处给出误导性的失败点。
+func driverError() error {
+	raw := strings.ToLower(strings.TrimSpace(os.Getenv(driverEnv)))
+	switch raw {
+	case "", "sqlite", "sqlite3", "mysql", "tidb", "oceanbase",
+		"pgsql", "postgres", "postgresql", "kingbase", "kingbasees", "opengauss", "gaussdb":
+		return nil
+	default:
+		return fmt.Errorf("%s=%q is not supported; use sqlite, mysql or pgsql", driverEnv, raw)
+	}
+}
+
 // Open 返回当前测试使用的数据库连接。
 func Open(t *testing.T) gdb.DB {
 	t.Helper()
+	if err := driverError(); err != nil {
+		t.Fatalf("%v", err)
+	}
 	driver := DriverName()
 
 	if driver == "sqlite" {
@@ -60,7 +87,7 @@ func Open(t *testing.T) gdb.DB {
 		return db
 	}
 
-	link := strings.TrimSpace(os.Getenv(dsnEnv))
+	link := dbcfg.NormalizeLink(driver, strings.TrimSpace(os.Getenv(dsnEnv)))
 	if link == "" {
 		t.Fatalf("%s is required when %s is set to %s", dsnEnv, driverEnv, driver)
 	}
@@ -82,7 +109,7 @@ func Open(t *testing.T) gdb.DB {
 		schemasMu.Unlock()
 	}
 
-	db, err := gdb.New(gdb.ConfigNode{Type: driver, Link: withDatabase(link, schema)})
+	db, err := gdb.New(configNode(driver, link, schema))
 	if err != nil {
 		t.Fatalf("open %s schema %s: %v", driver, schema, err)
 	}
@@ -91,7 +118,52 @@ func Open(t *testing.T) gdb.DB {
 	return db
 }
 
+// NeedsSchema 报告测试是否需要在连接上自建表结构。
+// sqlite 每个测试一个临时库，必须自建；MySQL / PostgreSQL 由真实 DDL 建好。
+func NeedsSchema() bool { return DriverName() == "sqlite" }
+
+// SyncIdentity 把当前库各表的 identity 序列推进到 MAX(id) 之后。
+//
+// MySQL 的 AUTO_INCREMENT 在显式写入 id 时会把计数器推到 max(id)+1；
+// PostgreSQL 的 identity 序列不会。于是用显式 id 播种夹具后，紧随其后的
+// 自增插入会从 1 开始并撞上主键：
+//
+//	pq: duplicate key value violates unique constraint "agreement_pkey"
+//
+// 凡是用显式 id 播种的用例，播种结束后调用一次即可（sqlite / MySQL 为空操作）。
+func SyncIdentity(t *testing.T, db gdb.DB) {
+	t.Helper()
+	if DriverName() != "pgsql" {
+		return
+	}
+	// 查询 identity 列 + 单个 DO 块一次推进全部序列，实现与 hack/migrate 共用。
+	if _, err := dbcfg.SyncIdentity(context.Background(), db); err != nil {
+		t.Fatalf("sync identity sequences: %v", err)
+	}
+}
+
+// RenameTable 把表 from 改名为 to，用于「让某张表不可用」的负向用例。
+// MySQL 用 RENAME TABLE，PostgreSQL 用 ALTER TABLE ... RENAME TO。
+func RenameTable(t *testing.T, db gdb.DB, from, to string) {
+	t.Helper()
+	ctx := context.Background()
+	driver := db.GetConfig().Type
+	var stmt string
+	switch driver {
+	case "mysql":
+		stmt = fmt.Sprintf("RENAME TABLE %s TO %s", quoteIdent(from, driver), quoteIdent(to, driver))
+	case "pgsql":
+		stmt = fmt.Sprintf("ALTER TABLE %s RENAME TO %s", quoteIdent(from, driver), quoteIdent(to, driver))
+	default:
+		t.Fatalf("RenameTable not supported on %s", driver)
+	}
+	if _, err := db.Exec(ctx, stmt); err != nil {
+		t.Fatalf("rename %s to %s: %v", from, to, err)
+	}
+}
+
 // ApplySchema 执行测试自带的 sqlite DDL；非 sqlite 模式由真实 DDL 建表，直接跳过。
+// 仅用于「临时库里缺少真实 DDL 已建好的结构」这一类补建场景。
 func ApplySchema(t *testing.T, db gdb.DB, statements ...string) {
 	t.Helper()
 	if DriverName() != "sqlite" {
@@ -100,6 +172,23 @@ func ApplySchema(t *testing.T, db gdb.DB, statements ...string) {
 	for i, stmt := range statements {
 		if _, err := db.Exec(context.Background(), stmt); err != nil {
 			t.Fatalf("apply schema statement %d: %v", i+1, err)
+		}
+	}
+}
+
+// CreateTable 在任何驱动上都真正执行建表语句，供测试自建临时表。
+//
+// 与 ApplySchema 的区别：
+//   - ApplySchema 只在 sqlite 下执行，语义是「给临时库补上真实 DDL 的结构」；
+//     MySQL / PostgreSQL 已由 provision 执行真实 DDL 建好表，所以直接跳过。
+//   - CreateTable 不做 NeedsSchema / 方言判断，语义是「测试自己建一张真实 DDL 里没有的临时表」。
+//     因此调用方必须根据 dbtest.DriverName() 传入当前驱动可用的 DDL，
+//     否则会在另一种驱动上因语法不兼容而失败。
+func CreateTable(t *testing.T, db gdb.DB, statements ...string) {
+	t.Helper()
+	for i, stmt := range statements {
+		if _, err := db.Exec(context.Background(), stmt); err != nil {
+			t.Fatalf("create table statement %d: %v", i+1, err)
 		}
 	}
 }
@@ -118,24 +207,40 @@ func TimeValue(t *testing.T, value string) any {
 	return value
 }
 
+// allowAnyDBEnv 显式放行非 _test 结尾的测试库（本地复用已有实例时使用）。
+const allowAnyDBEnv = "RECRUIT_TEST_ALLOW_ANY_DB"
+
+// provision 在真实库上重建隔离 schema/database。销毁动作不可逆，
+// 因此先确认连接串指向测试库：
+//   - PostgreSQL 会对整个 schema 执行 DROP SCHEMA ... CASCADE；
+//   - MySQL 会 DROP/CREATE DATABASE。
+//
+// 默认要求 DSN 的库名以 _test 结尾；确需指向其它库时设置
+// RECRUIT_TEST_ALLOW_ANY_DB=1 显式放行。
 func provision(t *testing.T, link, schema, callerDir, driver string) {
 	t.Helper()
+	assertTestDatabase(t, link, driver)
 	ctx := context.Background()
-	admin, err := gdb.New(gdb.ConfigNode{Type: driver, Link: withDatabase(link, "")})
+	admin, err := gdb.New(configNode(driver, link, ""))
 	if err != nil {
 		t.Fatalf("connect %s server: %v", driver, err)
 	}
 	defer admin.Close(ctx)
 
 	q := quoteIdent(schema, driver)
-	if _, err := admin.Exec(ctx, "DROP SCHEMA IF EXISTS "+q); err != nil {
+	dropSQL := "DROP SCHEMA IF EXISTS " + q
+	if driver == "pgsql" {
+		// 上一次运行残留的表/序列随 schema 一起删除，避免受依赖顺序影响。
+		dropSQL += " CASCADE"
+	}
+	if _, err := admin.Exec(ctx, dropSQL); err != nil {
 		t.Fatalf("drop schema %s: %v", schema, err)
 	}
 	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+q); err != nil {
 		t.Fatalf("create schema %s: %v", schema, err)
 	}
 
-	db, err := gdb.New(gdb.ConfigNode{Type: driver, Link: withDatabase(link, schema)})
+	db, err := gdb.New(configNode(driver, link, schema))
 	if err != nil {
 		t.Fatalf("connect schema %s: %v", schema, err)
 	}
@@ -167,6 +272,33 @@ func provision(t *testing.T, link, schema, callerDir, driver string) {
 			}
 		}
 	}
+}
+
+// assertTestDatabase 校验 link 里的库名以 _test 结尾，否则拒绝销毁。
+func assertTestDatabase(t *testing.T, link, driver string) {
+	t.Helper()
+	if os.Getenv(allowAnyDBEnv) == "1" {
+		return
+	}
+	database := databaseFromLink(link)
+	if strings.HasSuffix(database, "_test") {
+		return
+	}
+	t.Fatalf("refusing to drop/create on %s database %q: name does not end with _test; "+
+		"set %s=1 to override", driver, database, allowAnyDBEnv)
+}
+
+// databaseFromLink 取 gdb link 的库名：`type:user:pass@tcp(host)/dbname?params`。
+func databaseFromLink(link string) string {
+	idx := strings.Index(link, ")/")
+	if idx < 0 {
+		return ""
+	}
+	rest := link[idx+2:]
+	if q := strings.Index(rest, "?"); q >= 0 {
+		rest = rest[:q]
+	}
+	return rest
 }
 
 func truncateAll(t *testing.T, db gdb.DB) {
@@ -206,13 +338,21 @@ func schemaName(dir string) string {
 	return "recruit_t_" + hex.EncodeToString(sum[:])[:12]
 }
 
+// ddlSubdir 返回各驱动对应的 DDL 目录（相对 docs/db）。
+// PostgreSQL 目录名是 pg（与 gen_ddl.py / hack/migrate 保持一致）。
+func ddlSubdir(driver string) string {
+	switch driver {
+	case "pgsql":
+		return filepath.Join("ddl", "pg")
+	default:
+		return "ddl"
+	}
+}
+
 func findDDLDir(start string, driver string) (string, error) {
 	dir := start
+	subdir := ddlSubdir(driver)
 	for i := 0; i < 10; i++ {
-		subdir := "ddl"
-		if driver != "mysql" && driver != "sqlite" {
-			subdir = filepath.Join("ddl", driver)
-		}
 		candidate := filepath.Join(dir, "docs", "db", subdir)
 		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
 			return candidate, nil
@@ -223,7 +363,19 @@ func findDDLDir(start string, driver string) (string, error) {
 		}
 		dir = parent
 	}
-	return "", fmt.Errorf("docs/db/ddl not found from %s", start)
+	return "", fmt.Errorf("%s not found from %s", filepath.Join("docs", "db", subdir), start)
+}
+
+// configNode 按驱动构造连接配置。
+//
+// MySQL 的隔离单位是 database，直接换 link 里的 dbname；
+// PostgreSQL 的隔离单位是 schema，保持 DSN 指定的 database，用 search_path
+// （ConfigNode.Namespace）指向按测试包生成的 schema。
+func configNode(driver, link, schema string) gdb.ConfigNode {
+	if driver == "pgsql" {
+		return gdb.ConfigNode{Type: driver, Link: link, Namespace: schema}
+	}
+	return gdb.ConfigNode{Type: driver, Link: withDatabase(link, schema)}
 }
 
 func withDatabase(link, database string) string {
@@ -266,12 +418,7 @@ func splitSQL(raw string) []string {
 }
 
 func quoteIdent(name, driver string) string {
-	switch driver {
-	case "mysql":
-		return "`" + name + "`"
-	default:
-		return `"` + name + `"`
-	}
+	return dbcfg.QuoteIdent(driver, name)
 }
 
 func showTablesSQL(driver string) string {

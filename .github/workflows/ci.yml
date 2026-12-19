@@ -7,6 +7,26 @@ on:
     branches: [main]
 
 jobs:
+  check-ddl:
+    name: DDL consistency
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pglast
+        run: pip install pglast
+      - name: Test DDL tooling
+        run: python -m unittest discover -s tools/db -t tools/db -p "test_*.py" -v
+      # MySQL DDL 是唯一事实源：PG DDL 必须与生成器输出完全一致
+      - name: Regenerate PG DDL
+        run: python tools/db/gen_ddl.py --target pgsql --out docs/db/ddl/pg
+      - name: Verify PG DDL is up to date
+        run: git diff --exit-code docs/db/ddl/pg
+      - name: Check DDL consistency and PG syntax
+        run: python tools/db/check_ddl_consistency.py
+
   test-sqlite:
     name: Test (SQLite)
     runs-on: ubuntu-latest
@@ -52,6 +72,12 @@ jobs:
         with:
           go-version-file: server/go.mod
           cache: true
+      # dbtest 会为每个测试包 DROP/CREATE 独立 database，服务镜像只给 MYSQL_USER
+      # 授了 MYSQL_DATABASE 上的权限，这里补一次全局授权。
+      - name: Grant schema privileges
+        run: |
+          docker exec ${{ job.services.mysql.id }} mysql -uroot -proot \
+            -e "GRANT ALL PRIVILEGES ON *.* TO 'recruit'@'%'; FLUSH PRIVILEGES;"
       - name: Run tests
         run: go test ./...
 
@@ -77,6 +103,7 @@ jobs:
         working-directory: server
     env:
       RECRUIT_TEST_DRIVER: pgsql
+      # libpq 关键字式：dbcfg.NormalizeLink 会转成 gdb 的 link 格式，两种写法都支持。
       RECRUIT_TEST_DSN: "pgsql:host=127.0.0.1 port=5432 user=recruit password=recruit dbname=recruit_test sslmode=disable"
     steps:
       - uses: actions/checkout@v4

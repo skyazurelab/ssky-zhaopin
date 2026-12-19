@@ -64,6 +64,7 @@ func newEnv(t *testing.T, withNotice bool) *testEnv {
 
 	db := dbtest.Open(t)
 	seedHome(t, db, withNotice)
+	dbtest.SyncIdentity(t, db)
 
 	tenantrepo.SetDBProvider(func() gdb.DB { return db })
 	t.Cleanup(func() { tenantrepo.SetDBProvider(nil) })
@@ -232,15 +233,9 @@ func seedHome(t *testing.T, db gdb.DB, withNotice bool) {
 		)`)
 	}
 	dbtest.ApplySchema(t, db, statements...)
-	if !withNotice && dbtest.IsMySQL() {
-		if _, err := db.Exec(ctx, "RENAME TABLE notice TO notice_missing"); err != nil {
-			t.Fatalf("hide notice table: %v", err)
-		}
-		t.Cleanup(func() {
-			if _, err := db.Exec(context.Background(), "RENAME TABLE notice_missing TO notice"); err != nil {
-				t.Fatalf("restore notice table: %v", err)
-			}
-		})
+	if !withNotice && !dbtest.NeedsSchema() {
+		dbtest.RenameTable(t, db, "notice", "notice_missing")
+		t.Cleanup(func() { dbtest.RenameTable(t, db, "notice_missing", "notice") })
 	}
 
 	const at = "2026-11-18 10:00:00"

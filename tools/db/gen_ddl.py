@@ -3,46 +3,41 @@
 
 用法：
     python tools/db/gen_ddl.py --target pgsql --out docs/db/ddl/pg
-    python tools/db/gen_ddl.py --target sqlite --out docs/db/ddl/sqlite
 
 约束：
   - 以 MySQL 文件为唯一事实源；转换后需跑一致性测试。
   - 不处理数据填充（seed）脚本，只转结构定义。
+  - PG 下索引/唯一约束必须拆成独立语句（PG 不支持表内 KEY / UNIQUE name (cols)）。
+  - ON UPDATE CURRENT_TIMESTAMP 在 PG 缺失，由应用层显式维护 updated_at（Q1 已确认）。
 """
 from __future__ import annotations
+
 import argparse
-import os
+import hashlib
 import re
-import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 DDL_DIR = ROOT / "docs" / "db" / "ddl"
 
-# ---------- 类型映射表 ----------
-TYPE_MAP_PG: dict[str, str] = {
-    r"\bbigint\s+unsigned\b": "bigint",
-    r"\bint\s+unsigned\b": "integer",
-    r"\bsmallint\s+unsigned\b": "smallint",
-    r"\btinyint\b": "smallint",
-    r"\blongtext\b": "text",
-    r"\bmediumtext\b": "text",
-}
+# PostgreSQL 标识符上限 63 字节。
+PG_IDENT_MAX = 63
 
-TYPE_MAP_SQLITE: dict[str, str] = {
-    r"\bbigint\s*(?:\s+unsigned)?\b": "INTEGER",
-    r"\bint\s*(?:\s+unsigned)?\b": "INTEGER",
-    r"\bsmallint\b": "INTEGER",
-    r"\btinyint\b": "INTEGER",
-    r"\blongtext\b": "TEXT",
-    r"\bmediumtext\b": "TEXT",
-    r"\bvarchar\((\d+)\)\b": r"TEXT",
-    r"\bjson\b": "TEXT",
-    r"\bdecimal\b.*": "REAL",
-    r"\bdate\b": "TEXT",
-    r"\bdatetime\b": "TEXT",
-    r"\btimestamp\b": "TEXT",
-}
+# ---------- 类型映射表（PG） ----------
+# 注意顺序：先把带 unsigned 的长类型吃掉，再处理无符号与整型宽度。
+TYPE_MAP_PG: list[tuple[str, str]] = [
+    (r"\bbigint\s+unsigned\b", "bigint"),
+    (r"\bint\s+unsigned\b", "integer"),
+    (r"\bsmallint\s+unsigned\b", "smallint"),
+    (r"\btinyint\s*\(\s*\d+\s*\)", "smallint"),
+    (r"\btinyint\b", "smallint"),
+    (r"\bmediumint\b", "integer"),
+    (r"\bdouble\b", "double precision"),
+    (r"\bdatetime\b", "timestamp"),
+    (r"\blongtext\b", "text"),
+    (r"\bmediumtext\b", "text"),
+]
+
 
 # ---------- 通用清理规则 ----------
 STRIP_RULES = [
@@ -52,45 +47,442 @@ STRIP_RULES = [
     (r"\bCOLLATE\s*=\s*\w+", ""),
     (r"\bCOLLATE\s+\w+", ""),
     (r"\bCOMMENT\s+'[^']*'", ""),
-    (r"\bON\s+UPDATE\s+CURRENT_TIMESTAMP", ""),
+    (r"\bON\s+UPDATE\s+CURRENT_TIMESTAMP(?:\(\d*\))?", ""),
+]
+
+# ---------- MySQL 函数 → PG 等价改写（用于 UPDATE 类数据修复语句） ----------
+MYSQL_FUNC_PG: list[tuple[str, str]] = [
+    # SUBSTRING_INDEX(s, sep, n) 在 n>0 时等价于 split_part(s, sep, n)。
+    # MySQL 会隐式把首参转成字符串，PG 必须显式 CAST，否则整型列直接报函数不存在。
+    (
+        r"\bSUBSTRING_INDEX\s*\(\s*([^,]+?)\s*,\s*('[^']*')\s*,\s*(\d+)\s*\)",
+        r"split_part(CAST(\1 AS text), \2, \3)",
+    ),
+    (r"\bCAST\s*\((.+?)\s+AS\s+UNSIGNED\s*\)", r"CAST(\1 AS integer)"),
+    (r"\bIFNULL\s*\(", "COALESCE("),
+]
+
+INDEX_LINE_RE = re.compile(
+    r"^(?P<indent>\s*)(?P<kind>UNIQUE\s+KEY|UNIQUE\s+INDEX|KEY|INDEX)\s+"
+    r"""(?:"(?P<qname>[^"]+)"|'(?P<sname>[^']+)'|(?P<name>\w+))\s*\((?P<cols>[^)]*)\)\s*(?:USING\s+\w+)?,?\s*$""",
+    re.IGNORECASE,
+)
+UNIQUE_INLINE_RE = re.compile(r"^\s*UNIQUE\s*\((?P<cols>[^)]*)\)\s*,?\s*$", re.IGNORECASE)
+TABLE_TAIL_RE = re.compile(r"\)\s*(?:ENGINE\s*=.*)?$", re.IGNORECASE | re.DOTALL)
+COMMENT_TAIL = re.compile(r"COMMENT\s*=\s*'(?P<text>[^']*)'\s*$", re.IGNORECASE)
+
+AUTO_INC_RE = re.compile(r"^CREATE\s+TABLE\s+[`\"']?(?P<table>\w+)[`\"']?\b", re.IGNORECASE)
+
+
+class _State:
+    """单文件转换时累积"每个表需要补发的索引语句"。"""
+
+    def __init__(self) -> None:
+        self.indexes: dict[str, list[str]] = {}
+
+    def add(self, table: str, stmt: str) -> None:
+        self.indexes.setdefault(table, []).append(stmt)
+
+
+def _split_cols(cols: str) -> str:
+    parts: list[str] = []
+    for raw in cols.split(","):
+        col = raw.strip().strip("`").strip('"')
+        if col:
+            parts.append(col)
+    return ", ".join(parts)
+
+
+def _pg_cols(cols: str) -> str:
+    return ", ".join(f'"{c}"' for c in _split_cols(cols).split(", ") if c)
+
+
+def pg_index_name(table: str, name: str) -> str:
+    """MySQL 索引名是表内唯一，PG 索引名在 schema 内全局唯一，统一加表名前缀。
+
+    例：`file` 上的 `uk_tenant_id_object_key` → `file_uk_tenant_id_object_key`。
+    超过 63 字节时截断并追加 8 位哈希，保证确定性（同输入同输出）。
+    """
+    if not table:
+        return name
+    combined = f"{table}_{name}"
+    if len(combined) <= PG_IDENT_MAX:
+        return combined
+    digest = hashlib.sha256(combined.encode("utf-8")).hexdigest()[:8]
+    return f"{combined[: PG_IDENT_MAX - 9]}_{digest}"
+
+
+def _apply_type_map(sql: str, mapping: list[tuple[str, str]]) -> str:
+    out = sql
+    for pat, repl in mapping:
+        out = re.sub(pat, repl, out, flags=re.IGNORECASE)
+    return out
+
+
+def _strip_common(sql: str) -> str:
+    out = sql
+    for pat, repl in STRIP_RULES:
+        out = re.sub(pat, repl, out, flags=re.IGNORECASE)
+    return out
+
+
+def _convert_create_table_pg(block: str, state: _State) -> str:
+    """把单个 CREATE TABLE ...; 块转换为 PG 形态。"""
+    # 先提取表名（在去反引号之前）
+    m = AUTO_INC_RE.search(block)
+    table = m.group("table") if m else ""
+    quote = f'"{table}"'
+
+    # 反引号 → 双引号（列名/表名/索引列引用）
+    body = block.replace("`", '"')
+    body = re.sub(r"\bAUTO_INCREMENT\b", "GENERATED BY DEFAULT AS IDENTITY", body, flags=re.IGNORECASE)
+    body = _apply_type_map(body, TYPE_MAP_PG)
+    body = re.sub(r"\bjson\b(?!\w)", "jsonb", body, flags=re.IGNORECASE)
+    body = _strip_common(body)
+
+    head_end = body.index("(")
+    head = body[:head_end]
+    rest = body[head_end + 1:]
+
+    # 找到与开括号匹配的闭括号（考虑字符串内的括号）
+    depth = 1
+    in_str = False
+    tail_start = -1
+    i = 0
+    while i < len(rest):
+        ch = rest[i]
+        if in_str:
+            if ch == "'":
+                # 处理 '' 转义
+                if i + 1 < len(rest) and rest[i + 1] == "'":
+                    i += 2
+                    continue
+                in_str = False
+        elif ch == "'":
+            in_str = True
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                tail_start = i
+                break
+        i += 1
+    if tail_start < 0:
+        # 结构不完整，原样返回（一致性检查会拦住）
+        return body
+
+    inner = rest[:tail_start]
+    tail = rest[tail_start + 1:].strip()
+
+    constraints: list[str] = []
+    index_stmts: list[str] = []
+    for line in inner.split("\n"):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("--"):
+            constraints.append(line)
+            continue
+
+        m_idx = INDEX_LINE_RE.match(stripped)
+        if m_idx:
+            # 索引名可能在三种组里：qname (双引号), sname (单引号), name (无引号)
+            name = pg_index_name(table, m_idx.group("qname") or m_idx.group("sname") or m_idx.group("name"))
+            cols = _pg_cols(m_idx.group("cols"))
+            kind = m_idx.group("kind").upper()
+            if "UNIQUE" in kind:
+                index_stmts.append(f'CREATE UNIQUE INDEX "{name}" ON {quote} ({cols});')
+            else:
+                index_stmts.append(f'CREATE INDEX "{name}" ON {quote} ({cols});')
+            continue
+
+        if UNIQUE_INLINE_RE.match(stripped):
+            # 未命名 UNIQUE (...) 保持为表内约束（PG 支持）
+            constraints.append(line)
+            continue
+
+        constraints.append(line)
+
+    # 清理约束列表末尾多余逗号
+    while constraints:
+        if constraints[-1].strip() == "" or constraints[-1].strip().startswith("--"):
+            constraints.pop()
+            continue
+        constraints[-1] = re.sub(r",\s*$", "", constraints[-1])
+        break
+
+    # 提取表注释
+    comment_stmt = ""
+    tail_comment = COMMENT_TAIL.search(tail)
+    if tail_comment and table:
+        text = tail_comment.group("text").replace("'", "''")
+        comment_stmt = f"COMMENT ON TABLE {quote} IS '{text}';"
+
+    for stmt in index_stmts:
+        state.add(table, stmt)
+
+    inner_text = "\n".join(constraints)
+    out = f"{head}({inner_text}\n);"
+    if comment_stmt:
+        out += "\n" + comment_stmt
+    return out
+
+
+def _convert_alter_pg(stmt: str, state: _State) -> str:
+    """ALTER TABLE：ADD KEY/INDEX 拆为 CREATE INDEX；DROP INDEX 拆为 DROP INDEX。"""
+    m = re.search(r"^ALTER\s+TABLE\s+`?(?P<table>\w+)`?\s+(?P<actions>.*)$", stmt, re.IGNORECASE | re.DOTALL)
+    if not m:
+        return stmt
+    table = m.group("table")
+    actions_raw = m.group("actions")
+
+    actions: list[str] = []
+    depth = 0
+    in_str = False
+    cur: list[str] = []
+    for ch in actions_raw:
+        if in_str:
+            cur.append(ch)
+            if ch == "'":
+                in_str = False
+            continue
+        if ch == "'":
+            in_str = True
+            cur.append(ch)
+        elif ch == "(":
+            depth += 1
+            cur.append(ch)
+        elif ch == ")":
+            depth -= 1
+            cur.append(ch)
+        elif ch == "," and depth == 0:
+            actions.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(ch)
+    if "".join(cur).strip():
+        actions.append("".join(cur).strip())
+
+    kept: list[str] = []
+    extra: list[str] = []
+    for act in actions:
+        act = act.replace("`", "")
+        m_add = re.match(
+            r"^(?P<kind>ADD\s+UNIQUE\s+KEY|ADD\s+UNIQUE\s+INDEX|ADD\s+KEY|ADD\s+INDEX)\s+"
+            r"""(?:"(?P<qname>[^"]+)"|'(?P<sname>[^']+)'|(?P<name>\w+))\s*\((?P<cols>[^)]*)\)\s*$""",
+            act,
+            re.IGNORECASE,
+        )
+        if m_add:
+            name = pg_index_name(table, m_add.group("qname") or m_add.group("sname") or m_add.group("name"))
+            cols = _pg_cols(m_add.group("cols"))
+            if "UNIQUE" in m_add.group("kind").upper():
+                extra.append(f'CREATE UNIQUE INDEX "{name}" ON "{table}" ({cols});')
+            else:
+                extra.append(f'CREATE INDEX "{name}" ON "{table}" ({cols});')
+            continue
+        m_drop = re.match(r'^DROP\s+INDEX\s+(?:"(?P<qname>[^"]+)"|\'(?P<sname>[^\']+)\'|(?P<name>\w+))\s*$', act, re.IGNORECASE)
+        if m_drop:
+            drop_name = pg_index_name(table, m_drop.group("qname") or m_drop.group("sname") or m_drop.group("name"))
+            extra.append(f'DROP INDEX IF EXISTS "{drop_name}";')
+            continue
+        kept.append(act)
+
+    out_parts: list[str] = []
+    pg_kept = _apply_type_map("\n".join(x.replace("`", "") for x in kept), TYPE_MAP_PG)
+    pg_kept = re.sub(r"\bjson\b(?!\w)", "jsonb", pg_kept, flags=re.IGNORECASE)
+    pg_kept = _strip_common(pg_kept)
+    if pg_kept.strip():
+        out_parts.append(f'ALTER TABLE "{table}"\n  ' + ",\n  ".join(
+            [a for a in pg_kept.split("\n") if a.strip()]
+        ) + ";")
+    out_parts.extend(extra)
+    return "\n\n".join(out_parts)
+
+
+def _convert_statement_pg(stmt: str, state: _State) -> str:
+    s = stmt.strip()
+    if not s:
+        return ""
+    if re.match(r"^SET\s+(NAMES|CHARSET|CHARACTER\s+SET)\b", s, re.IGNORECASE):
+        # MySQL 专有语句：PG 由驱动按 UTF8 建连，不需要 SET NAMES。
+        return ""
+    if re.match(r"^CREATE\s+TABLE\b", s, re.IGNORECASE):
+        return _convert_create_table_pg(s, state)
+    if re.match(r"^ALTER\s+TABLE\b", s, re.IGNORECASE):
+        return _convert_alter_pg(s, state)
+    # 其它语句（例如 UPDATE 数据修复）：去反引号、类型/JSON/函数改写，并补终止符
+    s = s.replace("`", "")
+    s = re.sub(r"\bjson\b(?!\w)", "jsonb", s, flags=re.IGNORECASE)
+    s = _apply_type_map(s, TYPE_MAP_PG)
+    s = _strip_common(s)
+    s = _apply_type_map(s, MYSQL_FUNC_PG)
+    s = s.rstrip()
+    if not s.endswith(";"):
+        s += ";"
+    return s
+
+
+def _iter_statements(raw: str) -> list[str]:
+    """按 ; 拆分 SQL 语句，跳过 -- / # 行注释与 /* */ 块注释中的分号。"""
+    stmts: list[str] = []
+    buf: list[str] = []
+    in_str = False
+    in_block = False
+    for line in raw.split("\n"):
+        stripped = line.strip()
+        if not in_str and not in_block and (not stripped or stripped.startswith("--")):
+            if buf:
+                buf.append(line)
+            continue
+        buf.append(line)
+        # 判断本行是否结束（考虑字符串与块注释内的分号）
+        in_str, in_block = _scan_state(line, in_str, in_block)
+        if not in_str and not in_block and stripped.endswith(";"):
+            stmts.append("\n".join(buf).rstrip().rstrip(";"))
+            buf = []
+    if "".join(buf).strip():
+        stmts.append("\n".join(buf).strip())
+    return stmts
+
+
+def _scan_state(line: str, in_str: bool, in_block: bool) -> tuple[bool, bool]:
+    """扫描一行，返回行尾是否仍在字符串 / 块注释内。
+
+    规则与 MySQL 默认一致：单引号字符串内支持 \\' 与 '' 转义；
+    -- 与 # 从行内任意位置开始行注释；/* */ 可跨行。
+    """
+    i = 0
+    while i < len(line):
+        c = line[i]
+        if in_block:
+            if c == "*" and i + 1 < len(line) and line[i + 1] == "/":
+                in_block = False
+                i += 2
+            else:
+                i += 1
+            continue
+        if in_str:
+            if c == "\\" and i + 1 < len(line):
+                i += 2
+                continue
+            if c == "'" and i + 1 < len(line) and line[i + 1] == "'":
+                i += 2
+                continue
+            if c == "'":
+                in_str = False
+            i += 1
+            continue
+        if c == "-" and i + 1 < len(line) and line[i + 1] == "-":
+            break
+        if c == "#":
+            break
+        if c == "/" and i + 1 < len(line) and line[i + 1] == "*":
+            in_block = True
+            i += 2
+            continue
+        if c == "'":
+            in_str = True
+        i += 1
+    return in_str, in_block
+
+
+def _quotes_open(line: str, in_str: bool) -> bool:
+    """统计单引号（\\' 与 '' 视为转义），返回行尾是否仍在字符串内。"""
+    in_str, _ = _scan_state(line, in_str, False)
+    return in_str
+
+
+def convert_mysql_file_to_pg(raw: str) -> str:
+    state = _State()
+    out: list[str] = []
+    # 保留文件头部注释
+    header: list[str] = []
+    for line in raw.split("\n"):
+        if line.strip().startswith("--") or not line.strip():
+            header.append(line)
+        else:
+            break
+    header_text = "\n".join(header).rstrip()
+    if header_text:
+        out.append(header_text)
+
+    for stmt in _iter_statements(raw):
+        converted = _convert_statement_pg(stmt, state)
+        if converted.strip():
+            out.append(converted)
+
+    # 表索引：按出现顺序追加，CREATE TABLE 之后立即输出，保证建表即可用。
+    if state.indexes:
+        out.append("")
+        out.append("-- 索引（PG 不支持表内 KEY，统一拆为独立 CREATE INDEX）")
+        for table, stmts in state.indexes.items():
+            for st in stmts:
+                out.append(st)
+
+    return "\n\n".join(part for part in out if part.strip()) + "\n"
+
+
+
+
+# ---------- Dameng DM8 conversion (Oracle compatible mode) ----------
+
+TYPE_MAP_DM: list[tuple[str, str]] = [
+    (r"\bbigint\s+unsigned\b", "bigint"),
+    (r"\bint\s+unsigned\b", "integer"),
+    (r"\bsmallint\s+unsigned\b", "smallint"),
+    (r"\btinyint\s*\(\s*\d+\s*\)", "smallint"),
+    (r"\btinyint\b", "smallint"),
+    (r"\bmediumint\b", "integer"),
+    (r"\bdouble\b", "double precision"),
+    (r"\bdatetime\b", "timestamp"),
+    (r"\blongtext\b", "clob"),
+    (r"\bmediumtext\b", "clob"),
+    (r"\bjson\b(?!\w)", "clob"),
 ]
 
 
-def convert_mysql_to_pg(sql: str) -> str:
-    """MySQL → PostgreSQL 14+ 转换。"""
-    out = sql
-    # 去掉反引号
-    out = out.replace("`", "")
-    # AUTO_INCREMENT → GENERATED BY DEFAULT AS IDENTITY
-    out = re.sub(r"\bAUTO_INCREMENT\b", "GENERATED BY DEFAULT AS IDENTITY", out)
-    # UNIQUE KEY(...) → UNIQUE (...)
-    out = re.sub(r"\bUNIQUE\s+KEY\b", "UNIQUE", out)
-    # KEY idx_name(col) → CREATE INDEX 独立语句（后续拆分时处理）
-    # 类型映射
-    for pat, repl in TYPE_MAP_PG.items():
-        out = re.sub(pat, repl, out, flags=re.IGNORECASE)
-    # json → jsonb
-    out = re.sub(r"\bjson\b(?!\w)", "jsonb", out, flags=re.IGNORECASE)
-    # 去掉 STRIP_RULES
-    for pat, repl in STRIP_RULES:
-        out = re.sub(pat, repl, out, flags=re.IGNORECASE)
-    return out
+def _convert_create_table_dm(block: str) -> str:
+    body = block.replace("`", '"')
+    body = re.sub(r"\bAUTO_INCREMENT\b", "", body, flags=re.IGNORECASE)
+    body = _apply_type_map(body, TYPE_MAP_DM)
+    body = _strip_common(body)
+    body = re.sub(r"COMMENT\s+'[^']*'", "", body, flags=re.IGNORECASE)
+    return body
 
 
-def convert_mysql_to_sqlite(sql: str) -> str:
-    """MySQL → SQLite 转换。"""
-    out = sql
-    out = out.replace("`", '"')
-    out = re.sub(r"\bAUTO_INCREMENT\b", "AUTOINCREMENT", out)
-    out = re.sub(r"\bUNIQUE\s+KEY\b", "UNIQUE", out)
-    for pat, repl in TYPE_MAP_SQLITE.items():
-        out = re.sub(pat, repl, out, flags=re.IGNORECASE)
-    for pat, repl in STRIP_RULES:
-        out = re.sub(pat, repl, out, flags=re.IGNORECASE)
-    return out
+def _convert_statement_dm(stmt: str) -> str:
+    stripped = stmt.strip()
+    if not stripped or stripped.startswith("--"):
+        return stmt
+    upper = stripped.upper()
+    if upper.startswith("CREATE TABLE"):
+        return _convert_create_table_dm(stripped)
+    if upper.startswith("ALTER TABLE"):
+        return stripped.replace("`", '"')
+    return stmt
 
 
-CONVERTERS = {"pgsql": convert_mysql_to_pg, "sqlite": convert_mysql_to_sqlite}
+def convert_mysql_file_to_dm(raw: str) -> str:
+    out: list[str] = []
+    header: list[str] = []
+    for line in raw.split("\n"):
+        if line.strip().startswith("--") or not line.strip():
+            header.append(line)
+        else:
+            break
+    header_text = "\n".join(header).rstrip()
+    if header_text:
+        out.append(header_text)
+    for stmt in _iter_statements(raw):
+        converted = _convert_statement_dm(stmt)
+        if converted.strip():
+            out.append(converted)
+    return "\n\n".join(part for part in out if part.strip()) + "\n"
+
+CONVERTERS = {
+    "pgsql": convert_mysql_file_to_pg,
+    "dm": convert_mysql_file_to_dm,
+}
 
 
 def main() -> None:
@@ -108,7 +500,7 @@ def main() -> None:
             raw = f.read_text(encoding="utf-8")
             converted = converter(raw)
             (out_dir / f.name).write_text(converted, encoding="utf-8")
-            print(f"  {f.name} → {out_dir / f.name}")
+            print(f"  {f.name} -> {out_dir / f.name}")
 
     print(f"Done. {args.target} DDL written to {out_dir}")
 

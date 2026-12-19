@@ -7,6 +7,11 @@
 //	go run ./hack/migrate --dsn "mysql:root:root@tcp(127.0.0.1:3306)/recruit?charset=utf8mb4&parseTime=True"
 //	go run ./hack/migrate --seed --dsn "..."   # 建表后追加 docs/db/seed/*.sql
 //	go run ./hack/migrate --baseline --dsn "..." # 已有库：只登记台账，不执行 SQL
+//	go run ./hack/migrate --dsn "pgsql:host=... dbname=..."  # PostgreSQL / Kingbase / OpenGauss
+//	go run ./hack/migrate --driver pgsql --dsn "..."          # 显式指定方言（DSN 前缀无法识别时）
+//
+// 方言选择：优先 --driver，其次从 DSN 前缀推断（mysql: / pgsql: / sqlite:）。
+// pgsql 方言使用 docs/db/ddl/pg 下的 DDL；mysql / sqlite 使用 docs/db/ddl。
 //
 // 默认执行可重复：已登记且 checksum 未变化的文件跳过；checksum 变化视为漂移并中止，
 // 避免生产库被静默改了定义。--dry-run 不连接数据库；--status 只读台账。
@@ -27,9 +32,12 @@ import (
 	"time"
 
 	_ "github.com/gogf/gf/contrib/drivers/mysql/v2"
+	_ "github.com/gogf/gf/contrib/drivers/pgsql/v2"
 	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
+
+	"recruit/server/internal/dbcfg"
 )
 
 const (
@@ -37,12 +45,38 @@ const (
 	dbTimeLayout = "2006-01-02 15:04:05"
 )
 
-const ledgerDDL = `CREATE TABLE IF NOT EXISTS schema_migration (
+// ledgerDDL 按方言返回台账建表语句。MySQL / SQLite 沿用原语句；PostgreSQL 用
+// varchar + timestamp，避免 PG 下 DATETIME 类型不存在。
+func ledgerDDL(driver string) string {
+	if normalizeDriver(driver) == "pgsql" {
+		return `CREATE TABLE IF NOT EXISTS schema_migration (
+	version VARCHAR(191) PRIMARY KEY,
+	checksum VARCHAR(64) NOT NULL,
+	applied_at TIMESTAMP NOT NULL,
+	execution_ms INTEGER NOT NULL
+)`
+	}
+	return `CREATE TABLE IF NOT EXISTS schema_migration (
 	version VARCHAR(191) PRIMARY KEY,
 	checksum VARCHAR(64) NOT NULL,
 	applied_at DATETIME NOT NULL,
 	execution_ms INTEGER NOT NULL
 )`
+}
+
+// normalizeDriver 把各种驱动别名收敛为 mysql / pgsql / sqlite。
+func normalizeDriver(name string) string {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "", "mysql", "tidb", "oceanbase":
+		return "mysql"
+	case "pgsql", "postgres", "postgresql", "kingbase", "kingbasees", "opengauss", "gaussdb":
+		return "pgsql"
+	case "sqlite", "sqlite3":
+		return "sqlite"
+	default:
+		return name
+	}
+}
 
 type migration struct {
 	Version    string
@@ -58,15 +92,21 @@ type planStatus struct {
 }
 
 func main() {
-	dirFlag := flag.String("dir", "", "DDL 目录，默认自动查找 docs/db/ddl")
+	dirFlag := flag.String("dir", "", "DDL 目录，默认按方言自动查找 docs/db/ddl 或 docs/db/ddl/pg")
 	dsnFlag := flag.String("dsn", "", "数据库连接串，默认使用 manifest/config 的 database.default")
+	driverFlag := flag.String("driver", "", "数据库方言（mysql/pgsql/sqlite）；留空则从 DSN 前缀推断")
 	dryRun := flag.Bool("dry-run", false, "只打印将执行的文件，不连接数据库")
 	seed := flag.Bool("seed", false, "建表后执行 docs/db/seed/*.sql 种子数据")
 	statusOnly := flag.Bool("status", false, "只查询台账，不执行 SQL")
 	baseline := flag.Bool("baseline", false, "把当前文件登记为已执行，不执行 SQL（已有库初始化台账）")
 	flag.Parse()
 
-	dir, err := resolveDir(*dirFlag)
+	driver := normalizeDriver(*driverFlag)
+	if driver == "" || *driverFlag == "" {
+		driver = driverFromDSN(*dsnFlag)
+	}
+
+	dir, err := resolveDir(*dirFlag, driver)
 	if err != nil {
 		fatal(err)
 	}
@@ -87,7 +127,8 @@ func main() {
 
 	if *dryRun {
 		total := 0
-		fmt.Printf("migration plan (%d files) from %s:\n", len(plan), dir)
+		fmt.Printf("migration plan (%d files) from %s [driver=%s target=%s]:\n",
+			len(plan), dir, driver, connectionTarget(*dsnFlag, driver))
 		for _, item := range plan {
 			total += len(item.Statements)
 			fmt.Printf("  - %s (%d statements)\n", item.Version, len(item.Statements))
@@ -96,12 +137,12 @@ func main() {
 		return
 	}
 
-	db, err := openDB(*dsnFlag)
+	db, err := openDB(*dsnFlag, driver)
 	if err != nil {
 		fatal(err)
 	}
 	ctx := context.Background()
-	if err = ensureLedger(ctx, db); err != nil {
+	if err = ensureLedger(ctx, db, driver); err != nil {
 		fatal(fmt.Errorf("ensure %s: %w", ledgerTable, err))
 	}
 	records, err := loadRecords(ctx, db)
@@ -135,6 +176,15 @@ func main() {
 		if err = apply(ctx, db, item); err != nil {
 			fatal(err)
 		}
+	}
+	// PG 的 identity 序列不会因为显式 id 插入而推进（MySQL 的 AUTO_INCREMENT 会），
+	// 种子数据导入后必须补一次 setval，否则线上第一条自增写入就撞主键。
+	if normalizeDriver(driver) == "pgsql" {
+		synced, syncErr := dbcfg.SyncIdentity(ctx, db)
+		if syncErr != nil {
+			fatal(syncErr)
+		}
+		fmt.Printf("identity sequences synced: %d\n", synced)
 	}
 	fmt.Printf("migration done: applied=%d skipped=%d drift=0\n", len(state.Pending), len(state.Applied))
 }
@@ -183,8 +233,8 @@ func loadMigration(file, version string) (migration, error) {
 	}, nil
 }
 
-func ensureLedger(ctx context.Context, db gdb.DB) error {
-	_, err := db.Exec(ctx, ledgerDDL)
+func ensureLedger(ctx context.Context, db gdb.DB, driver string) error {
+	_, err := db.Exec(ctx, ledgerDDL(driver))
 	return err
 }
 
@@ -288,21 +338,26 @@ func fatal(err error) {
 	os.Exit(1)
 }
 
-func resolveDir(explicit string) (string, error) {
+func resolveDir(explicit, driver string) (string, error) {
 	if explicit != "" {
 		return explicit, nil
 	}
+	// pgsql 读方言目录 docs/db/ddl/pg；mysql / sqlite 读 docs/db/ddl。
+	subdir := filepath.Join("docs", "db", "ddl")
+	if normalizeDriver(driver) == "pgsql" {
+		subdir = filepath.Join("docs", "db", "ddl", "pg")
+	}
 	candidates := []string{
-		filepath.Join("..", "docs", "db", "ddl"),
-		filepath.Join("docs", "db", "ddl"),
-		filepath.Join("..", "..", "docs", "db", "ddl"),
+		filepath.Join("..", subdir),
+		subdir,
+		filepath.Join("..", "..", subdir),
 	}
 	for _, candidate := range candidates {
 		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
 			return candidate, nil
 		}
 	}
-	return "", errors.New("docs/db/ddl not found, pass --dir")
+	return "", fmt.Errorf("%s not found, pass --dir", filepath.ToSlash(subdir))
 }
 
 func resolveSeedDir() (string, error) {
@@ -355,18 +410,65 @@ func numericPrefix(name string) (int, bool) {
 	return value, err == nil
 }
 
-func openDB(dsn string) (gdb.DB, error) {
+// errDSNRequired 表示非 MySQL 方言必须显式给出 --dsn。
+//
+// DDL 目录按 --driver 选择，而连接在 --dsn 为空时回落到 manifest 的
+// database.default（默认 MySQL）。若不拦截，`--driver pgsql` 会把 PG DDL
+// 打进默认 MySQL 库，因此这里只允许 MySQL 使用 manifest 默认连接。
+var errDSNRequired = errors.New("--dsn is required when --driver is not mysql")
+
+func openDB(dsn, driver string) (gdb.DB, error) {
+	driver = normalizeDriver(driver)
 	if dsn == "" {
+		if driver != "mysql" {
+			return nil, fmt.Errorf("%w (driver=%s); pass --dsn or omit --driver to use manifest database.default", errDSNRequired, driver)
+		}
 		return g.DB(), nil
 	}
-	node := gdb.ConfigNode{Link: dsn}
-	switch {
-	case strings.HasPrefix(dsn, "sqlite:"):
-		node.Type = "sqlite"
-	case strings.HasPrefix(dsn, "mysql:"):
-		node.Type = "mysql"
-	}
+	// --dsn 允许 libpq 关键字式（pgsql:host=... dbname=...），gdb 只认 link 格式。
+	node := gdb.ConfigNode{Link: dbcfg.NormalizeLink(driver, dsn), Type: driver}
 	return gdb.New(node)
+}
+
+// connectionTarget 返回 dry-run 输出中的实际连接目标。
+// --dsn 为空时使用的是 manifest 的 database.default；否则打印归一化后的
+// link，并把密码替换为 ***，避免日志泄漏凭据。
+func connectionTarget(dsn, driver string) string {
+	if strings.TrimSpace(dsn) == "" {
+		return "manifest database.default"
+	}
+	return maskLinkPassword(dbcfg.NormalizeLink(driver, dsn))
+}
+
+// maskLinkPassword 把 gdb link 中 `type:user:password@` 的密码段替换为 ***。
+// 不是 gdb link 形态时原样返回（例如无法识别的 DSN）。
+func maskLinkPassword(link string) string {
+	at := strings.Index(link, "@")
+	if at < 0 {
+		return link
+	}
+	head := link[:at]
+	firstColon := strings.Index(head, ":")
+	if firstColon < 0 {
+		return link
+	}
+	secondColon := strings.Index(head[firstColon+1:], ":")
+	if secondColon < 0 {
+		return link
+	}
+	secondColon += firstColon + 1
+	return head[:secondColon+1] + "***" + link[at:]
+}
+
+// driverFromDSN 从连接串前缀推断方言，例如 "pgsql:host=..." / "mysql:..." / "sqlite::@file(...)"。
+// 无法识别时回退 mysql（与既有默认一致）。
+func driverFromDSN(dsn string) string {
+	dsn = strings.TrimSpace(dsn)
+	idx := strings.Index(dsn, ":")
+	if idx <= 0 {
+		return "mysql"
+	}
+	return normalizeDriver(dsn[:idx])
 }
 
 // splitStatements 按分号拆分 SQL，跳过字符串与注释中的分号。

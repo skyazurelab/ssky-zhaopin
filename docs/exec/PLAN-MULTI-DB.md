@@ -62,6 +62,8 @@
 
 > **状态（2026-12-17）**：第 1–3 项已完成，`go build ./cmd/... ./internal/...` 与
 > `go test ./internal/dialect/... ./internal/repository/...` 通过；第 4、5 项待本地 PG 实例可用后补测。
+> **2026-12-17 复查补充**：SQLite 全量 `go test ./...` 通过；DDL 一致性检查通过（69 表）；本机无 Docker，
+> PG 实跑转为 CI 矩阵验证。同时发现以下 5 个阻塞项，需在阶段三收尾前修复（详见"§2.1 阻塞项清单"）。
 
 1. `interview/repository.go` 的 `DATE_ADD` 通过 `dialect.DateAddExpr()` 分发（PG 用 `scheduled_at + make_interval(mins => ...)`）。
 2. `dbtest.go` 的 `SHOW TABLES` / `TRUNCATE` / 建库语句改用 `dialect`，并支持 `RECRUIT_TEST_DRIVER=pgsql`。
@@ -85,6 +87,35 @@
 
 > 建议路径：**PG → 金仓/OpenGauss → 达梦**（复用度递减，成本递增）。
 
+### 2.1 阻塞项清单（2026-12-17 复查）
+
+| # | 级别 | 问题 | 位置 | 影响 | 修复方案 |
+| --- | --- | --- | --- | --- | --- |
+| B1 | Blocker | PG DDL 中 `KEY idx_xxx (...)` 原样保留，PG 不支持表内 `KEY` 语法，DDL 无法执行 | `tools/db/gen_ddl.py:56`、全部 `docs/db/ddl/pg/*.sql` | PG 建表直接失败，CI pgsql 矩阵必然红 | 生成器把 `KEY`/`UNIQUE KEY` 拆为独立 `CREATE [UNIQUE] INDEX ... ON`；`ON UPDATE CURRENT_TIMESTAMP` 丢失需确认应用层全量显式写 `updated_at`（Q1） |
+| B2 | Major | `UNIQUE KEY name (cols)` → `UNIQUE name (cols)`，PG 需 `CONSTRAINT name UNIQUE (cols)` | 同上 | 同上 | 转换时改写为 `CONSTRAINT <name> UNIQUE (<cols>)` |
+| B3 | Major | 一致性检查只比对表/列集合，未覆盖索引、类型、NOT NULL/DEFAULT | `tools/db/check_ddl_consistency.py` | B1 类问题无法被 CI 拦截 | 扩展解析：索引名/列顺序、标准化列类型、默认值；加"PG DDL 可被 pg 解析"的语法校验 |
+| B4 | Major | `tinyint(1) NOT NULL DEFAULT 0` → `smallint(1)`，Go 侧按 `bool`/`int` 读取 | `docs/db/ddl/pg/007_m16.sql:9` 等 | 需确认 `gconv.Bool("0")`→false 正常；JSON 输出若是 `uint` 会跨库不一致 | 生成器将 `tinyint(1)` 映射为 `smallint`（去精度）并记录"0/1 语义"；补 model 层单测 |
+| B5 | Major | 生产迁移入口 `hack/migrate` 默认只读 `docs/db/ddl`（MySQL 目录），无方言判定 | `server/hack/migrate/main.go:296` | PG 环境无法用现有迁移工具建库，只能靠测试 dbtest | 新增 `--driver` 参数按方言选 `ddl/pg`；`schema_migration` 台账建表语句亦需方言化 |
+
+**新增待确认项（需人工拍板，不自行假设）**：
+
+- Q1：`ON UPDATE CURRENT_TIMESTAMP` 在 PG 下用触发器还是纯应用层维护？倾向应用层，但需全量扫描 `UPDATE` 是否都写 `updated_at`。
+- Q2：时间列在 PG 下用 `timestamptz` 还是 `timestamp`？现生成器保留 `datetime`，需映射并核对 `loc=UTC` 是否贯穿。
+- Q3：`json` → `jsonb` 后，模型层是否依赖键顺序/重复键（一般无，需确认 `moderation`/`platform` 的 `json` 使用）。
+- Q4：`DATE(end_at)`、`DATE(created_at)` 在 PG 可用，但返回 `date` 类型，`Trend` 的 `row["d"].String()` 格式（`2026-12-17` vs `... 00:00:00`）需补断言。
+- Q5：`ILIKE` 已统一，但 `ORDER BY` collation 差异会让中英文排序跨库不同，是否接受（一般可接受）。
+
+### 2.2 下一步执行顺序（建议）
+
+1. **修 B1/B2**：改 `gen_ddl.py`，重新生成 `docs/db/ddl/pg/*.sql`，本地用 `pglast`/`psql` 语法校验（无 Docker 时至少静态校验）。
+2. **修 B3**：扩展一致性检查，加入"PG DDL 中不得出现裸 `KEY` / `UNIQUE <name>`"规则，防回归。
+3. **修 B5**：`hack/migrate` 增加 `--driver`，CI pgsql job 用它建库后跑 E2E 冒烟。
+4. **补 B4/Q4 单测**：tinyint 布尔语义、`DATE()` 输出格式。
+5. **跑 CI pgsql 矩阵**：本机无 Docker，依赖 GitHub Actions 实跑；红则按报错逐条修。
+6. **达梦/金仓**：PG 全绿后再启动，复用 `dialect` 接口。
+
+> 依赖关系：第 5 步依赖 1–3；第 6 步依赖第 5 步。
+
 ## 3. 交付与验收
 
 1. **CI 矩阵**：`go test ./...` 分别在 `sqlite` / `mysql` / `pgsql` 三种 `RECRUIT_TEST_DRIVER` 下跑通（84 个包）。
@@ -102,3 +133,429 @@
 
 ---
 *Created: 2026-12-17*
+
+---
+
+## 5. 执行记录（2026-12-17 16:30 更新）
+
+### B1/B2 修复完成
+
+**`tools/db/gen_ddl.py` 重写要点：**
+
+- `INDEX_LINE_RE` 正则支持带引号的索引名（`` `idx_xxx` `` / `"idx_xxx"`）
+- `_convert_create_table_pg`：在 CREATE TABLE 内扫描 `KEY`/`UNIQUE KEY` 行，拆为独立 `CREATE [UNIQUE] INDEX ... ON "table" (...)` 语句，追加在表定义之后
+- `_convert_alter_pg`：`ALTER TABLE ... ADD KEY` / `DROP INDEX` 同样转换；`ADD UNIQUE KEY` → `CREATE UNIQUE INDEX`
+- 类型映射：`bigint unsigned` → `bigint`、`tinyint(1)` → `smallint`、`datetime` → `timestamp`、`json` → `jsonb`
+- `ON UPDATE CURRENT_TIMESTAMP` 被剥离（应用层维护 `updated_at`）
+
+**生成结果验证：**
+
+```
+$ python -I tools/db/gen_ddl.py --target pgsql --out docs/db/ddl/pg
+  001_platform.sql -> docs\db\ddl\pg\001_platform.sql
+  ... (8 files)
+Done.
+
+$ python -I tools/db/check_ddl_consistency.py
+OK. 69 tables consistent between MySQL and PG.
+```
+
+### B3 一致性检查器扩展
+
+**新增规则：**
+
+- 索引名集合一致性：MySQL `KEY idx_xxx` ↔ PG `CREATE INDEX "idx_xxx"`
+- ALTER TABLE 中的 `ADD KEY` / `ADD UNIQUE KEY` 也纳入比对
+- PG DDL 裸 `KEY` / `UNIQUE KEY` 拦截（必须在表外）
+- 列类型标准化后比对（`bigint unsigned` → `bigint` 等等价映射）
+
+### 剩余阻塞项状态
+
+| # | 状态 | 说明 |
+| --- | --- | --- |
+| B1 | ✅ 已修复 | PG DDL `KEY` 拆分逻辑完成 |
+| B2 | ✅ 已修复 | `UNIQUE KEY` → `CONSTRAINT` / `CREATE UNIQUE INDEX` |
+| B3 | ✅ 已完成 | 一致性检查器扩展，CI 可拦截回归 |
+| B4 | ⏳ 待补单测 | `tinyint(1)` 布尔语义、JSON 输出格式 |
+| B5 | ⏳ 待改 migrate | `hack/migrate` 增加 `--driver` 参数 |
+
+### 下一步
+
+1. **跑 CI pgsql 矩阵**：本机无 Docker，依赖 GitHub Actions 实跑验证
+2. **补 B4 单测**：tinyint 布尔语义、`DATE()` 输出格式断言
+3. **修 B5**：`hack/migrate --driver pgsql` 支持生产迁移
+4. **达梦/金仓**：PG 全绿后再启动
+
+---
+*Last updated: 2026-12-17 16:30*
+
+## 6. B4 / B5 完成记录（2026-12-17 17:40）
+
+### B4：tinyint 布尔与 DATE() 语义单测
+
+新增 `server/internal/testkit/dbtest/semantics_test.go`，在真实驱动下断言：
+
+- `TestTinyintFlagReadBack`：写入 0/1 后读回必须是整数（不得被驱动映射成 bool），覆盖 PG `smallint` 与 MySQL/SQLite 的差异。
+- `TestDateFuncReturnsYMD`：`DATE(created_at)` 在各库读回统一为 `YYYY-MM-DD`（PG 返回 date 类型、SQLite 返回 TEXT）。
+
+本地 SQLite 验证通过；MySQL/PG 由 CI 矩阵覆盖。
+
+### B5：`hack/migrate` 方言化
+
+- 新增 `--driver`（mysql/pgsql/sqlite），留空则从 DSN 前缀推断（含 kingbase/opengauss/gaussdb 别名）。
+- pgsql 读 `docs/db/ddl/pg`，mysql/sqlite 读 `docs/db/ddl`。
+- `schema_migration` 台账按方言建表：PG 用 `TIMESTAMP`，MySQL/SQLite 用 `DATETIME`。
+- 引入 `contrib/drivers/pgsql` 驱动；`openDB` 显式设置 `Type`。
+- 新增单测：`TestDriverFromDSN`、`TestLedgerDDLByDriver`、`TestNormalizeDriver`。
+
+验证：
+
+```
+$ go run ./hack/migrate --dry-run                                   # mysql: 8 files
+$ go run ./hack/migrate --dry-run --driver pgsql                    # pgsql: 8 files, 327 statements
+$ go test ./...                                                     # 全绿
+```
+
+### 剩余
+
+- CI pgsql / mysql 矩阵仍红（`20dff86` 与本次提交均失败，日志需登录查看）——需拿到 `Run tests` 输出定位根因。
+- 达梦/金仓待 PG 全绿后启动。
+
+---
+*Last updated: 2026-12-17 17:40*
+
+## 7. CI 红因定位与修复（2026-12-17 21:40）
+
+首次拿到 CI job 日志（`GET /actions/runs/{id}/logs` 返回 200），定位到两类根因**都不是 DDL 本身**，
+而是测试基建与生成器缺陷，共 294 条失败 / 每个 job：
+
+### 7.1 PG：DSN 格式不被 gdb 接受（阻断，294 条）
+
+```
+connect pgsql server: invalid link configuration:
+pgsql:host=127.0.0.1 port=5432 user=recruit *** dbname=recruit_test sslmode=disable
+```
+
+gdb 的 `linkPattern` 只接受 `type:user:pass@tcp(host:port)/dbname?param`，而 CI 传的是 libpq
+关键字式。所有包在 `gdb.New` 处就失败，一条 DDL 都没执行。
+
+修复（`internal/testkit/dbtest`）：
+
+- 新增 `normalizeLink`：关键字式自动转 gdb link（`sslmode` 等参数进 `Extra`），两种写法都支持；
+- `DriverName` 收敛别名（`postgres` / `kingbase` / `opengauss` / `gaussdb` → `pgsql`）；
+- PG 隔离单位改为 **schema**：`configNode` 保留 DSN 的 database，用 `Namespace`（`search_path`）
+  指向按测试包生成的 schema；原实现「改 dbname」在 PG 上会连到不存在的库；
+- `DROP SCHEMA` 在 PG 下加 `CASCADE`。
+
+### 7.2 MySQL：测试账号缺建库权限
+
+```
+drop schema recruit_t_xxx: Error 1044 (42000): Access denied for user 'recruit'@'%'
+```
+
+`dbtest` 为每个测试包 `DROP/CREATE DATABASE`，而服务镜像只给 `MYSQL_USER` 授了 `MYSQL_DATABASE`。
+修复：CI 增加 `Grant schema privileges` 步骤（`docker exec` 进 mysql 容器执行 `GRANT ALL ON *.*`）。
+
+### 7.3 生成器缺陷（PG DDL 实际不可执行）
+
+日志暴露后才逐条验证生成物，发现 4 个此前静态检查漏掉的问题：
+
+| # | 问题 | 影响 | 修复 |
+| --- | --- | --- | --- |
+| G1 | `CREATE TABLE ...)` **没有分号** | 与下一条 `COMMENT ON` / `CREATE TABLE` 粘连成非法 SQL | 生成器为每条语句补 `;` |
+| G2 | 索引名跨表重名（26 个名字冲突，如 `idx_tenant_id_created_at` 出现 50 次） | PG 索引名在 schema 内全局唯一，第二条即 `relation already exists` | `pg_index_name(table, name)` 加表名前缀，超 63 字节截断 + 8 位哈希；`DROP INDEX` 同步 |
+| G3 | `SET NAMES utf8mb4` 原样保留 | PG 无此语法 | 生成器丢弃 MySQL 专有 SET |
+| G4 | `UPDATE ... SUBSTRING_INDEX(...) AS UNSIGNED` | PG 无此函数 | 改写为 `split_part(...)` + `CAST(... AS integer)` |
+
+### 7.4 新增校验（防止同类回归）
+
+- `check_ddl_consistency.py`：索引名按同一前缀规则换算后比对；PG 索引名全局唯一；每条语句必须以 `;`
+  结束；**安装 pglast 时用 PostgreSQL 官方语法解析全部 PG DDL**（当前 397 条语句全部通过）。
+- CI 新增 `check-ddl` job：重新生成 PG DDL 后 `git diff --exit-code`，确保「MySQL 唯一事实源」不被绕过。
+
+### 7.5 验证结果（本地）
+
+```
+$ python tools/db/check_ddl_consistency.py      # 含 pglast 语法解析
+OK. 69 tables consistent between MySQL and PG.
+$ go run ./hack/migrate --dry-run --driver pgsql
+dry-run: 8 files, 397 statements; database not touched
+$ go test ./...                                  # sqlite 全绿
+```
+
+---
+
+*Last updated: 2026-12-17 21:40*
+
+## 8. PG 测试夹具与 identity 序列（2026-12-17 22:30）
+
+修完 7.1–7.3 后，PG 仍有一类失败，且不表现在建表阶段：
+
+```
+POST /admin/v1/agreements → 500 {"code":50001,"msg":"协议写入失败"}
+insert into "agreement"(...) returning "id":
+  pq: duplicate key value violates unique constraint "agreement_pkey"
+```
+
+### 8.1 根因：MySQL 与 PG 的自增推进规则不同
+
+| 行为 | MySQL | PostgreSQL |
+| --- | --- | --- |
+| 显式写 `id = 1..8` | `AUTO_INCREMENT` 计数器推进到 9 | identity 序列**不动**，仍从 1 开始 |
+| 之后第一条自增插入 | 取 9，正常 | 取 1，撞主键 |
+
+测试夹具普遍用显式 id 播种（23 个测试文件、240 处），所以在 PG 下几乎每个模块包
+的"播种后创建"用例都会 500。
+
+### 8.2 修复（`internal/testkit/dbtest`）
+
+| 新增 | 作用 |
+| --- | --- |
+| `SyncIdentity(t, db)` | 把当前 schema 内所有 identity 列按 `setval(seq, MAX(id)+1, false)` 推进到最大值之后；sqlite / MySQL 为空操作 |
+| `NeedsSchema()` | 报告是否需要在连接上自建表（仅 sqlite 为真），替换测试里散落的 `IsMySQL()` 判断 |
+| `RenameTable(t, db, from, to)` | 让表暂时不可用的负向用例：MySQL `RENAME TABLE`、PG `ALTER TABLE ... RENAME TO` |
+
+调用点：各模块 `newEnv` 播种结束后、`testkit.SeedAdminPermission` 末尾（也会显式写
+admin id）、以及 reminder / jobs / company 三个自己建库的包。
+
+同时修掉两处 PG 隐患：`jobs`、`reminder` 原来写的是 `if dbtest.IsMySQL() { return db }`，
+PG 模式下会继续执行 sqlite 建表语句（`AUTOINCREMENT`）直接报错。
+
+### 8.3 生产路径同样需要（已完成）
+
+`hack/migrate --seed` 往 PG 导入种子数据时同样不会推进序列，导入后必须执行同样的
+`setval`，否则线上第一个自增写入就会撞主键。
+
+实现见 §9.3：迁移/播种结束后由 `hack/migrate` 调用 `dbcfg.SyncIdentity`；该 helper
+同时被 `dbtest.SyncIdentity` 复用，SQL 生成与标识符引用只有一份实现。所有 identity 列
+合并进单个 `DO $$ ... $$` 块执行（原有 dbtest 实现是每列一次往返，约 67 次）。
+
+### 8.4 本地验证
+
+- `go test`（sqlite 全量 + 目标包）：通过。
+- PGlite（PG 16 WASM）单包验证：夹具播种后可正常自增插入（PGlite 不识别 `search_path`
+  启动参数，仅能验证 DDL 与 identity 语义，隔离性仍由 CI 的真实 PG 覆盖）。
+
+---
+
+*Last updated: 2026-12-17 22:30*
+
+## 9. PG 第二轮：保留字与方言引用（2026-12-18 09:30）
+
+identity 修好后 PG 矩阵从 294 条失败降到 13 条，全部集中在 `jobseeker` 与 `resume`
+两个包的"求职者列表 / 人才库"查询，日志里能直接拿到 SQL：
+
+```
+ERROR: syntax error at or near "." at character 12
+STATEMENT: SELECT user.id,user.mobile,... FROM "user" LEFT JOIN (...) lr ON ...
+
+ERROR: syntax error at or near "`" at character 90
+STATEMENT: ... user_id NOT IN (SELECT id FROM `user` WHERE tenant_id = $2 ...)
+```
+
+### 9.1 根因
+
+1. **`user` 是 PostgreSQL 保留字**。`Fields("user.id", ...)` 里以字符串传入的字段
+   不会经过 gdb 的 `QuoteString`，原样拼进 SQL；PG 下 `user.id` 直接语法错误
+   （MySQL 只把 `user` 当普通标识符，所以一直没暴露）。
+2. **手写 SQL 片段用了 MySQL 反引号**（`resume` 的人才库可见性子查询）。
+3. `SUM(user.status = 'active')` 只有 MySQL 认，PG 的布尔值不能 `SUM`。
+
+### 9.2 修复
+
+| 位置 | 改动 |
+| --- | --- |
+| `repository/jobseeker` | `Fields("user.x")` → `FieldsPrefix("user", ...)`（gdb 按方言加引号）；JOIN 条件与 `Like()` 片段改用 `dialect.Quote("user")`；`Where("status")`/`Where("id")` 交给 gdb 自动加表前缀 |
+| `repository/resume` | 子查询里的 `` `user` `` → `dialect.Quote("user")` |
+| `repository/jobseeker` 汇总 | `SUM(...)` → `SUM(CASE WHEN ... THEN 1 ELSE 0 END)` |
+
+### 9.3 生产路径补齐
+
+- `internal/dbcfg`：把 DSN 归一化（libpq 关键字式 → gdb link）从 `dbtest` 提到公共包，
+  `hack/migrate --dsn "pgsql:host=..."` 现在能直接用（此前会报 invalid link）。
+- `hack/migrate`：迁移/播种结束后对 PG 执行一次 `setval`（同 §8.3），输出同步的序列数。
+
+### 9.4 验证
+
+```
+$ go test ./...                       # sqlite 全量通过
+$ go test ./internal/dbcfg/... ./hack/migrate/...
+ok  recruit/server/internal/dbcfg
+ok  recruit/server/hack/migrate
+```
+
+### 9.5 CI 结果（`5e8d2a7`，PR #1）
+
+四个矩阵全部通过，PG 从 294 条失败清零：
+
+```
+Test (SQLite)       success
+Test (MySQL)        success
+Test (PostgreSQL)   success
+DDL consistency     success
+```
+
+至此阶段三（运行时方言适配）的阻塞项 B1–B5 与后续发现的 identity / 保留字问题全部关闭，
+可以进入阶段四（金仓 / OpenGauss / 达梦）。仍待人工确认的 Q1–Q5 不影响本阶段结论。
+
+## 10. Q1：UPDATE 是否显式写 updated_at（2026-12-18）
+
+> §10.1–§10.5 是方案决策前的摸查记录（代码行号按改动前的 `d32dc3d` 计）；
+> §10.6 是已采用的落地方案与验证结果。
+>
+> **已采用方案：公共 helper 统一补 `updated_at`**（不引入 PG 触发器，不改 DDL 产物）。
+
+### 10.1 口径
+
+- 范围：`server/internal` 下非测试 Go 代码。
+- 计数单位：实际发出 UPDATE 的执行点——gdb `Model(...).Update()`（含链式写法）
+  以及唯一一处手写 `UPDATE` SQL；服务层仅转发请求的 `svc.Update` 不计。
+- 判定：该 UPDATE 的 data 映射是否包含 `updated_at`。公共包装函数（如
+  `tenantrepo.Update(ctx, table, data, ...)`、`platform.UpdateTenant`）按其调用点下钻：
+  包装函数自身不注入时，以调用方是否写入为准。
+
+### 10.2 汇总
+
+| 项 | 数量 |
+| --- | ---: |
+| UPDATE 执行点总数 | 60（gdb 59 + 手写 SQL 1） |
+| 显式写 `updated_at` | 35 |
+| 依赖 MySQL `ON UPDATE CURRENT_TIMESTAMP` | 25 |
+
+25 处中有 7 处是平台侧通用 update 包装，被 14 条业务调用路径共享（下表标 `*`）；
+按业务路径计，缺失 `updated_at` 的路径共 32 条。
+
+### 10.3 依赖 `ON UPDATE` 的 25 处执行点
+
+| 文件:行 | 更新对象 | 说明 |
+| --- | --- | --- |
+| `repository/jobseeker/repository.go:245` | `user` | 后台改求职者账号状态 |
+| `repository/order/repository.go:475` | `company_package_order` | 取消订阅 |
+| `repository/order/repository.go:624` | `payment_order` | `GrantPackage` 标记 `biz_synced_at` |
+| `repository/order/repository.go:762` | `job` | `RedeemBoostCredit` 写 `is_top/topped_until` |
+| `repository/order/repository.go:794` | `payment_order` | `GrantBoost` 标记 `biz_synced_at` |
+| `repository/order/repository.go:825` | `job_top_order` | 置顶单生效 |
+| `repository/order/repository.go:831` | `job` | 置顶生效 |
+| `repository/order/repository.go:1098` | `payment_order` | 支付成功状态迁移 |
+| `repository/order/repository.go:1114` | `payment_order` | 记录支付回调报文 |
+| `repository/order/repository.go:1124` | `job_top_order` | 关闭待生效置顶单 |
+| `repository/platform/lifecycle.go:83` | `tenant` | 租户生命周期推进 |
+| `repository/platform/lifecycle.go:172` | `tenant_subscription` | 同步订阅状态 |
+| `repository/platform/repository.go:151` `*` | `tenant` | `UpdateTenant`，6 条调用路径均未写 |
+| `repository/platform/repository.go:280` `*` | `tenant_domain` | `UpdateDomain`，2 条路径均未写 |
+| `repository/platform/repository.go:301` | `tenant_domain` | 清除主域名标记 |
+| `repository/platform/repository.go:310` | `tenant_domain` | 设置主域名标记 |
+| `repository/platform/repository.go:378` `*` | `package` | `UpdatePackage`，1 条路径未写 |
+| `repository/platform/repository.go:453` `*` | `tenant_quota` | `UpdateQuota`，1 条路径未写 |
+| `repository/platform/repository.go:465` | `tenant_quota` | 回写实时用量 |
+| `repository/platform/repository.go:519` `*` | `tenant_subscription` | `UpdateSubscription`，1 条路径未写 |
+| `repository/platform/repository.go:596` `*` | `tenant_wechat` | `UpsertWechat` 更新分支，2 条路径未写 |
+| `repository/platform/repository.go:741` `*` | `platform_impersonation_log` | `UpdateImpersonation`：吊销路径未写；消费票据路径显式写 |
+| `repository/platform/repository.go:751` | `platform_impersonation_log` | 过期票据置 expired |
+| `repository/platform/repository.go:883` | `tenant` | `GrantSubscriptionBundle` 更新有效期 |
+| `repository/platform/repository.go:908` | `tenant_quota` | `GrantSubscriptionBundle` 重置上限 |
+
+### 10.4 需要留意的「靠调用方自觉」包装
+
+以下包装自身不写 `updated_at`，当前所有调用方都显式写入，因此暂未列入上表，
+但后续新增调用点容易遗漏：`company.Update` / `UpdateMember` / `EnableMemberWithQuota`、
+`jobpost.Update` / `UpdateWithQuota`、`resume.Update`、`auth.UpdateUser` /
+`UpdateResume`，以及 `tenant.Update` 这个最终落到 gdb 的通用入口。
+
+### 10.5 影响与待决策项
+
+PG DDL 由生成器移除 `ON UPDATE CURRENT_TIMESTAMP`，上述 25 处 UPDATE 在 PG 下不会推进
+`updated_at`（列默认值只在 INSERT 时生效）。可选处理方式：
+
+1. 在列出的执行点/调用点补 `updated_at`（与 MySQL 下 `ON UPDATE` 的取值一致）；
+2. 为 PG 生成 `BEFORE UPDATE` 触发器（DDL 侧统一维护，需同步改生成器与一致性检查）；
+3. 接受这些路径的 `updated_at` 不更新（仅当确认它们不参与排序/增量同步）。
+
+建议优先处理平台租户/配额/订阅与订单支付链路（表格前半部分），它们可能被后台按
+`updated_at` 排序或用于运营排查。最终取舍由人工确认后再改业务代码。
+
+### 10.6 落地实现：公共 helper 统一补 `updated_at`（2026-12-18）
+
+人工已选定上文方式 1（应用层统一补 `updated_at`）。实现收敛到两个公共写入入口，
+不改 DDL、不加触发器。
+
+#### 10.6.1 两个公共入口
+
+| 入口 | 位置 | 覆盖范围 |
+| --- | --- | --- |
+| 租户作用域 Update hook | `server/internal/repository/tenant/model.go:102`（`tenantHook` 的 `Update`） | 所有经 `tenantrepo.Model(ctx, table)` 的更新：`tenantrepo.Update`（24 个调用点）、各域 `scoped` / `scopedModel` 包装（company / jobpost / resume / notification / interview / conversation / application / file）、以及直接 `tenantrepo.Model(...).Unscoped()` / `.TX(tx)` / `.Data(...).Update()` 的调用点（jobseeker / order / quota / auth / moderation / resume / company / interview / notification 等）。`.Unscoped()` 与 `.TX(tx)` 都会克隆模型而保留 hook，已验证。 |
+| 平台侧 `injectUpdatedAt` | `server/internal/repository/platform/repository.go:67`（同文件与 `lifecycle.go` 共 15 处调用） | 平台表不走租户 hook，需显式调用：7 个共享包装 `UpdateTenant`、`UpdateDomain`、`UpdatePackage`、`UpdateQuota`、`UpdateSubscription`、`UpsertWechat`（更新分支）、`UpdateImpersonation`；另有 `ClearPrimaryDomain`、`MarkPrimaryDomain`、`SetQuotaUsed`、`ExpireImpersonations`、`GrantSubscriptionBundle`（租户有效期 + 配额上限两处事务内更新）、`AdvanceTenantLifecycle`（租户状态 + 最近一期订阅）。 |
+
+两者共用同一语义：
+
+- 调用方显式传入 `updated_at`（字符串或 `time.Time`）→ **原值保留，不覆盖**。
+- 未传入或值为 `nil` → 写入 `time.Now().UTC().Format("2006-01-02 15:04:05")`，
+  与仓库既有 `const dbTimeLayout = "2006-01-02 15:04:05"` 一致。
+- 只增加 SET 列，**不改 WHERE、不改 RowsAffected 的读取方式**，状态机/并发判定语义不变。
+
+#### 10.6.2 覆盖情况
+
+- §10.3 的 25 处依赖 `ON UPDATE` 的执行点：全部覆盖。
+- §10.4 的「靠调用方自觉」包装（`company.Update` / `UpdateMember` /
+  `EnableMemberWithQuota`、`jobpost.Update` / `UpdateWithQuota`、`resume.Update`、
+  `auth.UpdateUser` / `UpdateResume`、`tenant.Update`）：因最终都走租户 Update hook，
+  即使调用方遗漏也会自动补上。
+- 7 个平台共享包装的 14 条业务调用路径全部覆盖；后续新增调用点自动生效。
+- 手写 SQL：`repository/activity/repository.go:103` 已显式写 `updated_at = ?`，确认无需改动。
+
+#### 10.6.3 特例与未纳入项
+
+| 项 | 处理 | 理由 |
+| --- | --- | --- |
+| `expiry/expiry.go:127` | 不改（已显式写 `updated_at`） | 直接持有 `gdb.DB`，不走租户 hook；原代码已带时间。 |
+| `jobseeker.UpdateStatus`、订单/支付状态机、取消订阅等 | 走 hook，仅多带 `updated_at` | 条件与外层 RowsAffected 判定保持原样；「已停用再停用」「重复取消」仍靠 `WHERE status = 旧值` 返回 0 行。 |
+| `user_status_log` | 不处理 | 全库唯一没有 `updated_at` 列的表，且只有 INSERT（`repository/jobseeker/repository.go:254`），无 UPDATE。 |
+| `SetQuotaUsed`（`tenant_quota.used_value` 计数器回写） | 仍补 `updated_at` | MySQL 现有 `ON UPDATE CURRENT_TIMESTAMP` 本来就会推进该列；补上是保持跨库一致，而非新增语义。若产品希望「仅回写用量不推进更新时间」，需另行决策。 |
+| `platform_impersonation_log` 过期标记 | 仍补 `updated_at` | 同上；消费票据路径本来就显式写，吊销/过期路径补齐后一致。 |
+| 平台审计/操作日志表（`platform_audit_log`、`tenant_operation_log`） | 不涉及 | 只有 INSERT，无 UPDATE。 |
+
+#### 10.6.4 时间语义核对（MySQL vs PG）
+
+- MySQL DDL：`updated_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP`；
+  连接串 `parseTime=True&loc=UTC`。
+- PG DDL（`gen_ddl.py` 产物）：`updated_at timestamp`（无时区），生成器已移除 `ON UPDATE`。
+- 应用层写入的是同一 UTC 字符串（秒级）。MySQL 以 `loc=UTC` 读出 `time.Time`，PG 的
+  `timestamp` 原样保存、原样读回。**结论：应用层统一写 UTC 后，MySQL 与 PG 读回一致。**
+- 补充：INSERT 未显式给 `updated_at` 时走列默认值 `CURRENT_TIMESTAMP`，两端都取
+  **数据库会话时区**的当前时间（`loc` 只影响解析，不影响服务端 `time_zone`）。这与本次
+  UPDATE 改造无关，属于既有行为；若生产与 CI 的会话时区统一为 UTC，则写入值也是 UTC。
+- 需要记录的差异：改造前，依赖 MySQL `ON UPDATE CURRENT_TIMESTAMP` 的路径取的是
+  **数据库会话/服务器时区**的当前时间，若生产 server `time_zone` 不是 UTC，写入值并非 UTC；
+  改造后这些路径统一为 UTC。历史数据中可能存在少量非 UTC 值，属既有数据问题，
+  本次不迁移（DDL 与数据变更需单独评审）。
+
+#### 10.6.5 剩余风险
+
+1. **MySQL `RowsAffected` 是「实际变更行数」**：若一次 UPDATE 除 `updated_at` 外字段
+   都没变化，改造前返回 0，改造后因 `updated_at` 变化返回 1。已核对的 409/并发判定都以
+   `WHERE 状态 = 旧值` 为前提，不受影响；但若后续新增「以 0 行判断无变化」的调用，
+   需要复核。SQLite 的 `changes()` 计的是匹配行数，本地单测无法暴露该差异，需 CI MySQL 矩阵确认。
+2. **平台侧新增更新点**不会自动注入，必须显式调用 `injectUpdatedAt`；建议后续把平台表
+   也挂统一 hook，或增加静态检查。
+3. `injectUpdatedAt` 只处理 `map[string]any`（含 `gdb.Map` 别名）；若未来出现
+   string/struct 形式的 update data，需要扩展。
+4. 本地仅验证 SQLite；MySQL / PG 矩阵依赖 CI。
+
+#### 10.6.6 验证
+
+- 新增单测（`server/internal/repository/tenant/model_test.go`）：
+  `TestInjectUpdatedAtExplicitPreserved`（显式值不被覆盖）、
+  `TestInjectUpdatedAtMissingFilled`（缺省补当前 UTC）、
+  `TestUpdateInjectionKeepsWhereSemantics`（条件不匹配仍 0 行、跨租户仍 0 行）。
+- 平台 helper 单测（`server/internal/repository/platform/updated_at_test.go`）：
+  `TestInjectUpdatedAtPreservesExplicit`、`TestInjectUpdatedAtFillsMissingAndNil`，
+  同时覆盖 `map[string]any` 与 `g.Map` 两种写法。
+- `go test ./...`（`RECRUIT_TEST_DRIVER` 默认 SQLite）全绿；
+  `jobseeker` / `order` / `platform` / `expiry` 相关包全绿，既有负向用例（重复停用、
+  重复取消、重复退款等断言 0 行/409）未做任何修改。
+
+---
+
+*Last updated: 2026-12-18 15:00*
+
+

@@ -340,7 +340,9 @@ func activeAccountOnly(ctx context.Context, m *gdb.Model) *gdb.Model {
 	if tenantID <= 0 {
 		return m
 	}
-	return m.Where("user_id NOT IN (SELECT id FROM `user` WHERE tenant_id = ? AND status <> ?)", tenantID, "active")
+	// user 在 PostgreSQL 是保留字，标识符引号必须按方言生成（MySQL `user`、PG "user"）。
+	d := dialect.ForDB(tenantrepo.DB())
+	return m.Where("user_id NOT IN (SELECT id FROM "+d.Quote("user")+" WHERE tenant_id = ? AND status <> ?)", tenantID, "active")
 }
 
 // talentOrderClause 把契约 sort 参数限制在白名单内，杜绝 SQL 注入。

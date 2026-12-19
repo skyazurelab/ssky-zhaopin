@@ -1,0 +1,86 @@
+"""gen_ddl 语句切分器的回归测试。
+
+运行：
+    python -m unittest discover -s tools/db -p "test_*.py" -v
+
+CI 的 check-ddl job 会执行同一命令，防止生成器在字符串 / 注释边界上悄悄回归。
+"""
+
+import unittest
+
+from gen_ddl import _iter_statements, _quotes_open
+
+
+class IterStatementsTest(unittest.TestCase):
+    def test_semicolon_inside_string(self):
+        raw = "INSERT INTO t VALUES ('a;b');\nSELECT 1;\n"
+        self.assertEqual(
+            _iter_statements(raw),
+            ["INSERT INTO t VALUES ('a;b')", "SELECT 1"],
+        )
+
+    def test_double_dash_inside_string(self):
+        raw = "INSERT INTO t VALUES ('a--b');\nSELECT 1;\n"
+        self.assertEqual(
+            _iter_statements(raw),
+            ["INSERT INTO t VALUES ('a--b')", "SELECT 1"],
+        )
+
+    def test_escaped_quote_keeps_string_open(self):
+        raw = "INSERT INTO t VALUES ('a\\'b;c');\nSELECT 1;\n"
+        self.assertEqual(
+            _iter_statements(raw),
+            ["INSERT INTO t VALUES ('a\\'b;c')", "SELECT 1"],
+        )
+
+    def test_doubled_quote_escape(self):
+        raw = "INSERT INTO t VALUES ('it''s; fine');\nSELECT 1;\n"
+        self.assertEqual(
+            _iter_statements(raw),
+            ["INSERT INTO t VALUES ('it''s; fine')", "SELECT 1"],
+        )
+
+    def test_crlf_line_endings(self):
+        raw = "SELECT 1;\r\nSELECT 2;\r\n"
+        self.assertEqual(_iter_statements(raw), ["SELECT 1", "SELECT 2"])
+
+    def test_semicolon_inside_block_comment(self):
+        raw = "/*\n ; block comment ;\n*/\nSELECT 1;\n"
+        self.assertEqual(_iter_statements(raw), ["/*\n ; block comment ;\n*/\nSELECT 1"])
+
+    def test_apostrophe_inside_block_comment(self):
+        # 块注释里的单引号不能影响后续语句的切分。
+        raw = "/* it's ; a comment */\nSELECT 1;\n"
+        self.assertEqual(_iter_statements(raw), ["/* it's ; a comment */\nSELECT 1"])
+
+    def test_comments_are_skipped_before_first_statement(self):
+        raw = "-- header; with semicolon\n\nSELECT 1;\n"
+        self.assertEqual(_iter_statements(raw), ["SELECT 1"])
+
+    def test_trailing_statement_without_semicolon(self):
+        self.assertEqual(_iter_statements("SELECT 1"), ["SELECT 1"])
+
+    def test_empty_input(self):
+        self.assertEqual(_iter_statements(""), [])
+
+
+class QuotesOpenTest(unittest.TestCase):
+    def test_open_and_close(self):
+        self.assertTrue(_quotes_open("VALUES ('abc", False))
+        self.assertFalse(_quotes_open("abc');", True))
+
+    def test_escaped_quote_does_not_close(self):
+        self.assertTrue(_quotes_open("'a\\'b", False))
+        self.assertFalse(_quotes_open("'a\\'b';", False))
+
+    def test_doubled_quote_does_not_close(self):
+        self.assertTrue(_quotes_open("'it''s", False))
+        self.assertFalse(_quotes_open("'it''s';", False))
+
+    def test_unrelated_line_keeps_state(self):
+        self.assertTrue(_quotes_open("no quotes here", True))
+        self.assertFalse(_quotes_open("no quotes here", False))
+
+
+if __name__ == "__main__":
+    unittest.main()

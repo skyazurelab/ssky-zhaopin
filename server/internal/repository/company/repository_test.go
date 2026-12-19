@@ -64,6 +64,7 @@ func setupPackageDB(t *testing.T) gdb.DB {
 	}
 	tenantrepo.SetDBProvider(func() gdb.DB { return db })
 	t.Cleanup(func() { tenantrepo.SetDBProvider(nil) })
+	dbtest.SyncIdentity(t, db)
 	return db
 }
 
