@@ -47,7 +47,7 @@ func setupDB(t *testing.T) gdb.DB {
 func seedAdmin(t *testing.T, db gdb.DB, id, tenantID, roleID int64) {
 	t.Helper()
 	if _, err := db.Exec(context.Background(),
-		`INSERT INTO admin_user (id, tenant_id, username, password_hash, role_id) VALUES (?, ?, ?, ?, ?)`,
+		"INSERT INTO "+dbtest.Quote(db, "admin_user")+" ("+dbtest.Quote(db, "id")+", "+dbtest.Quote(db, "tenant_id")+", "+dbtest.Quote(db, "username")+", "+dbtest.Quote(db, "password_hash")+", "+dbtest.Quote(db, "role_id")+") VALUES (?, ?, ?, ?, ?)",
 		id, tenantID, fmt.Sprintf("admin-%d", id), "", roleID); err != nil {
 		t.Fatalf("seed admin %d: %v", id, err)
 	}
@@ -56,7 +56,7 @@ func seedAdmin(t *testing.T, db gdb.DB, id, tenantID, roleID int64) {
 func seedRole(t *testing.T, db gdb.DB, id, tenantID int64, permissionJSON, status string) {
 	t.Helper()
 	if _, err := db.Exec(context.Background(),
-		`INSERT INTO admin_role (id, tenant_id, name, code, permission_json, status) VALUES (?, ?, ?, ?, ?, ?)`,
+		"INSERT INTO "+dbtest.Quote(db, "admin_role")+" ("+dbtest.Quote(db, "id")+", "+dbtest.Quote(db, "tenant_id")+", "+dbtest.Quote(db, "name")+", "+dbtest.Quote(db, "code")+", "+dbtest.Quote(db, "permission_json")+", "+dbtest.Quote(db, "status")+") VALUES (?, ?, ?, ?, ?, ?)",
 		id, tenantID, fmt.Sprintf("角色 %d", id), fmt.Sprintf("role-%d", id), permissionJSON, status); err != nil {
 		t.Fatalf("seed role %d: %v", id, err)
 	}
@@ -193,7 +193,7 @@ func TestVersionForPrincipalChangesWithRolePermissions(t *testing.T) {
 	}
 
 	if _, err = db.Exec(context.Background(),
-		`UPDATE admin_role SET permission_json = ? WHERE id = 701`, `["job_post.read","job_post.audit"]`); err != nil {
+		"UPDATE "+dbtest.Quote(db, "admin_role")+" SET "+dbtest.Quote(db, "permission_json")+" = ? WHERE "+dbtest.Quote(db, "id")+" = 701", `["job_post.read","job_post.audit"]`); err != nil {
 		t.Fatalf("update role: %v", err)
 	}
 	InvalidateCache(ctx)

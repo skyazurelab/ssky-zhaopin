@@ -447,7 +447,7 @@ func (e *testEnv) count(table, where string, args ...any) int {
 	e.t.Helper()
 	model := e.db.Model(table).Unscoped().Ctx(context.Background())
 	if where != "" {
-		model = model.Where(where, args...)
+		model = model.Where(dbtest.QuoteCondition(e.db, where), args...)
 	}
 	count, err := model.Count()
 	if err != nil {
@@ -520,7 +520,7 @@ func (e *testEnv) noticeRows(where string, args ...any) []noticeRow {
 	e.t.Helper()
 	model := e.db.Model("user_notice").Unscoped().Ctx(context.Background())
 	if where != "" {
-		model = model.Where(where, args...)
+		model = model.Where(dbtest.QuoteCondition(e.db, where), args...)
 	}
 	var rows []noticeRow
 	if err := model.Order("id ASC").Scan(&rows); err != nil {
@@ -1334,7 +1334,7 @@ func TestNotifyFailureDoesNotRollback(t *testing.T) {
 
 	// 通知表不可写：主业务必须仍然成功，且状态已提交。
 	if !dbtest.IsMySQL() {
-		if _, err := env.db.Exec(context.Background(), "DROP TABLE user_notice"); err != nil {
+		if _, err := env.db.Exec(context.Background(), "DROP TABLE "+dbtest.Quote(env.db, "user_notice")); err != nil {
 			t.Fatalf("drop user_notice: %v", err)
 		}
 	}

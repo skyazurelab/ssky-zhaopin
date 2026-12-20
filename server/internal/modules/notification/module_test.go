@@ -286,7 +286,7 @@ func (e *testEnv) count(table, where string, args ...any) int {
 	e.t.Helper()
 	model := e.db.Model(table).Unscoped().Ctx(context.Background())
 	if where != "" {
-		model = model.Where(where, args...)
+		model = model.Where(dbtest.QuoteCondition(e.db, where), args...)
 	}
 	count, err := model.Count()
 	if err != nil {

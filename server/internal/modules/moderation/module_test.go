@@ -85,7 +85,7 @@ func newEnv(t *testing.T) *testEnv {
 	seedFixtures(t, db)
 	testkit.SeedAdminPermission(t, db)
 	dbtest.SyncIdentity(t, db)
-	if _, err := db.Exec(context.Background(), "UPDATE admin_user SET phone = '13800000001'"); err != nil {
+	if _, err := db.Exec(context.Background(), "UPDATE "+dbtest.Quote(db, "admin_user")+" SET "+dbtest.Quote(db, "phone")+" = '13800000001'"); err != nil {
 		t.Fatalf("seed admin phone: %v", err)
 	}
 
