@@ -556,6 +556,47 @@ PG DDL 由生成器移除 `ON UPDATE CURRENT_TIMESTAMP`，上述 25 处 UPDATE �
 
 ---
 
-*Last updated: 2026-12-18 15:00*
+## 11. 达梦 DM8 适配（2026-12-20）
+
+### 11.1 最终标识符策略
+
+- DDL（`tools/db/gen_ddl.py --target dm`）统一使用带双引号的小写标识符（如 `"job"`、`"id"`），
+  自增列通过 `CREATE SEQUENCE` + `DEFAULT "seq_xxx".NEXTVAL` 实现。
+- 新增 `server/internal/dbcfg/dmdriver` 覆盖 `dm` 驱动注册：`GetChars()` 返回双引号，
+  `FoldIdentifier()` 原样返回，使 gdb 生成的 SQL 自动引用标识符且不折叠大小写；
+  `cmd/main.go`、`dbtest`、`hack/migrate` 统一 import 该 shim。
+- 测试 schema 名不加引号（DM 驱动会话按大写折叠，如 `RECRUIT_T_xxx`）；
+  `dbtest.configNode` 的 dm 分支把 link 的 database 段替换为 schema 名，表/列仍是带引号小写。
+- gdb 的类型化 helper（`WhereGTE` / `WhereLT` / `WhereNot` / `WhereNull` / `WhereNotNull` 等）
+  会自动引用列名；raw SQL 片段、子查询、聚合别名与 `CASE` 表达式中的标识符必须通过
+  `dialect.ForDB(db).Quote` 显式引用。
+- `DATE(col)` 收敛为方言方法 `dialect.Dialect.DateOf`：MySQL / PG / SQLite 仍返回 `DATE(col)`，
+  DM 返回 `TO_CHAR(col, 'YYYY-MM-DD')`（DM 不支持 `DATE(col)`，报 -2207）。
+  `Like` 在 DM 下支持 `alias.column` 分段引用标识符。
+- `VARCHAR(n)`：MySQL 按字符计长，DM 默认按字节计长（服务器字符集下中文占 2 字节），
+  会把中文提前截断或损坏（如 `chat_conversation.last_message` 200 字符写入 250 个中文后只剩 100 字）。
+  DM 目标生成器改为生成 `varchar(n CHAR)`，保持与 MySQL 一致的字符长度语义；
+  MySQL / PG DDL 产物不受影响。
+
+### 11.2 已知限制与未覆盖项
+
+- `hack/migrate` 目前仅接入 `dmdriver` 的驱动 shim；其 DM 运行时迁移路径
+  （`normalizeDriver("dm")`、选择 `docs/db/ddl/dm`、DM 台账 DDL、种子导入后的 DM 序列同步）
+  尚未接入，本次 DM 建库由 `dbtest` provision 覆盖。
+- DM 的 `LIKE` 区分大小写（与 Oracle 一致），与 MySQL 默认不区分大小写不同，属既有方言差异。
+- `dbtest` 的 DM 驱动在每次 `Open` 时重建全部序列以保证自增从 1 开始，DM 测试耗时明显高于其他驱动。
+
+### 11.3 验证
+
+- 真实 DM8（本地容器 `dm-test`，端口 5236）：
+  `RECRUIT_TEST_DRIVER=dm RECRUIT_TEST_DSN=... go test ./... -count=1`（不记录密码）。
+- 默认 SQLite 驱动 `go test ./... -count=1` 全绿。
+- `python tools/db/check_ddl_consistency.py` 通过；
+  `python -m unittest discover -s tools/db -t tools/db -p "test_*.py"` 通过；
+  `python tools/db/gen_ddl.py --target pgsql --out docs/db/ddl/pg` 无 diff。
+
+---
+
+*Last updated: 2026-12-20*
 
 
