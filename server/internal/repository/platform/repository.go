@@ -10,9 +10,9 @@ import (
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 
+	"recruit/server/internal/dialect"
 	"recruit/server/internal/model"
 	tenantstore "recruit/server/internal/repository/tenant"
-	"recruit/server/internal/dialect"
 )
 
 // TenantFilter 是平台租户列表条件。
@@ -177,8 +177,9 @@ func CountTenantsByPackage(ctx context.Context, packageIDs []int64) (map[int64]i
 	if len(packageIDs) == 0 {
 		return result, nil
 	}
+	d := dialect.ForDB(tenantstore.DB())
 	rows, err := tenantstore.ModelWithoutScope(ctx, "tenant_subscription").
-		Fields("package_id, COUNT(DISTINCT tenant_id) AS total").
+		Fields("package_id", "COUNT(DISTINCT "+d.Quote("tenant_id")+") AS "+d.Quote("total")).
 		WhereIn("package_id", packageIDs).
 		WhereIn("status", []string{"trial", "active", "grace"}).
 		Group("package_id").
@@ -220,8 +221,9 @@ func CountByTenant(ctx context.Context, table string, tenantIDs []int64) (map[in
 	if len(tenantIDs) == 0 {
 		return result, nil
 	}
+	d := dialect.ForDB(tenantstore.DB())
 	rows, err := tenantstore.ModelWithoutScope(ctx, table).
-		Fields("tenant_id, COUNT(*) AS total").
+		Fields("tenant_id", "COUNT(*) AS "+d.Quote("total")).
 		WhereIn("tenant_id", tenantIDs).
 		Group("tenant_id").
 		All()
@@ -777,7 +779,7 @@ func ExpireImpersonations(ctx context.Context, now string) error {
 	_, err := tenantstore.ModelWithoutScope(ctx, "platform_impersonation_log").
 		Data(data).
 		Where("status", "issued").
-		Where("expires_at <= ?", now).
+		WhereLTE("expires_at", now).
 		Update()
 	return err
 }
@@ -805,10 +807,10 @@ func auditQuery(ctx context.Context, f AuditFilter) *gdb.Model {
 		m = m.Where("operator_id", f.OperatorID)
 	}
 	if from := strings.TrimSpace(f.CreatedFrom); from != "" {
-		m = m.Where("created_at >= ?", from)
+		m = m.WhereGTE("created_at", from)
 	}
 	if to := strings.TrimSpace(f.CreatedTo); to != "" {
-		m = m.Where("created_at <= ?", to)
+		m = m.WhereLTE("created_at", to)
 	}
 	return m
 }

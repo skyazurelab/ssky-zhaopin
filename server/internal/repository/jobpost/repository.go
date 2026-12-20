@@ -16,11 +16,11 @@ import (
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 
+	"recruit/server/internal/dialect"
 	"recruit/server/internal/model"
 	quotarepo "recruit/server/internal/repository/quota"
 	regionrepo "recruit/server/internal/repository/region"
 	tenantrepo "recruit/server/internal/repository/tenant"
-	"recruit/server/internal/dialect"
 	tenantctx "recruit/server/internal/tenant"
 )
 
@@ -65,16 +65,17 @@ func jobHasDeletedAt(ctx context.Context) bool {
 
 func notDeleted(ctx context.Context, m *gdb.Model) *gdb.Model {
 	if jobHasDeletedAt(ctx) {
-		return m.Where("deleted_at IS NULL")
+		return m.WhereNull("deleted_at")
 	}
 	return m
 }
 
 func jobUpdateWhere(ctx context.Context, id int64) (string, []any) {
+	d := dialect.ForDB(tenantrepo.DB())
 	if jobHasDeletedAt(ctx) {
-		return "id = ? AND deleted_at IS NULL", []any{id}
+		return d.Quote("id") + " = ? AND " + d.Quote("deleted_at") + " IS NULL", []any{id}
 	}
-	return "id = ?", []any{id}
+	return d.Quote("id") + " = ?", []any{id}
 }
 
 // NowString 返回当前 UTC 时间的库内格式。
@@ -145,7 +146,9 @@ func applyListFilter(m *gdb.Model, ctx context.Context, f ListFilter) *gdb.Model
 		m = m.Where("category_id", f.CategoryID)
 	}
 	if f.IndustryID > 0 {
-		m = m.Where("company_id IN (SELECT id FROM company WHERE tenant_id = ? AND industry_id = ?)", tenantctx.ID(ctx), f.IndustryID)
+		d := dialect.ForDB(tenantrepo.DB())
+		q := d.Quote
+		m = m.Where(q("company_id")+" IN (SELECT "+q("id")+" FROM "+q("company")+" WHERE "+q("tenant_id")+" = ? AND "+q("industry_id")+" = ?)", tenantctx.ID(ctx), f.IndustryID)
 	}
 	if f.EmploymentType != "" {
 		m = m.Where("employment_type", f.EmploymentType)
@@ -158,7 +161,7 @@ func applyListFilter(m *gdb.Model, ctx context.Context, f ListFilter) *gdb.Model
 	}
 	if f.SalaryMinCent > 0 {
 		// 与职位薪资区间求交集：职位上限不低于筛选下限。
-		m = m.Where("salary_max_cent >= ?", f.SalaryMinCent)
+		m = m.WhereGTE("salary_max_cent", f.SalaryMinCent)
 	}
 	if f.Experience != "" {
 		m = m.Where("experience_level", f.Experience)
@@ -176,35 +179,42 @@ func applyListFilter(m *gdb.Model, ctx context.Context, f ListFilter) *gdb.Model
 	if keyword := strings.TrimSpace(f.Keyword); keyword != "" {
 		like := "%" + escapeLike(keyword) + "%"
 		d := dialect.ForDB(tenantrepo.DB())
+		q := d.Quote
 		m = m.Where(
-			"("+d.Like("title")+" OR company_id IN (SELECT id FROM company WHERE tenant_id = ? AND ("+d.Like("name")+" OR "+d.Like("short_name")+")))",
+			"("+d.Like("title")+" OR "+q("company_id")+" IN (SELECT "+q("id")+" FROM "+q("company")+" WHERE "+q("tenant_id")+" = ? AND ("+d.Like("name")+" OR "+d.Like("short_name")+")))",
 			like, tenantctx.ID(ctx), like, like,
 		)
 	}
 	if f.Public {
+		d := dialect.ForDB(tenantrepo.DB())
+		q := d.Quote
+		expiresAt := q("expires_at")
 		m = m.Where("status", model.JobStatusPublished).
-			Where("(expires_at IS NULL OR expires_at > ?)", NowString()).
-			Where("company_id IN (SELECT id FROM company WHERE tenant_id = ? AND status = ?)", tenantctx.ID(ctx), "active")
+			Where("("+expiresAt+" IS NULL OR "+expiresAt+" > ?)", NowString()).
+			Where(q("company_id")+" IN (SELECT "+q("id")+" FROM "+q("company")+" WHERE "+q("tenant_id")+" = ? AND "+q("status")+" = ?)", tenantctx.ID(ctx), "active")
 	}
 	return m
 }
 
 // orderClause 把契约 sort 参数限制在白名单内，杜绝 SQL 注入。
 func orderClause(sort string) string {
+	d := dialect.ForDB(tenantrepo.DB())
+	q := d.Quote
+	fallback := q("is_top") + " DESC, " + q("refreshed_at") + " DESC, " + q("id") + " DESC"
 	if strings.TrimSpace(sort) == "" {
-		return "is_top DESC, refreshed_at DESC, id DESC"
+		return fallback
 	}
 	allowed := map[string]string{
-		"id":              "id",
-		"published_at":    "published_at",
-		"refreshed_at":    "refreshed_at",
-		"created_at":      "created_at",
-		"updated_at":      "updated_at",
-		"salary_min_cent": "salary_min_cent",
-		"salary_max_cent": "salary_max_cent",
-		"view_count":      "view_count",
-		"apply_count":     "apply_count",
-		"is_top":          "is_top",
+		"id":              q("id"),
+		"published_at":    q("published_at"),
+		"refreshed_at":    q("refreshed_at"),
+		"created_at":      q("created_at"),
+		"updated_at":      q("updated_at"),
+		"salary_min_cent": q("salary_min_cent"),
+		"salary_max_cent": q("salary_max_cent"),
+		"view_count":      q("view_count"),
+		"apply_count":     q("apply_count"),
+		"is_top":          q("is_top"),
 	}
 	var parts []string
 	for _, item := range strings.Split(sort, ",") {
@@ -225,9 +235,9 @@ func orderClause(sort string) string {
 		parts = append(parts, column+" "+direction)
 	}
 	if len(parts) == 0 {
-		return "is_top DESC, refreshed_at DESC, id DESC"
+		return fallback
 	}
-	return strings.Join(parts, ", ") + ", id DESC"
+	return strings.Join(parts, ", ") + ", " + q("id") + " DESC"
 }
 
 func escapeLike(value string) string {
@@ -344,10 +354,12 @@ func SoftDelete(ctx context.Context, id int64) (int64, error) {
 
 // CountCompanyJobs 统计企业当前在招（published 且未过期）的职位数。
 func CountCompanyJobs(ctx context.Context, companyID int64) (int, error) {
+	d := dialect.ForDB(tenantrepo.DB())
+	expiresAt := d.Quote("expires_at")
 	return notDeleted(ctx, scopedModel(ctx, "job")).
 		Where("company_id", companyID).
 		Where("status", model.JobStatusPublished).
-		Where("(expires_at IS NULL OR expires_at > ?)", NowString()).
+		Where("("+expiresAt+" IS NULL OR "+expiresAt+" > ?)", NowString()).
 		Count()
 }
 
@@ -360,7 +372,7 @@ func SimilarJobIDs(ctx context.Context, categoryID, excludeID int64, limit int) 
 		Fields("id").
 		Where("category_id", categoryID).
 		Where("status", model.JobStatusPublished).
-		Where("id <> ?", excludeID).
+		WhereNot("id", excludeID).
 		Order("is_top DESC, refreshed_at DESC, id DESC").
 		Limit(limit).
 		Array()

@@ -216,7 +216,7 @@ func ConsumePlatformTOTPStep(ctx context.Context, adminID, step int64) (bool, er
 		Where("tenant_id", 0).
 		Where("id", adminID).
 		Where("totp_enabled", 1).
-		Where("totp_last_step < ?", step).
+		WhereLT("totp_last_step", step).
 		Data(g.Map{"totp_last_step": step, "updated_at": time.Now()}).
 		Update()
 	if err != nil {

@@ -15,8 +15,8 @@ import (
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 
-	tenantrepo "recruit/server/internal/repository/tenant"
 	"recruit/server/internal/dialect"
+	tenantrepo "recruit/server/internal/repository/tenant"
 )
 
 const (
@@ -132,7 +132,7 @@ func ListForUser(ctx context.Context, userID int64, status string, upcomingOnly 
 	}
 	if upcomingOnly {
 		base = base.WhereIn("status", []string{"pending", "confirmed"}).
-			Where("scheduled_at >= ?", NowString())
+			WhereGTE("scheduled_at", NowString())
 	}
 	total, err := base.Count()
 	if err != nil {
@@ -176,7 +176,7 @@ func ListForCompany(ctx context.Context, f CompanyFilter) ([]Record, int, error)
 	if err != nil {
 		return nil, 0, err
 	}
-	rows, err := base.Order(orderBy(f.SortField, f.SortDir)).Page(f.Page, f.PageSize).All()
+	rows, err := base.Order(orderBy(dialect.ForDB(tenantrepo.DB()), f.SortField, f.SortDir)).Page(f.Page, f.PageSize).All()
 	if err != nil {
 		return nil, 0, err
 	}
@@ -196,8 +196,9 @@ func StatsForCompany(ctx context.Context, f CompanyFilter) (map[string]int, erro
 	result := map[string]int{
 		"pending": 0, "confirmed": 0, "completed": 0, "cancelled": 0,
 	}
+	d := dialect.ForDB(tenantrepo.DB())
 	rows, err := companyBase(ctx, f).
-		Fields("status, COUNT(*) AS total").
+		Fields("status", "COUNT(*) AS "+d.Quote("total")).
 		WhereIn("status", []string{"pending", "confirmed", "completed", "cancelled"}).
 		Group("status").
 		All()
@@ -216,10 +217,10 @@ func companyBase(ctx context.Context, f CompanyFilter) *gdb.Model {
 		base = base.Where("job_id", f.JobID)
 	}
 	if f.ScheduledFrom != "" {
-		base = base.Where("scheduled_at >= ?", f.ScheduledFrom)
+		base = base.WhereGTE("scheduled_at", f.ScheduledFrom)
 	}
 	if f.ScheduledTo != "" {
-		base = base.Where("scheduled_at < ?", f.ScheduledTo)
+		base = base.WhereLT("scheduled_at", f.ScheduledTo)
 	}
 	return base
 }
@@ -244,10 +245,10 @@ func ListForAdmin(ctx context.Context, f AdminFilter) ([]Record, int, error) {
 		base = base.Where("status", f.Status)
 	}
 	if f.ScheduledFrom != "" {
-		base = base.Where("scheduled_at >= ?", f.ScheduledFrom)
+		base = base.WhereGTE("scheduled_at", f.ScheduledFrom)
 	}
 	if f.ScheduledTo != "" {
-		base = base.Where("scheduled_at < ?", f.ScheduledTo)
+		base = base.WhereLT("scheduled_at", f.ScheduledTo)
 	}
 	total, err := base.Count()
 	if err != nil {
@@ -268,16 +269,16 @@ func ListForAdmin(ctx context.Context, f AdminFilter) ([]Record, int, error) {
 	return records, total, nil
 }
 
-func orderBy(field, dir string) string {
+func orderBy(d dialect.Dialect, field, dir string) string {
 	direction := "ASC"
 	if strings.EqualFold(dir, "DESC") {
 		direction = "DESC"
 	}
 	switch field {
 	case "created_at":
-		return "created_at " + direction + ", id " + direction
+		return d.Quote("created_at") + " " + direction + ", " + d.Quote("id") + " " + direction
 	default:
-		return "scheduled_at " + direction + ", id " + direction
+		return d.Quote("scheduled_at") + " " + direction + ", " + d.Quote("id") + " " + direction
 	}
 }
 
@@ -288,7 +289,7 @@ func FindConflict(ctx context.Context, companyID, excludeID int64, start, end ti
 		Where("company_id", companyID).
 		WhereIn("status", []string{"pending", "confirmed"})
 	if excludeID > 0 {
-		model = model.Where("id != ?", excludeID)
+		model = model.WhereNot("id", excludeID)
 	}
 	rows, err := model.All()
 	if err != nil {
@@ -411,7 +412,7 @@ func loadJobs(ctx context.Context, ids []int64) (map[int64]jobBrief, error) {
 	}
 	var rows []jobBrief
 	if err := tenantrepo.Model(ctx, "job").Unscoped().
-		Fields("id, title, status").WhereIn("id", ids).Scan(&rows); err != nil {
+		Fields("id", "title", "status").WhereIn("id", ids).Scan(&rows); err != nil {
 		return nil, err
 	}
 	for _, row := range rows {
@@ -433,7 +434,7 @@ func loadCompanies(ctx context.Context, ids []int64) (map[int64]companyBrief, er
 	}
 	var rows []companyBrief
 	if err := tenantrepo.Model(ctx, "company").Unscoped().
-		Fields("id, name, short_name").WhereIn("id", ids).Scan(&rows); err != nil {
+		Fields("id", "name", "short_name").WhereIn("id", ids).Scan(&rows); err != nil {
 		return nil, err
 	}
 	for _, row := range rows {
@@ -458,7 +459,7 @@ func loadResumes(ctx context.Context, userIDs []int64) (map[int64]resumeBrief, e
 	}
 	var rows []resumeBrief
 	if err := tenantrepo.Model(ctx, "resume").Unscoped().
-		Fields("id, user_id, name, mobile, is_default").
+		Fields("id", "user_id", "name", "mobile", "is_default").
 		WhereIn("user_id", userIDs).
 		Order("is_default DESC, id DESC").Scan(&rows); err != nil {
 		return nil, err
@@ -484,7 +485,7 @@ func loadUsers(ctx context.Context, ids []int64) (map[int64]userBrief, error) {
 	}
 	var rows []userBrief
 	if err := tenantrepo.Model(ctx, "user").Unscoped().
-		Fields("id, nickname").WhereIn("id", ids).Scan(&rows); err != nil {
+		Fields("id", "nickname").WhereIn("id", ids).Scan(&rows); err != nil {
 		return nil, err
 	}
 	for _, row := range rows {
@@ -643,7 +644,7 @@ func MarkNoShow(ctx context.Context, now string) (int64, error) {
 		Data(g.Map{"status": "no_show", "updated_at": now}).
 		WhereIn("status", []string{"pending", "confirmed"})
 	d := dialect.ForDB(tenantrepo.DB())
-	model = model.Where(d.DateAddMinutes("scheduled_at", "duration_minutes + 120")+" <= ?", now)
+	model = model.Where(d.DateAddMinutes(d.Quote("scheduled_at"), d.Quote("duration_minutes")+" + 120")+" <= ?", now)
 	result, err := model.Update()
 	if err != nil {
 		return 0, err

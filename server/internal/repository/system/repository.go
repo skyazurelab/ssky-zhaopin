@@ -115,10 +115,10 @@ func operationQuery(ctx context.Context, f OperationLogFilter) *gdb.Model {
 		m = m.Where("admin_id", f.OperatorID)
 	}
 	if f.CreatedFrom != "" {
-		m = m.Where("created_at >= ?", f.CreatedFrom+" 00:00:00")
+		m = m.WhereGTE("created_at", f.CreatedFrom+" 00:00:00")
 	}
 	if f.CreatedTo != "" {
-		m = m.Where("created_at <= ?", f.CreatedTo+" 23:59:59")
+		m = m.WhereLTE("created_at", f.CreatedTo+" 23:59:59")
 	}
 	return m
 }
@@ -134,10 +134,12 @@ func Count(ctx context.Context, table, where string, args ...any) (int, error) {
 
 // Trend 返回 since 之后按天聚合的计数。
 func Trend(ctx context.Context, table, since string) (map[string]int, error) {
+	d := dialect.ForDB(tenantrepo.DB())
+	dateExpr := d.DateOf(d.Quote("created_at"))
 	rows, err := tenantrepo.Model(ctx, table).Unscoped().
-		Fields("DATE(created_at) AS d, COUNT(*) AS c").
-		Where("created_at >= ?", since).
-		Group("d").All()
+		Fields(dateExpr+" AS "+d.Quote("d"), "COUNT(*) AS "+d.Quote("c")).
+		WhereGTE("created_at", since).
+		Group(dateExpr).All()
 	if err != nil {
 		if isNotFound(err) {
 			return map[string]int{}, nil

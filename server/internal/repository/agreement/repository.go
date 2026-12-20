@@ -38,7 +38,7 @@ func ListEffective(ctx context.Context, requiresConsent *bool) ([]model.Agreemen
 		m := tenantrepo.Model(ctx, "agreement").Unscoped().
 			Where("status", "published").
 			WhereNotNull("effective_at").
-			Where("effective_at <= ?", now)
+			WhereLTE("effective_at", now)
 		if requiresConsent != nil {
 			if *requiresConsent {
 				m = m.Where("requires_consent", 1)
@@ -67,7 +67,7 @@ func GetEffective(ctx context.Context, code string) (*model.Agreement, error) {
 	var row model.Agreement
 	err := tenantrepo.Model(ctx, "agreement").Unscoped().
 		Where("code", code).Where("status", "published").
-		WhereNotNull("effective_at").Where("effective_at <= ?", now).
+		WhereNotNull("effective_at").WhereLTE("effective_at", now).
 		OrderDesc("version").OrderDesc("id").Scan(&row)
 	if err != nil {
 		if isNotFound(err) {
@@ -87,7 +87,7 @@ func GetByCodeVersion(ctx context.Context, code string, version int) (*model.Agr
 	var row model.Agreement
 	err := tenantrepo.Model(ctx, "agreement").Unscoped().
 		Where("code", code).Where("version", version).Where("status", "published").
-		WhereNotNull("effective_at").Where("effective_at <= ?", now).
+		WhereNotNull("effective_at").WhereLTE("effective_at", now).
 		Scan(&row)
 	if err != nil {
 		if isNotFound(err) {
@@ -201,7 +201,7 @@ func AdminBriefs(ctx context.Context, ids []int64) (map[int64]AdminBrief, error)
 		return result, nil
 	}
 	rows, err := tenantrepo.Model(ctx, "admin_user").Unscoped().
-		Fields("id, name, phone").WhereIn("id", ids).All()
+		Fields("id", "name", "phone").WhereIn("id", ids).All()
 	if err != nil {
 		if isNotFound(err) {
 			return result, nil

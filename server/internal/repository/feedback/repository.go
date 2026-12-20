@@ -145,7 +145,7 @@ func CountSameTarget(ctx context.Context, targetType string, targetID int64, sin
 	count, err := tenantrepo.Model(ctx, "report").
 		Where("target_type", targetType).
 		Where("target_id", targetID).
-		Where("created_at >= ?", since).
+		WhereGTE("created_at", since).
 		Count()
 	if err != nil {
 		return 0, err
@@ -229,18 +229,19 @@ func feedbackQuery(ctx context.Context, f FeedbackFilter) *gdb.Model {
 		m = m.Where(d.Like("content"), "%"+strings.TrimSpace(f.Keyword)+"%")
 	}
 	if f.FilterSLA {
+		d := dialect.ForDB(tenantrepo.DB())
 		if f.SLABreached {
-			m = m.Where("status NOT IN (?, ?)", "resolved", "closed").
-				Where("created_at < ?", nowShifted(-48))
+			m = m.WhereNotIn("status", []string{"resolved", "closed"}).
+				WhereLT("created_at", nowShifted(-48))
 		} else {
-			m = m.Where("(status IN (?, ?) OR created_at >= ?)", "resolved", "closed", nowShifted(-48))
+			m = m.Where("("+d.Quote("status")+" IN (?, ?) OR "+d.Quote("created_at")+" >= ?)", "resolved", "closed", nowShifted(-48))
 		}
 	}
 	if f.CreatedFrom != "" {
-		m = m.Where("created_at >= ?", f.CreatedFrom+" 00:00:00")
+		m = m.WhereGTE("created_at", f.CreatedFrom+" 00:00:00")
 	}
 	if f.CreatedTo != "" {
-		m = m.Where("created_at <= ?", f.CreatedTo+" 23:59:59")
+		m = m.WhereLTE("created_at", f.CreatedTo+" 23:59:59")
 	}
 	return m
 }
@@ -263,10 +264,10 @@ func reportQuery(ctx context.Context, f ReportFilter) *gdb.Model {
 		m = m.Where("status", f.Status)
 	}
 	if f.CreatedFrom != "" {
-		m = m.Where("created_at >= ?", f.CreatedFrom+" 00:00:00")
+		m = m.WhereGTE("created_at", f.CreatedFrom+" 00:00:00")
 	}
 	if f.CreatedTo != "" {
-		m = m.Where("created_at <= ?", f.CreatedTo+" 23:59:59")
+		m = m.WhereLTE("created_at", f.CreatedTo+" 23:59:59")
 	}
 	return m
 }

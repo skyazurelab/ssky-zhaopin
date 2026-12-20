@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 
+	"recruit/server/internal/dialect"
 	"recruit/server/internal/model"
 	tenantrepo "recruit/server/internal/repository/tenant"
 )
@@ -78,10 +79,11 @@ func IndustryJobCounts(ctx context.Context) (map[int64]int, error) {
 	}
 
 	jobs := make([]companyJobCount, 0)
+	d := dialect.ForDB(tenantrepo.DB())
 	err = tenantrepo.Model(ctx, "job").Ctx(ctx).
-		Fields("company_id, COUNT(*) AS job_count").
+		Fields("company_id", "COUNT(*) AS "+d.Quote("job_count")).
 		Where("status", model.JobStatusPublished).
-		Where("deleted_at IS NULL").
+		WhereNull("deleted_at").
 		Group("company_id").
 		Scan(&jobs)
 	if err != nil {
@@ -115,10 +117,11 @@ func ListJobCategories(ctx context.Context) ([]JobCategory, error) {
 // 祖先分类的累计值由 service 在内存中向上求和，避免逐分类查库。
 func JobCategoryJobCounts(ctx context.Context) (map[int64]int, error) {
 	rows := make([]categoryJobCount, 0)
+	d := dialect.ForDB(tenantrepo.DB())
 	err := tenantrepo.Model(ctx, "job").Ctx(ctx).
-		Fields("category_id, COUNT(*) AS job_count").
+		Fields("category_id", "COUNT(*) AS "+d.Quote("job_count")).
 		Where("status", model.JobStatusPublished).
-		Where("deleted_at IS NULL").
+		WhereNull("deleted_at").
 		Group("category_id").
 		Scan(&rows)
 	if err != nil {

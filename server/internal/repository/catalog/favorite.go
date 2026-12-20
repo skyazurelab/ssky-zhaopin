@@ -39,22 +39,21 @@ func favoriteBase(ctx context.Context, userID int64) *gdb.Model {
 // applyFavoriteJobFilter 把 keyword/city_code 下推到职位子查询。
 // 软删职位不返回，total 与列表使用完全相同的条件。
 func applyFavoriteJobFilter(ctx context.Context, m *gdb.Model, f FavoriteListFilter) *gdb.Model {
+	d := dialect.ForDB(tenantrepo.DB())
+	jobSubquery := "SELECT " + d.Quote("id") + " FROM " + d.Quote("job") +
+		" WHERE " + d.Quote("tenant_id") + " = ? AND " + d.Quote("deleted_at") + " IS NULL"
 	// 软删职位不再展示：列表与 total 必须用同一条件，否则分页页数会虚高。
-	m = m.Where(
-		"target_id IN (SELECT id FROM job WHERE tenant_id = ? AND deleted_at IS NULL)",
-		tenantctx.ID(ctx),
-	)
+	m = m.Where(d.Quote("target_id")+" IN ("+jobSubquery+")", tenantctx.ID(ctx))
 	if keyword := strings.TrimSpace(f.Keyword); keyword != "" {
 		like := "%" + escapeLike(keyword) + "%"
-		d := dialect.ForDB(tenantrepo.DB())
 		m = m.Where(
-			"target_id IN (SELECT id FROM job WHERE tenant_id = ? AND deleted_at IS NULL AND "+d.Like("title")+")",
+			d.Quote("target_id")+" IN ("+jobSubquery+" AND "+d.Like("title")+")",
 			tenantctx.ID(ctx), like,
 		)
 	}
 	if cityCode := strings.TrimSpace(f.CityCode); cityCode != "" {
 		m = m.Where(
-			"target_id IN (SELECT id FROM job WHERE tenant_id = ? AND deleted_at IS NULL AND city_code = ?)",
+			d.Quote("target_id")+" IN ("+jobSubquery+" AND "+d.Quote("city_code")+" = ?)",
 			tenantctx.ID(ctx), cityCode,
 		)
 	}
@@ -88,8 +87,8 @@ func ListFavorites(ctx context.Context, userID int64, f FavoriteListFilter) ([]F
 func FavoriteJobExists(ctx context.Context, jobID int64) (bool, error) {
 	count, err := tenantrepo.Model(ctx, "job").Ctx(ctx).
 		Where("id", jobID).
-		Where("status <> ?", model.JobStatusDraft).
-		Where("deleted_at IS NULL").
+		WhereNot("status", model.JobStatusDraft).
+		WhereNull("deleted_at").
 		Count()
 	if err != nil {
 		return false, err
@@ -136,10 +135,15 @@ func AddFavorite(ctx context.Context, userID, jobID int64) error {
 
 // RemoveFavorite 删除当前用户对该职位的收藏，返回实际影响行数；未收藏返回 0。
 func RemoveFavorite(ctx context.Context, userID, jobID int64) (int64, error) {
-	return tenantrepo.Delete(ctx, "favorite",
-		"user_id = ? AND favorite_type = ? AND target_id = ?",
-		userID, "job", jobID,
-	)
+	result, err := tenantrepo.Model(ctx, "favorite").Ctx(ctx).
+		Where("user_id", userID).
+		Where("favorite_type", "job").
+		Where("target_id", jobID).
+		Delete()
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 func escapeLike(value string) string {

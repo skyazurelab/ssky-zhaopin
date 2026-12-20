@@ -119,7 +119,7 @@ func FindByChecksum(ctx context.Context, checksum, ownerType string, ownerID int
 	var row File
 	if err := scopedModel(ctx).
 		Where("checksum", checksum).
-		Where("checksum <> ?", "").
+		WhereNot("checksum", "").
 		Where("owner_type", ownerType).
 		Where("owner_id", ownerID).
 		Limit(1).
@@ -142,12 +142,12 @@ func Create(ctx context.Context, data g.Map) (int64, error) {
 
 // Update 局部更新文件记录。
 func Update(ctx context.Context, id int64, data g.Map) (int64, error) {
-	return tenantrepo.Update(ctx, table, data, "id = ?", id)
+	return tenantrepo.Update(ctx, table, data, "id", id)
 }
 
 // Delete 物理删除文件记录。
 func Delete(ctx context.Context, id int64) (int64, error) {
-	return tenantrepo.Delete(ctx, table, "id = ?", id)
+	return tenantrepo.Delete(ctx, table, "id", id)
 }
 
 // UsedBytes 返回本租户当前占用的存储字节数。
@@ -158,9 +158,10 @@ func UsedBytes(ctx context.Context) (int64, error) {
 	var row struct {
 		Total int64 `orm:"total"`
 	}
+	d := dialect.ForDB(tenantrepo.DB())
 	err := scopedModel(ctx).
-		Fields("COALESCE(SUM(size_bytes), 0) AS total").
-		Where("(checksum <> ? OR expires_at IS NULL OR expires_at > ?)", "", nowString()).
+		Fields("COALESCE(SUM("+d.Quote("size_bytes")+"), 0) AS "+d.Quote("total")).
+		Where("("+d.Quote("checksum")+" <> ? OR "+d.Quote("expires_at")+" IS NULL OR "+d.Quote("expires_at")+" > ?)", "", nowString()).
 		Scan(&row)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, err

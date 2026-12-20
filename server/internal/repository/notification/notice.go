@@ -88,10 +88,10 @@ func ListNotices(ctx context.Context, f NoticeFilter) ([]Notice, int, error) {
 		base = base.Where(d.Like("title"), "%"+f.Keyword+"%")
 	}
 	if f.CreatedFrom != "" {
-		base = base.Where("created_at >= ?", f.CreatedFrom)
+		base = base.WhereGTE("created_at", f.CreatedFrom)
 	}
 	if f.CreatedTo != "" {
-		base = base.Where("created_at < ?", f.CreatedTo)
+		base = base.WhereLT("created_at", f.CreatedTo)
 	}
 	total, err := base.Count()
 	if err != nil {

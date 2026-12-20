@@ -8,6 +8,7 @@ import (
 	"context"
 	"time"
 
+	"recruit/server/internal/dialect"
 	tenantrepo "recruit/server/internal/repository/tenant"
 )
 
@@ -53,13 +54,14 @@ type Category struct {
 func ListBanners(ctx context.Context) ([]Banner, error) {
 	rows := make([]Banner, 0)
 	now := time.Now().UTC().Format(dbTimeLayout)
+	d := dialect.ForDB(tenantrepo.DB())
 	err := tenantrepo.Model(ctx, "banner").Ctx(ctx).
 		Fields("id", "title", "image_url", "link_type", "link_value", "sort").
 		Where("status", "enabled").
 		Where("position", "home_banner").
 		WhereIn("client", []string{"all", "user"}).
-		Where("(start_at IS NULL OR start_at <= ?)", now).
-		Where("(end_at IS NULL OR end_at >= ?)", now).
+		Where("("+d.Quote("start_at")+" IS NULL OR "+d.Quote("start_at")+" <= ?)", now).
+		Where("("+d.Quote("end_at")+" IS NULL OR "+d.Quote("end_at")+" >= ?)", now).
 		Order("sort ASC, id ASC").
 		Scan(&rows)
 	if err != nil {
@@ -89,7 +91,7 @@ func ListLatestArticles(ctx context.Context, limit int) ([]Article, error) {
 	err := tenantrepo.Model(ctx, "article").Ctx(ctx).
 		Fields("id", "title", "summary", "cover_url", "published_at").
 		Where("status", "published").
-		Where("published_at IS NOT NULL").
+		WhereNotNull("published_at").
 		Order("is_top DESC, published_at DESC, id DESC").
 		Limit(limit).
 		Scan(&rows)
@@ -106,7 +108,7 @@ func ListNotices(ctx context.Context, limit int) ([]Notice, error) {
 		Fields("id", "title", "published_at", "is_pinned").
 		Where("status", "published").
 		WhereIn("target_type", []int{1, 2}).
-		Where("published_at IS NOT NULL").
+		WhereNotNull("published_at").
 		Order("is_pinned DESC, published_at DESC, id DESC").
 		Limit(limit).
 		Scan(&rows)

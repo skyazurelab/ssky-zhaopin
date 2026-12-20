@@ -48,7 +48,7 @@ func ListFairs(ctx context.Context, f FairFilter) ([]model.JobFair, int, error) 
 			m = m.Where("("+d.Like("title")+" OR "+d.Like("venue")+")", keyword, keyword)
 		}
 		if f.Upcoming {
-			m = m.Where("start_at >= ?", time.Now().UTC().Format(timeLayout))
+			m = m.WhereGTE("start_at", time.Now().UTC().Format(timeLayout))
 		}
 		return m
 	}
@@ -245,7 +245,7 @@ func UserBriefs(ctx context.Context, ids []int64) (map[int64]UserBrief, error) {
 		return result, nil
 	}
 	rows, err := tenantrepo.Model(ctx, "user").Unscoped().
-		Fields("id, nickname, mobile").WhereIn("id", ids).All()
+		Fields("id", "nickname", "mobile").WhereIn("id", ids).All()
 	if err != nil {
 		if isNotFound(err) {
 			return result, nil

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gogf/gf/v2/database/gdb"
+	"github.com/gogf/gf/v2/frame/g"
 
 	"recruit/server/internal/dialect"
 	"recruit/server/internal/model"
@@ -52,7 +53,7 @@ func ListLiveRooms(ctx context.Context, f LiveFilter) ([]model.LiveRoom, int, er
 	}
 	var rows []model.LiveRoom
 	if err = query().
-		Order("CASE WHEN live_status = 'live' THEN 0 ELSE 1 END").
+		Order("CASE WHEN "+dialect.ForDB(tenantrepo.DB()).Quote("live_status")+" = 'live' THEN 0 ELSE 1 END").
 		OrderAsc("start_at").OrderDesc("id").
 		Page(f.Page, f.PageSize).Scan(&rows); err != nil {
 		if isNotFound(err) {
@@ -99,9 +100,16 @@ func UpdateLiveRoom(ctx context.Context, id int64, data map[string]any) error {
 
 // IncrementReserve 预约人数 +1。
 func IncrementReserve(ctx context.Context, id int64) error {
-	_, err := tenantrepo.DB().Exec(ctx,
-		"UPDATE live_room SET reserve_count = reserve_count + 1, updated_at = ? WHERE tenant_id = ? AND id = ?",
-		Now(), tenantIDOf(ctx), id)
+	d := dialect.ForDB(tenantrepo.DB())
+	reserve := d.Quote("reserve_count")
+	_, err := tenantrepo.Model(ctx, "live_room").Unscoped().
+		Data(g.Map{
+			"reserve_count": gdb.Raw(reserve + " + 1"),
+			"updated_at":    Now(),
+		}).
+		Where("tenant_id", tenantIDOf(ctx)).
+		Where("id", id).
+		Update()
 	return err
 }
 
@@ -151,7 +159,7 @@ func LiveRoomJobIDsBatch(ctx context.Context, roomIDs []int64) map[int64][]int64
 		return result
 	}
 	rows, err := tenantrepo.Model(ctx, "live_room_job").Unscoped().
-		Fields("live_room_id, job_id").WhereIn("live_room_id", roomIDs).
+		Fields("live_room_id", "job_id").WhereIn("live_room_id", roomIDs).
 		OrderAsc("sort").OrderAsc("id").All()
 	if err != nil {
 		return result
@@ -215,7 +223,7 @@ func ListRedPackets(ctx context.Context, f PacketFilter) ([]model.RedPacket, int
 	}
 	var rows []model.RedPacket
 	if err = query().
-		Order("CASE WHEN status = 'active' THEN 0 ELSE 1 END").
+		Order("CASE WHEN "+dialect.ForDB(tenantrepo.DB()).Quote("status")+" = 'active' THEN 0 ELSE 1 END").
 		OrderAsc("start_at").OrderDesc("id").
 		Page(f.Page, f.PageSize).Scan(&rows); err != nil {
 		if isNotFound(err) {
@@ -285,7 +293,7 @@ func ClaimedAmounts(ctx context.Context, userID int64, packetIDs []int64) (map[i
 		return result, nil
 	}
 	rows, err := tenantrepo.Model(ctx, "red_packet_claim").Unscoped().
-		Fields("red_packet_id, claim_amount_cent").Where("user_id", userID).
+		Fields("red_packet_id", "claim_amount_cent").Where("user_id", userID).
 		WhereIn("red_packet_id", packetIDs).All()
 	if err != nil {
 		if isNotFound(err) {
@@ -391,11 +399,14 @@ func CommissionSums(ctx context.Context, promoterID int64) (total, pending, sett
 		Pending int64 `orm:"pending"`
 		Settled int64 `orm:"settled"`
 	}
+	d := dialect.ForDB(tenantrepo.DB())
+	status := d.Quote("status")
+	amount := d.Quote("commission_amount_cent")
 	err = tenantrepo.Model(ctx, "distribution_record").Unscoped().
 		Fields(
-			"COALESCE(SUM(CASE WHEN status <> 'cancelled' THEN commission_amount_cent ELSE 0 END),0) AS total",
-			"COALESCE(SUM(CASE WHEN status = 'pending' THEN commission_amount_cent ELSE 0 END),0) AS pending",
-			"COALESCE(SUM(CASE WHEN status = 'settled' THEN commission_amount_cent ELSE 0 END),0) AS settled",
+			"COALESCE(SUM(CASE WHEN "+status+" <> 'cancelled' THEN "+amount+" ELSE 0 END),0) AS "+d.Quote("total"),
+			"COALESCE(SUM(CASE WHEN "+status+" = 'pending' THEN "+amount+" ELSE 0 END),0) AS "+d.Quote("pending"),
+			"COALESCE(SUM(CASE WHEN "+status+" = 'settled' THEN "+amount+" ELSE 0 END),0) AS "+d.Quote("settled"),
 		).
 		Where("promoter_user_id", promoterID).Scan(&row)
 	if err != nil {
@@ -436,10 +447,10 @@ func ListRecords(ctx context.Context, f RecordFilter) ([]model.DistributionRecor
 			}
 		}
 		if f.From != "" {
-			m = m.Where("created_at >= ?", f.From)
+			m = m.WhereGTE("created_at", f.From)
 		}
 		if f.To != "" {
-			m = m.Where("created_at <= ?", f.To)
+			m = m.WhereLTE("created_at", f.To)
 		}
 		return m
 	}
@@ -480,7 +491,7 @@ func UserBriefs(ctx context.Context, ids []int64) map[int64]UserBrief {
 		return result
 	}
 	rows, err := tenantrepo.Model(ctx, "user").Unscoped().
-		Fields("id, nickname, mobile").WhereIn("id", ids).All()
+		Fields("id", "nickname", "mobile").WhereIn("id", ids).All()
 	if err != nil {
 		return result
 	}

@@ -9,8 +9,10 @@ import (
 
 	apisys "recruit/server/api/v1/system"
 	"recruit/server/internal/consts"
+	"recruit/server/internal/dialect"
 	"recruit/server/internal/model"
 	repo "recruit/server/internal/repository/system"
+	tenantrepo "recruit/server/internal/repository/tenant"
 	resp "recruit/server/internal/response"
 )
 
@@ -274,19 +276,21 @@ func (s *Service) Dashboard(ctx context.Context, days int) (*apisys.AdminDashboa
 
 func dashboardCounts(ctx context.Context) (apisys.DashboardCounts, error) {
 	var counts apisys.DashboardCounts
+	d := dialect.ForDB(tenantrepo.DB())
+	q := func(identifier string) string { return d.Quote(identifier) }
 	defs := []struct {
 		target *int
 		table  string
 		where  string
 		args   []any
 	}{
-		{&counts.PendingJobPosts, "job", "status = ?", []any{"pending_review"}},
-		{&counts.PendingCompanies, "company", "status = ?", []any{"pending_review"}},
-		{&counts.PendingComplaints, "report", "status = ?", []any{"pending"}},
-		{&counts.OpenFeedback, "feedback", "status IN (?, ?)", []any{"pending", "processing"}},
-		{&counts.ApplicationsToday, "job_apply", "created_at >= ?", []any{time.Now().In(cst).Format("2006-01-02") + " 00:00:00"}},
-		{&counts.ActiveJobPosts, "job", "status = ? AND deleted_at IS NULL", []any{"published"}},
-		{&counts.ActiveCompanies, "company", "status = ?", []any{"active"}},
+		{&counts.PendingJobPosts, "job", q("status") + " = ?", []any{"pending_review"}},
+		{&counts.PendingCompanies, "company", q("status") + " = ?", []any{"pending_review"}},
+		{&counts.PendingComplaints, "report", q("status") + " = ?", []any{"pending"}},
+		{&counts.OpenFeedback, "feedback", q("status") + " IN (?, ?)", []any{"pending", "processing"}},
+		{&counts.ApplicationsToday, "job_apply", q("created_at") + " >= ?", []any{time.Now().In(cst).Format("2006-01-02") + " 00:00:00"}},
+		{&counts.ActiveJobPosts, "job", q("status") + " = ? AND " + q("deleted_at") + " IS NULL", []any{"published"}},
+		{&counts.ActiveCompanies, "company", q("status") + " = ?", []any{"active"}},
 	}
 	for _, def := range defs {
 		value, err := repo.Count(ctx, def.table, def.where, def.args...)
