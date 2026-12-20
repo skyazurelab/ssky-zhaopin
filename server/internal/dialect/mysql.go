@@ -26,4 +26,6 @@ func (mysqlDialect) TruncateSQL(table string) string {
 	return "TRUNCATE TABLE " + mysqlDialect{}.Quote(table)
 }
 
+func (mysqlDialect) DateOf(column string) string { return "DATE(" + column + ")" }
+
 func init() { Register(mysqlDialect{}) }

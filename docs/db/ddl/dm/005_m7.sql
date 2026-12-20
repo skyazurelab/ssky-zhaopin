@@ -5,13 +5,13 @@
 --   3. invoice_request 改为“一张申请可合并多笔订单”，订单与申请的关联落到 invoice_order。
 
 ALTER TABLE "payment_order"
-  ADD COLUMN "title" varchar(200) NOT NULL DEFAULT '';
+  ADD COLUMN "title" varchar(200 CHAR) NOT NULL DEFAULT '';
 ALTER TABLE "payment_order"
   ADD COLUMN "company_user_id" bigint NOT NULL DEFAULT 0;
 ALTER TABLE "payment_order"
   ADD COLUMN "expires_at" timestamp DEFAULT NULL;
 ALTER TABLE "payment_order"
-  ADD COLUMN "idempotency_key" varchar(64) DEFAULT NULL;
+  ADD COLUMN "idempotency_key" varchar(64 CHAR) DEFAULT NULL;
 ALTER TABLE "payment_order"
   ADD COLUMN "pay_payload" text NULL;
 ALTER TABLE "payment_order"
@@ -32,7 +32,7 @@ CREATE UNIQUE INDEX "payment_order_uk_tenant_id_idempotency_key" ON "payment_ord
 CREATE INDEX "payment_order_idx_tenant_id_expires_at" ON "payment_order" ("tenant_id", "expires_at");
 
 ALTER TABLE "payment_refund"
-  ADD COLUMN "idempotency_key" varchar(64) DEFAULT NULL;
+  ADD COLUMN "idempotency_key" varchar(64 CHAR) DEFAULT NULL;
 COMMENT ON COLUMN "payment_refund"."idempotency_key" IS '退款幂等键';
 CREATE UNIQUE INDEX "payment_refund_uk_tenant_id_idempotency_key" ON "payment_refund" ("tenant_id", "idempotency_key");
 
@@ -48,7 +48,7 @@ CREATE TABLE "invoice_order"(
 "tenant_id" bigint NOT NULL DEFAULT 0 ,
 "invoice_request_id" bigint NOT NULL ,
 "payment_order_id" bigint NOT NULL ,
-"order_no" varchar(64) NOT NULL DEFAULT '' ,
+"order_no" varchar(64 CHAR) NOT NULL DEFAULT '' ,
 "amount_cent" bigint NOT NULL DEFAULT 0 ,
 "created_at" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ,
 "updated_at" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ,
@@ -65,7 +65,7 @@ COMMENT ON COLUMN "invoice_order"."created_at" IS '创建时间';
 COMMENT ON COLUMN "invoice_order"."updated_at" IS '更新时间';
 
 ALTER TABLE "invoice_request"
-  ADD COLUMN "idempotency_key" varchar(64) DEFAULT NULL;
+  ADD COLUMN "idempotency_key" varchar(64 CHAR) DEFAULT NULL;
 COMMENT ON COLUMN "invoice_request"."idempotency_key" IS '申请幂等键';
 CREATE UNIQUE INDEX "invoice_request_uk_tenant_id_idempotency_key" ON "invoice_request" ("tenant_id", "idempotency_key");
 

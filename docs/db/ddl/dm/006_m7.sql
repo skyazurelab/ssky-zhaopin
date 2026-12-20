@@ -5,27 +5,27 @@
 --   3. 代登录 id 保持 ULID，契约中的 Impersonation.id 已同步为字符串。
 
 ALTER TABLE "tenant"
-  ADD COLUMN "remark" varchar(255) NOT NULL DEFAULT '';
+  ADD COLUMN "remark" varchar(255 CHAR) NOT NULL DEFAULT '';
 ALTER TABLE "tenant"
-  ADD COLUMN "disabled_reason" varchar(255) NOT NULL DEFAULT '';
+  ADD COLUMN "disabled_reason" varchar(255 CHAR) NOT NULL DEFAULT '';
 COMMENT ON COLUMN "tenant"."remark" IS '平台备注';
 COMMENT ON COLUMN "tenant"."disabled_reason" IS '平台停用原因';
 
 ALTER TABLE "tenant_domain"
-  ADD COLUMN "last_error" varchar(255) NOT NULL DEFAULT '';
+  ADD COLUMN "last_error" varchar(255 CHAR) NOT NULL DEFAULT '';
 ALTER TABLE "tenant_domain"
   ADD COLUMN "last_checked_at" timestamp DEFAULT NULL;
 COMMENT ON COLUMN "tenant_domain"."last_error" IS '最近一次校验失败原因';
 COMMENT ON COLUMN "tenant_domain"."last_checked_at" IS '最近一次校验时间';
 
 ALTER TABLE "tenant_subscription"
-  ADD COLUMN "source" varchar(16) NOT NULL DEFAULT 'system';
+  ADD COLUMN "source" varchar(16 CHAR) NOT NULL DEFAULT 'system';
 ALTER TABLE "tenant_subscription"
   ADD COLUMN "duration_days" int NOT NULL DEFAULT 0;
 ALTER TABLE "tenant_subscription"
   ADD COLUMN "amount_cent" bigint NOT NULL DEFAULT 0;
 ALTER TABLE "tenant_subscription"
-  ADD COLUMN "remark" varchar(255) NOT NULL DEFAULT '';
+  ADD COLUMN "remark" varchar(255 CHAR) NOT NULL DEFAULT '';
 COMMENT ON COLUMN "tenant_subscription"."source" IS 'purchase/grant/system';
 COMMENT ON COLUMN "tenant_subscription"."duration_days" IS '周期天数快照';
 COMMENT ON COLUMN "tenant_subscription"."amount_cent" IS '金额快照（分）';
@@ -34,14 +34,14 @@ COMMENT ON COLUMN "tenant_subscription"."remark" IS '平台备注';
 ALTER TABLE "tenant_wechat"
   ADD COLUMN "verified_at" timestamp DEFAULT NULL;
 ALTER TABLE "tenant_wechat"
-  ADD COLUMN "last_error" varchar(255) NOT NULL DEFAULT '';
+  ADD COLUMN "last_error" varchar(255 CHAR) NOT NULL DEFAULT '';
 COMMENT ON COLUMN "tenant_wechat"."verified_at" IS '最近一次校验通过时间';
 COMMENT ON COLUMN "tenant_wechat"."last_error" IS '最近一次校验失败原因';
 
 ALTER TABLE "platform_impersonation_log"
-  ADD COLUMN "target" varchar(16) NOT NULL DEFAULT 'admin';
+  ADD COLUMN "target" varchar(16 CHAR) NOT NULL DEFAULT 'admin';
 ALTER TABLE "platform_impersonation_log"
-  ADD COLUMN "status" varchar(16) NOT NULL DEFAULT 'issued';
+  ADD COLUMN "status" varchar(16 CHAR) NOT NULL DEFAULT 'issued';
 ALTER TABLE "platform_impersonation_log"
   ADD COLUMN "expires_at" timestamp DEFAULT NULL;
 COMMENT ON COLUMN "platform_impersonation_log"."target" IS 'admin/company';
@@ -53,13 +53,13 @@ CREATE SEQUENCE "seq_platform_audit_log" START WITH 1 INCREMENT BY 1;
 CREATE TABLE "platform_audit_log"(
 "id" bigint DEFAULT "seq_platform_audit_log".NEXTVAL NOT NULL ,
 "operator_id" bigint NOT NULL DEFAULT 0 ,
-"operator_name" varchar(64) NOT NULL DEFAULT '' ,
-"action" varchar(64) NOT NULL DEFAULT '' ,
-"target_type" varchar(32) NOT NULL DEFAULT '' ,
-"target_id" varchar(64) NOT NULL DEFAULT '' ,
+"operator_name" varchar(64 CHAR) NOT NULL DEFAULT '' ,
+"action" varchar(64 CHAR) NOT NULL DEFAULT '' ,
+"target_type" varchar(32 CHAR) NOT NULL DEFAULT '' ,
+"target_id" varchar(64 CHAR) NOT NULL DEFAULT '' ,
 "detail_json" clob DEFAULT NULL ,
-"ip" varchar(45) NOT NULL DEFAULT '' ,
-"user_agent" varchar(255) NOT NULL DEFAULT '' ,
+"ip" varchar(45 CHAR) NOT NULL DEFAULT '' ,
+"user_agent" varchar(255 CHAR) NOT NULL DEFAULT '' ,
 "created_at" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ,
 "updated_at" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ,
 PRIMARY KEY ("id")

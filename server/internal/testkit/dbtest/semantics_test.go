@@ -13,10 +13,12 @@ package dbtest_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/gogf/gf/v2/database/gdb"
 
+	"recruit/server/internal/dialect"
 	"recruit/server/internal/testkit/dbtest"
 )
 
@@ -33,12 +35,15 @@ func newSemanticDB(t *testing.T) gdb.DB {
 			)`,
 		)
 	} else {
-		// MySQL / PG 模式由 dbtest 按 docs/db/ddl 建表；这里用真实表
-		if _, err := db.Exec(context.Background(), `CREATE TABLE IF NOT EXISTS semantic_probe (
-			id BIGINT PRIMARY KEY,
-			flag SMALLINT NOT NULL DEFAULT 0,
-			created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-		)`); err != nil {
+		// MySQL / PG / DM 模式由 dbtest 按 docs/db/ddl 建表；这里按方言引用标识符，
+		// 避免 DM 把未加引号的表/列折叠成大写而与驱动返回的小写列名不一致。
+		d := dialect.ForDB(db)
+		stmt := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
+			%s BIGINT PRIMARY KEY,
+			%s SMALLINT NOT NULL DEFAULT 0,
+			%s TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`, d.Quote("semantic_probe"), d.Quote("id"), d.Quote("flag"), d.Quote("created_at"))
+		if _, err := db.Exec(context.Background(), stmt); err != nil {
 			t.Fatalf("create semantic_probe: %v", err)
 		}
 	}
@@ -46,21 +51,27 @@ func newSemanticDB(t *testing.T) gdb.DB {
 }
 
 // TestTinyintFlagReadBack 验证 0/1 标志位在各驱动下读回为整数而不是布尔。
+func semanticIdent(d dialect.Dialect, name string) string { return d.Quote(name) }
+
 func TestTinyintFlagReadBack(t *testing.T) {
 	db := newSemanticDB(t)
 	ctx := context.Background()
+	d := dialect.ForDB(db)
+	table := semanticIdent(d, "semantic_probe")
+	idCol := semanticIdent(d, "id")
+	flagCol := semanticIdent(d, "flag")
 
 	// 清空潜在残留
-	if _, err := db.Exec(ctx, "DELETE FROM semantic_probe"); err != nil {
+	if _, err := db.Exec(ctx, "DELETE FROM "+table); err != nil {
 		t.Fatalf("clean: %v", err)
 	}
 
-	_, err := db.Exec(ctx, "INSERT INTO semantic_probe (id, flag) VALUES (?, ?)", 1, 1)
+	_, err := db.Exec(ctx, fmt.Sprintf("INSERT INTO %s (%s, %s) VALUES (?, ?)", table, idCol, flagCol), 1, 1)
 	if err != nil {
 		t.Fatalf("insert flag=1: %v", err)
 	}
 
-	one, err := db.GetAll(ctx, "SELECT flag FROM semantic_probe WHERE id = ?", 1)
+	one, err := db.GetAll(ctx, fmt.Sprintf("SELECT %s FROM %s WHERE %s = ?", flagCol, table, idCol), 1)
 	if err != nil {
 		t.Fatalf("select flag=1: %v", err)
 	}
@@ -76,11 +87,11 @@ func TestTinyintFlagReadBack(t *testing.T) {
 		t.Fatalf("flag read back as bool; tinyint semantics broke on %s", dbtest.DriverName())
 	}
 
-	_, err = db.Exec(ctx, "INSERT INTO semantic_probe (id, flag) VALUES (?, ?)", 2, 0)
+	_, err = db.Exec(ctx, fmt.Sprintf("INSERT INTO %s (%s, %s) VALUES (?, ?)", table, idCol, flagCol), 2, 0)
 	if err != nil {
 		t.Fatalf("insert flag=0: %v", err)
 	}
-	zero, err := db.GetAll(ctx, "SELECT flag FROM semantic_probe WHERE id = ?", 2)
+	zero, err := db.GetAll(ctx, fmt.Sprintf("SELECT %s FROM %s WHERE %s = ?", flagCol, table, idCol), 2)
 	if err != nil {
 		t.Fatalf("select flag=0: %v", err)
 	}
@@ -93,16 +104,21 @@ func TestTinyintFlagReadBack(t *testing.T) {
 func TestDateFuncReturnsYMD(t *testing.T) {
 	db := newSemanticDB(t)
 	ctx := context.Background()
+	d := dialect.ForDB(db)
+	table := semanticIdent(d, "semantic_probe")
+	idCol := semanticIdent(d, "id")
+	createdCol := semanticIdent(d, "created_at")
 
-	if _, err := db.Exec(ctx, "DELETE FROM semantic_probe"); err != nil {
+	if _, err := db.Exec(ctx, "DELETE FROM "+table); err != nil {
 		t.Fatalf("clean: %v", err)
 	}
 	ts := "2026-03-05 12:34:56"
-	if _, err := db.Exec(ctx, "INSERT INTO semantic_probe (id, created_at) VALUES (?, ?)", 10, dbtest.TimeValue(t, ts)); err != nil {
+	if _, err := db.Exec(ctx, fmt.Sprintf("INSERT INTO %s (%s, %s) VALUES (?, ?)", table, idCol, createdCol), 10, dbtest.TimeValue(t, ts)); err != nil {
 		t.Fatalf("insert: %v", err)
 	}
 
-	rows, err := db.GetAll(ctx, "SELECT DATE(created_at) AS d FROM semantic_probe WHERE id = ?", 10)
+	dateOf := d.DateOf(createdCol)
+	rows, err := db.GetAll(ctx, fmt.Sprintf("SELECT %s AS %s FROM %s WHERE %s = ?", dateOf, d.Quote("d"), table, idCol), 10)
 	if err != nil {
 		t.Fatalf("select date: %v", err)
 	}

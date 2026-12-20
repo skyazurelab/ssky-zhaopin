@@ -27,6 +27,9 @@ type Dialect interface {
 	Like(column string) string
 	// TruncateSQL 返回清空表并重置自增的语句。
 	TruncateSQL(table string) string
+	// DateOf 返回取 column 日期部分的表达式，结果读回为 YYYY-MM-DD 字符串。
+	// 调用方负责拼接比较操作符、别名（AS）等。
+	DateOf(column string) string
 }
 
 var registry = map[string]Dialect{}

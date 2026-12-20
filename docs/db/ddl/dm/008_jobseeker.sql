@@ -7,9 +7,9 @@ CREATE TABLE "user_status_log"(
 "tenant_id" bigint NOT NULL DEFAULT 0 ,
 "user_id" bigint NOT NULL ,
 "operator_admin_id" bigint NOT NULL ,
-"old_status" varchar(20) NOT NULL DEFAULT '' ,
-"new_status" varchar(20) NOT NULL ,
-"reason" varchar(500) NOT NULL DEFAULT '' ,
+"old_status" varchar(20 CHAR) NOT NULL DEFAULT '' ,
+"new_status" varchar(20 CHAR) NOT NULL ,
+"reason" varchar(500 CHAR) NOT NULL DEFAULT '' ,
 "created_at" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ,
 PRIMARY KEY ("id")
 );

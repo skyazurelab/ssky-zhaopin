@@ -38,6 +38,7 @@ import (
 	"github.com/gogf/gf/v2/frame/g"
 
 	"recruit/server/internal/dbcfg"
+	_ "recruit/server/internal/dbcfg/dmdriver"
 )
 
 const (

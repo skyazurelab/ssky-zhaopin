@@ -474,6 +474,9 @@ def _dm_column_def(line: str, table: str, comments: list[str]) -> str:
         comment = m_comment.group("text")
         text = DM_COL_COMMENT_RE.sub("", text, count=1)
     text = _apply_type_map(text, TYPE_MAP_DM)
+    # MySQL 的 varchar(n) 按字符计长；DM 默认按字节（VARCHAR(n) 等价 VARCHAR(n BYTE)），
+    # 中文会提前截断/损坏。显式声明 CHAR 语义以保持跨库一致。
+    text = re.sub(r"\bvarchar\s*\(\s*(\d+)\s*\)", r"varchar(\1 CHAR)", text, flags=re.IGNORECASE)
     text = re.sub(r"\bjson\b(?!\w)", "clob", text, flags=re.IGNORECASE)
     if re.search(r"\bAUTO_INCREMENT\b", text, flags=re.IGNORECASE):
         seq = _dm_seq_name(table)

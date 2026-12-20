@@ -8,7 +8,7 @@ CI 的 check-ddl job 会执行同一命令，防止生成器在字符串 / 注�
 
 import unittest
 
-from gen_ddl import _iter_statements, _quotes_open
+from gen_ddl import _iter_statements, _quotes_open, convert_mysql_file_to_dm
 
 
 class IterStatementsTest(unittest.TestCase):
@@ -80,6 +80,22 @@ class QuotesOpenTest(unittest.TestCase):
     def test_unrelated_line_keeps_state(self):
         self.assertTrue(_quotes_open("no quotes here", True))
         self.assertFalse(_quotes_open("no quotes here", False))
+
+
+class DmVarcharCharSemanticsTest(unittest.TestCase):
+    def test_varchar_uses_char_length_semantics(self):
+        raw = (
+            "CREATE TABLE `t` (\n"
+            "  `id` bigint unsigned NOT NULL AUTO_INCREMENT,\n"
+            "  `name` varchar(200) NOT NULL DEFAULT '',\n"
+            "  `note` varchar(100) DEFAULT NULL,\n"
+            "  PRIMARY KEY (`id`)\n"
+            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n"
+        )
+        out = convert_mysql_file_to_dm(raw)
+        self.assertIn('"name" varchar(200 CHAR) NOT NULL', out)
+        self.assertIn('"note" varchar(100 CHAR)', out)
+        self.assertNotIn("varchar(200) ", out)
 
 
 if __name__ == "__main__":

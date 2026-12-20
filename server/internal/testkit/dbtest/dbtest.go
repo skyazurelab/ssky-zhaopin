@@ -24,13 +24,13 @@ import (
 	"testing"
 	"time"
 
-	_ "github.com/gogf/gf/contrib/drivers/dm/v2"
 	_ "github.com/gogf/gf/contrib/drivers/mysql/v2"
 	_ "github.com/gogf/gf/contrib/drivers/pgsql/v2"
 	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 
 	"recruit/server/internal/dbcfg"
+	_ "recruit/server/internal/dbcfg/dmdriver"
 )
 
 const driverEnv = "RECRUIT_TEST_DRIVER"
@@ -241,6 +241,12 @@ func provision(t *testing.T, link, schema, callerDir, driver string) {
 	defer admin.Close(ctx)
 
 	q := quoteIdent(schema, driver)
+	if driver == "dm" {
+		// DM 的 schema 必须用未加引号的大写标识符：DM 驱动连接时会按大写折叠
+		// 未加引号的 schema 名（RECRUIT_T_XXX）；若这里创建的是带引号小写的
+		// "recruit_t_xxx"，驱动折叠后找不到该模式。表/列仍是带引号小写。
+		q = schema
+	}
 	dropSQL := "DROP SCHEMA IF EXISTS " + q
 	if driver == "pgsql" || driver == "dm" {
 		// 上一次运行残留的表/序列随 schema 一起删除，避免受依赖顺序影响。
@@ -404,8 +410,8 @@ func findDDLDir(start string, driver string) (string, error) {
 // MySQL 的隔离单位是 database，直接换 link 里的 dbname；
 // PostgreSQL 的隔离单位是 schema，保持 DSN 指定的 database，用 search_path
 // （ConfigNode.Namespace）指向按测试包生成的 schema；
-// DM 的隔离单位也是 schema，把 link 的 name 换成带双引号的 schema 名
-// （DM 驱动对带引号的 name 保留原大小写，避免被折叠成大写）。
+// DM 的隔离单位也是 schema，把 link 的 name 换成不带引号的 schema 名
+// （驱动会把它折叠成大写，与 provision 创建的 RECRUIT_T_XXX 模式一致）。
 func configNode(driver, link, schema string) gdb.ConfigNode {
 	switch driver {
 	case "pgsql":
@@ -414,7 +420,7 @@ func configNode(driver, link, schema string) gdb.ConfigNode {
 		if schema == "" {
 			return gdb.ConfigNode{Type: driver, Link: link}
 		}
-		return gdb.ConfigNode{Type: driver, Link: withDatabase(link, `"`+schema+`"`)}
+		return gdb.ConfigNode{Type: driver, Link: withDatabase(link, schema)}
 	default:
 		return gdb.ConfigNode{Type: driver, Link: withDatabase(link, schema)}
 	}

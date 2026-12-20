@@ -26,9 +26,9 @@ func TestConfigNodeIsolation(t *testing.T) {
 
 	const dmLink = "dm:SYSDBA:SYSDBA001@tcp(127.0.0.1:5236)/SYSDBA?charset=utf8"
 	dm := configNode("dm", dmLink, "recruit_t_abc")
-	wantDMLink := `dm:SYSDBA:SYSDBA001@tcp(127.0.0.1:5236)/"recruit_t_abc"?charset=utf8`
+	wantDMLink := `dm:SYSDBA:SYSDBA001@tcp(127.0.0.1:5236)/recruit_t_abc?charset=utf8`
 	if dm.Link != wantDMLink {
-		t.Fatalf("dm should switch to quoted schema, got %q", dm.Link)
+		t.Fatalf("dm should switch to unquoted schema, got %q", dm.Link)
 	}
 	if dm.Namespace != "" {
 		t.Fatalf("dm namespace should stay empty, got %q", dm.Namespace)

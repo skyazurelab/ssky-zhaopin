@@ -28,13 +28,25 @@ func (dmDialect) DateAddMinutes(column, minutes string) string {
 }
 
 func (dmDialect) Like(column string) string {
-	// DM8 默认区分大小写，与 Oracle 一致。如需不区分大小写，调用方应自行加 UPPER()。
-	return column + " LIKE ?"
+	// DM8 默认区分大小写，与 Oracle 一致。DDL 使用带引号小写标识符，
+	// 未加引号的列名会被折成大写而找不到，因此这里按段引用（支持 alias.column）。
+	parts := strings.Split(column, ".")
+	for i, part := range parts {
+		part = strings.Trim(strings.TrimSpace(part), `"`)
+		parts[i] = dmDialect{}.Quote(part)
+	}
+	return strings.Join(parts, ".") + " LIKE ?"
 }
 
 func (dmDialect) TruncateSQL(table string) string {
 	// DM8 的 TRUNCATE 不支持 RESTART IDENTITY（序列需单独处理）。
 	return "TRUNCATE TABLE " + dmDialect{}.Quote(table)
+}
+
+func (dmDialect) DateOf(column string) string {
+	// DM 不支持 DATE(col)（-2207 成员访问表达式[DATE]）；
+	// TO_CHAR 统一返回 YYYY-MM-DD 字符串，避免 TRUNC 带出 00:00:00。
+	return fmt.Sprintf("TO_CHAR(%s, 'YYYY-MM-DD')", column)
 }
 
 func init() { Register(dmDialect{}) }

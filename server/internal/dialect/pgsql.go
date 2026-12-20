@@ -28,4 +28,6 @@ func (pgsqlDialect) TruncateSQL(table string) string {
 	return "TRUNCATE TABLE " + pgsqlDialect{}.Quote(table) + " RESTART IDENTITY CASCADE"
 }
 
+func (pgsqlDialect) DateOf(column string) string { return "DATE(" + column + ")" }
+
 func init() { Register(pgsqlDialect{}) }
