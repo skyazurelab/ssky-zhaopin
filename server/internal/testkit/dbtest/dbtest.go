@@ -5,6 +5,8 @@
 // 执行 docs/db/ddl 下的真实 MySQL DDL。
 // 设置 RECRUIT_TEST_DRIVER=pgsql（或 postgres / kingbase / opengauss）且提供 RECRUIT_TEST_DSN 后，
 // 在同一 database 内按测试包创建独立 schema（search_path），执行 docs/db/ddl/pg 下的 PG DDL。
+// 设置 RECRUIT_TEST_DRIVER=dm（或 dameng）且提供 RECRUIT_TEST_DSN 后，
+// 按测试包创建独立 schema，执行 docs/db/ddl/dm 下的 DM DDL。
 // RECRUIT_TEST_DSN 既可用 gdb 的 link 格式，也可用 libpq 关键字式，见 dbcfg.NormalizeLink。
 package dbtest
 
@@ -22,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	_ "github.com/gogf/gf/contrib/drivers/dm/v2"
 	_ "github.com/gogf/gf/contrib/drivers/mysql/v2"
 	_ "github.com/gogf/gf/contrib/drivers/pgsql/v2"
 	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
@@ -38,7 +41,7 @@ var (
 	schemas   = map[string]bool{}
 )
 
-// DriverName 返回当前测试使用的方言名称，别名收敛为 sqlite / mysql / pgsql。
+// DriverName 返回当前测试使用的方言名称，别名收敛为 sqlite / mysql / pgsql / dm。
 func DriverName() string {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv(driverEnv))) {
 	case "", "sqlite", "sqlite3":
@@ -47,6 +50,8 @@ func DriverName() string {
 		return "mysql"
 	case "pgsql", "postgres", "postgresql", "kingbase", "kingbasees", "opengauss", "gaussdb":
 		return "pgsql"
+	case "dm", "dameng":
+		return "dm"
 	default:
 		return strings.ToLower(strings.TrimSpace(os.Getenv(driverEnv)))
 	}
@@ -56,16 +61,17 @@ func DriverName() string {
 func IsMySQL() bool { return DriverName() == "mysql" }
 
 // driverError 报告 RECRUIT_TEST_DRIVER 是否是受支持的方言。
-// 未知驱动（例如 dm）必须在入口显式失败，否则 DriverName 原样返回后
+// 未知驱动必须在入口显式失败，否则 DriverName 原样返回后
 // NeedsSchema()=false，测试会在「表不存在」处给出误导性的失败点。
 func driverError() error {
 	raw := strings.ToLower(strings.TrimSpace(os.Getenv(driverEnv)))
 	switch raw {
 	case "", "sqlite", "sqlite3", "mysql", "tidb", "oceanbase",
-		"pgsql", "postgres", "postgresql", "kingbase", "kingbasees", "opengauss", "gaussdb":
+		"pgsql", "postgres", "postgresql", "kingbase", "kingbasees", "opengauss", "gaussdb",
+		"dm", "dameng":
 		return nil
 	default:
-		return fmt.Errorf("%s=%q is not supported; use sqlite, mysql or pgsql", driverEnv, raw)
+		return fmt.Errorf("%s=%q is not supported; use sqlite, mysql, pgsql or dm", driverEnv, raw)
 	}
 }
 
@@ -133,12 +139,17 @@ func NeedsSchema() bool { return DriverName() == "sqlite" }
 // 凡是用显式 id 播种的用例，播种结束后调用一次即可（sqlite / MySQL 为空操作）。
 func SyncIdentity(t *testing.T, db gdb.DB) {
 	t.Helper()
-	if DriverName() != "pgsql" {
-		return
-	}
-	// 查询 identity 列 + 单个 DO 块一次推进全部序列，实现与 hack/migrate 共用。
-	if _, err := dbcfg.SyncIdentity(context.Background(), db); err != nil {
-		t.Fatalf("sync identity sequences: %v", err)
+	switch DriverName() {
+	case "pgsql":
+		// 查询 identity 列 + 单个 DO 块一次推进全部序列，实现与 hack/migrate 共用。
+		if _, err := dbcfg.SyncIdentity(context.Background(), db); err != nil {
+			t.Fatalf("sync identity sequences: %v", err)
+		}
+	case "dm":
+		// DM 用序列默认值实现自增（显式写 id 时不会推进序列），播种后需重建序列。
+		if err := dmSyncIdentity(context.Background(), db); err != nil {
+			t.Fatalf("sync dm sequences: %v", err)
+		}
 	}
 }
 
@@ -153,6 +164,8 @@ func RenameTable(t *testing.T, db gdb.DB, from, to string) {
 	case "mysql":
 		stmt = fmt.Sprintf("RENAME TABLE %s TO %s", quoteIdent(from, driver), quoteIdent(to, driver))
 	case "pgsql":
+		stmt = fmt.Sprintf("ALTER TABLE %s RENAME TO %s", quoteIdent(from, driver), quoteIdent(to, driver))
+	case "dm":
 		stmt = fmt.Sprintf("ALTER TABLE %s RENAME TO %s", quoteIdent(from, driver), quoteIdent(to, driver))
 	default:
 		t.Fatalf("RenameTable not supported on %s", driver)
@@ -229,14 +242,22 @@ func provision(t *testing.T, link, schema, callerDir, driver string) {
 
 	q := quoteIdent(schema, driver)
 	dropSQL := "DROP SCHEMA IF EXISTS " + q
-	if driver == "pgsql" {
+	if driver == "pgsql" || driver == "dm" {
 		// 上一次运行残留的表/序列随 schema 一起删除，避免受依赖顺序影响。
 		dropSQL += " CASCADE"
 	}
 	if _, err := admin.Exec(ctx, dropSQL); err != nil {
 		t.Fatalf("drop schema %s: %v", schema, err)
 	}
-	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+q); err != nil {
+	createSQL := "CREATE SCHEMA " + q
+	if driver == "dm" {
+		user, err := admin.GetValue(ctx, "SELECT USER FROM DUAL")
+		if err != nil {
+			t.Fatalf("resolve dm user: %v", err)
+		}
+		createSQL += " AUTHORIZATION " + quoteIdent(user.String(), driver)
+	}
+	if _, err := admin.Exec(ctx, createSQL); err != nil {
 		t.Fatalf("create schema %s: %v", schema, err)
 	}
 
@@ -277,6 +298,11 @@ func provision(t *testing.T, link, schema, callerDir, driver string) {
 // assertTestDatabase 校验 link 里的库名以 _test 结尾，否则拒绝销毁。
 func assertTestDatabase(t *testing.T, link, driver string) {
 	t.Helper()
+	if driver == "dm" {
+		// DM 没有独立 database，实例内按 schema 隔离；provision 只删除
+		// 由 schemaName() 生成的 recruit_t_* schema，不会碰连接串指向的 schema。
+		return
+	}
 	if os.Getenv(allowAnyDBEnv) == "1" {
 		return
 	}
@@ -331,6 +357,11 @@ func truncateAll(t *testing.T, db gdb.DB) {
 			}
 		}
 	}
+	if driver == "dm" {
+		if err := dmResetSequences(ctx, db); err != nil {
+			t.Fatalf("reset dm sequences: %v", err)
+		}
+	}
 }
 
 func schemaName(dir string) string {
@@ -344,6 +375,8 @@ func ddlSubdir(driver string) string {
 	switch driver {
 	case "pgsql":
 		return filepath.Join("ddl", "pg")
+	case "dm":
+		return filepath.Join("ddl", "dm")
 	default:
 		return "ddl"
 	}
@@ -370,12 +403,21 @@ func findDDLDir(start string, driver string) (string, error) {
 //
 // MySQL 的隔离单位是 database，直接换 link 里的 dbname；
 // PostgreSQL 的隔离单位是 schema，保持 DSN 指定的 database，用 search_path
-// （ConfigNode.Namespace）指向按测试包生成的 schema。
+// （ConfigNode.Namespace）指向按测试包生成的 schema；
+// DM 的隔离单位也是 schema，把 link 的 name 换成带双引号的 schema 名
+// （DM 驱动对带引号的 name 保留原大小写，避免被折叠成大写）。
 func configNode(driver, link, schema string) gdb.ConfigNode {
-	if driver == "pgsql" {
+	switch driver {
+	case "pgsql":
 		return gdb.ConfigNode{Type: driver, Link: link, Namespace: schema}
+	case "dm":
+		if schema == "" {
+			return gdb.ConfigNode{Type: driver, Link: link}
+		}
+		return gdb.ConfigNode{Type: driver, Link: withDatabase(link, `"`+schema+`"`)}
+	default:
+		return gdb.ConfigNode{Type: driver, Link: withDatabase(link, schema)}
 	}
-	return gdb.ConfigNode{Type: driver, Link: withDatabase(link, schema)}
 }
 
 func withDatabase(link, database string) string {
@@ -427,12 +469,17 @@ func showTablesSQL(driver string) string {
 		return "SHOW TABLES"
 	case "pgsql":
 		return "SELECT tablename FROM pg_tables WHERE schemaname = current_schema() ORDER BY tablename"
+	case "dm":
+		return "SELECT table_name FROM all_tables WHERE owner = SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AND table_name NOT LIKE '##%' ORDER BY table_name"
 	default:
 		return "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
 	}
 }
 
 func existsSQL(driver, quotedTable string) string {
+	if driver == "dm" {
+		return "SELECT COUNT(*) FROM " + quotedTable + " WHERE ROWNUM = 1"
+	}
 	return "SELECT EXISTS(SELECT 1 FROM " + quotedTable + " LIMIT 1)"
 }
 
@@ -442,7 +489,93 @@ func truncateSQL(driver, quotedTable string) string {
 		return "TRUNCATE TABLE " + quotedTable
 	case "pgsql":
 		return "TRUNCATE TABLE " + quotedTable + " RESTART IDENTITY CASCADE"
+	case "dm":
+		return "TRUNCATE TABLE " + quotedTable
 	default:
 		return "DELETE FROM " + quotedTable
 	}
+}
+
+func dmSequences(ctx context.Context, db gdb.DB) ([]string, error) {
+	rows, err := db.GetAll(ctx,
+		"SELECT sequence_name FROM all_sequences WHERE sequence_owner = SYS_CONTEXT('USERENV','CURRENT_SCHEMA') ORDER BY sequence_name")
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(rows))
+	for _, row := range rows {
+		for _, value := range row {
+			if name := value.String(); name != "" {
+				names = append(names, name)
+			}
+		}
+	}
+	return names, nil
+}
+
+func dmTables(ctx context.Context, db gdb.DB) ([]string, error) {
+	rows, err := db.GetAll(ctx, showTablesSQL("dm"))
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(rows))
+	for _, row := range rows {
+		for _, value := range row {
+			if name := value.String(); name != "" {
+				names = append(names, name)
+			}
+		}
+	}
+	return names, nil
+}
+
+func dmRecreateSequence(ctx context.Context, db gdb.DB, name string, start int64) error {
+	quoted := quoteIdent(name, "dm")
+	if _, err := db.Exec(ctx, "DROP SEQUENCE "+quoted); err != nil {
+		return err
+	}
+	_, err := db.Exec(ctx, fmt.Sprintf("CREATE SEQUENCE %s START WITH %d INCREMENT BY 1", quoted, start))
+	return err
+}
+
+func dmResetSequences(ctx context.Context, db gdb.DB) error {
+	names, err := dmSequences(ctx, db)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if err := dmRecreateSequence(ctx, db, name, 1); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func dmSyncIdentity(ctx context.Context, db gdb.DB) error {
+	seqs, err := dmSequences(ctx, db)
+	if err != nil {
+		return err
+	}
+	seqSet := make(map[string]bool, len(seqs))
+	for _, name := range seqs {
+		seqSet[name] = true
+	}
+	tables, err := dmTables(ctx, db)
+	if err != nil {
+		return err
+	}
+	for _, table := range tables {
+		seq := "seq_" + table
+		if !seqSet[seq] {
+			continue
+		}
+		maxID, err := db.GetValue(ctx, fmt.Sprintf(`SELECT NVL(MAX("id"), 0) FROM %s`, quoteIdent(table, "dm")))
+		if err != nil {
+			return err
+		}
+		if err = dmRecreateSequence(ctx, db, seq, maxID.Int64()+1); err != nil {
+			return err
+		}
+	}
+	return nil
 }

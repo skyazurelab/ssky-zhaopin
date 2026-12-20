@@ -23,6 +23,19 @@ func TestConfigNodeIsolation(t *testing.T) {
 	if my.Namespace != "" {
 		t.Fatalf("mysql namespace should stay empty, got %q", my.Namespace)
 	}
+
+	const dmLink = "dm:SYSDBA:SYSDBA001@tcp(127.0.0.1:5236)/SYSDBA?charset=utf8"
+	dm := configNode("dm", dmLink, "recruit_t_abc")
+	wantDMLink := `dm:SYSDBA:SYSDBA001@tcp(127.0.0.1:5236)/"recruit_t_abc"?charset=utf8`
+	if dm.Link != wantDMLink {
+		t.Fatalf("dm should switch to quoted schema, got %q", dm.Link)
+	}
+	if dm.Namespace != "" {
+		t.Fatalf("dm namespace should stay empty, got %q", dm.Namespace)
+	}
+	if admin := configNode("dm", dmLink, ""); admin.Link != dmLink {
+		t.Fatalf("dm admin connection should keep link, got %q", admin.Link)
+	}
 }
 
 func TestDriverNameAliases(t *testing.T) {
@@ -35,6 +48,8 @@ func TestDriverNameAliases(t *testing.T) {
 		"kingbase":   "pgsql",
 		"opengauss":  "pgsql",
 		"gaussdb":    "pgsql",
+		"dm":         "dm",
+		"dameng":     "dm",
 	}
 	for input, want := range cases {
 		t.Setenv(driverEnv, input)
@@ -62,11 +77,11 @@ func TestDatabaseFromLink(t *testing.T) {
 }
 
 func TestUnknownDriverFailsAtEntry(t *testing.T) {
-	t.Setenv(driverEnv, "dm")
+	t.Setenv(driverEnv, "oracle")
 	if err := driverError(); err == nil {
 		t.Fatal("driverError() = nil, want explicit unsupported-driver error")
 	}
-	if DriverName() != "dm" {
+	if DriverName() != "oracle" {
 		t.Fatalf("DriverName() = %q, want raw unknown value for the error message", DriverName())
 	}
 }

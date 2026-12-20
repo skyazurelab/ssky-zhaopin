@@ -422,8 +422,6 @@ def convert_mysql_file_to_pg(raw: str) -> str:
     return "\n\n".join(part for part in out if part.strip()) + "\n"
 
 
-
-
 # ---------- Dameng DM8 conversion (Oracle compatible mode) ----------
 
 TYPE_MAP_DM: list[tuple[str, str]] = [
@@ -437,32 +435,261 @@ TYPE_MAP_DM: list[tuple[str, str]] = [
     (r"\bdatetime\b", "timestamp"),
     (r"\blongtext\b", "clob"),
     (r"\bmediumtext\b", "clob"),
-    (r"\bjson\b(?!\w)", "clob"),
+]
+
+DM_COL_COMMENT_RE = re.compile(r"COMMENT\s+'(?P<text>(?:[^']|'')*)'", re.IGNORECASE)
+DM_TABLE_COMMENT_RE = re.compile(r"COMMENT\s*=\s*'(?P<text>(?:[^']|'')*)'", re.IGNORECASE)
+
+MYSQL_FUNC_DM: list[tuple[str, str]] = [
+    (
+        r"\bSUBSTRING_INDEX\s*\(\s*([^,]+?)\s*,\s*('[^']*')\s*,\s*(\d+)\s*\)",
+        r"CASE WHEN INSTR(\1, \2) > 0 THEN SUBSTR(\1, 1, INSTR(\1, \2) - 1) ELSE \1 END",
+    ),
+    (r"\bCAST\s*\((.+?)\s+AS\s+UNSIGNED\s*\)", r"CAST(\1 AS BIGINT)"),
+    (r"\bIFNULL\s*\(", "COALESCE("),
 ]
 
 
-def _convert_create_table_dm(block: str) -> str:
+def _dm_quote(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _dm_seq_name(table: str) -> str:
+    return f"seq_{table}"
+
+
+def _dm_cols(cols: str) -> str:
+    return ", ".join(_dm_quote(c) for c in _split_cols(cols).split(", ") if c)
+
+
+def _dm_column_def(line: str, table: str, comments: list[str]) -> str:
+    """Convert a single column definition; collect COMMENT ON COLUMN statements."""
+    m_col = re.match(r'^\s*"?(?P<col>\w+)"?\s+', line.replace("`", '"'))
+    col_name = m_col.group("col") if m_col else ""
+
+    text = line.replace("`", '"')
+    m_comment = DM_COL_COMMENT_RE.search(text)
+    comment = ""
+    if m_comment:
+        comment = m_comment.group("text")
+        text = DM_COL_COMMENT_RE.sub("", text, count=1)
+    text = _apply_type_map(text, TYPE_MAP_DM)
+    text = re.sub(r"\bjson\b(?!\w)", "clob", text, flags=re.IGNORECASE)
+    if re.search(r"\bAUTO_INCREMENT\b", text, flags=re.IGNORECASE):
+        seq = _dm_seq_name(table)
+        text = re.sub(r"\bAUTO_INCREMENT\b", "", text, flags=re.IGNORECASE)
+        text = re.sub(r"\bDEFAULT\s+NULL\b", "", text, flags=re.IGNORECASE)
+        if re.search(r"\bNOT\s+NULL\b", text, flags=re.IGNORECASE):
+            text = re.sub(
+                r"\bNOT\s+NULL\b", f'DEFAULT "{seq}".NEXTVAL NOT NULL',
+                text, count=1, flags=re.IGNORECASE,
+            )
+        else:
+            text = text.rstrip() + f' DEFAULT "{seq}".NEXTVAL'
+    text = _strip_common(text)
+    text = re.sub(r"[ \t]+", " ", text).strip()
+    if comment and col_name:
+        comments.append(
+            f"COMMENT ON COLUMN {_dm_quote(table)}.{_dm_quote(col_name)} IS '{comment}';"
+        )
+    return text
+
+
+def _convert_create_table_dm(block: str, state: _State) -> str:
+    """Convert one CREATE TABLE ...; block into DM8 form."""
+    m = AUTO_INC_RE.search(block)
+    table = m.group("table") if m else ""
+    quote = _dm_quote(table)
+
     body = block.replace("`", '"')
-    body = re.sub(r"\bAUTO_INCREMENT\b", "", body, flags=re.IGNORECASE)
-    body = _apply_type_map(body, TYPE_MAP_DM)
-    body = _strip_common(body)
-    body = re.sub(r"COMMENT\s+'[^']*'", "", body, flags=re.IGNORECASE)
-    return body
+    head_end = body.index("(")
+    head = body[:head_end]
+    rest = body[head_end + 1:]
+
+    depth = 1
+    in_str = False
+    tail_start = -1
+    i = 0
+    while i < len(rest):
+        ch = rest[i]
+        if in_str:
+            if ch == "'":
+                if i + 1 < len(rest) and rest[i + 1] == "'":
+                    i += 2
+                    continue
+                in_str = False
+        elif ch == "'":
+            in_str = True
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                tail_start = i
+                break
+        i += 1
+    if tail_start < 0:
+        return body
+
+    inner = rest[:tail_start]
+    tail = rest[tail_start + 1:].strip()
+
+    table_comment = ""
+    m_tcomment = DM_TABLE_COMMENT_RE.search(tail)
+    if m_tcomment:
+        table_comment = m_tcomment.group("text")
+        tail = DM_TABLE_COMMENT_RE.sub("", tail, count=1)
+    tail = _strip_common(tail).strip()
+    tail = re.sub(r"^,", "", tail).strip()
+
+    comments: list[str] = []
+    index_stmts: list[str] = []
+    lines: list[str] = []
+    for line in inner.split("\n"):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("--"):
+            lines.append(line)
+            continue
+
+        m_idx = INDEX_LINE_RE.match(stripped)
+        if m_idx:
+            raw_name = m_idx.group("qname") or m_idx.group("sname") or m_idx.group("name")
+            name = pg_index_name(table, raw_name)
+            cols = _dm_cols(m_idx.group("cols"))
+            kind = m_idx.group("kind").upper()
+            if "UNIQUE" in kind:
+                index_stmts.append(f'CREATE UNIQUE INDEX "{name}" ON {quote} ({cols});')
+            else:
+                index_stmts.append(f'CREATE INDEX "{name}" ON {quote} ({cols});')
+            continue
+
+        lines.append(_dm_column_def(line, table, comments))
+
+    while lines:
+        if not lines[-1].strip() or lines[-1].strip().startswith("--"):
+            lines.pop()
+            continue
+        lines[-1] = re.sub(r",\s*$", "", lines[-1])
+        break
+
+    inner_text = "\n".join(lines)
+    if tail:
+        out = f"CREATE TABLE {quote}({inner_text}\n) {tail};"
+    else:
+        out = f"CREATE TABLE {quote}({inner_text}\n);"
+
+    parts = [out]
+    seq = _dm_seq_name(table)
+    if re.search(rf'DEFAULT\s+"{re.escape(seq)}"\.NEXTVAL', inner_text, flags=re.IGNORECASE):
+        parts.insert(0, f'CREATE SEQUENCE "{seq}" START WITH 1 INCREMENT BY 1;')
+    if table_comment:
+        parts.append(f"COMMENT ON TABLE {quote} IS '{table_comment}';")
+    parts.extend(comments)
+
+    for stmt in index_stmts:
+        state.add(table, stmt)
+    return "\n".join(parts)
 
 
-def _convert_statement_dm(stmt: str) -> str:
-    stripped = stmt.strip()
-    if not stripped or stripped.startswith("--"):
+def _convert_alter_dm(stmt: str, state: _State) -> str:
+    m = re.search(r"^ALTER\s+TABLE\s+`?(?P<table>\w+)`?\s+(?P<actions>.*)$", stmt, re.IGNORECASE | re.DOTALL)
+    if not m:
         return stmt
-    upper = stripped.upper()
-    if upper.startswith("CREATE TABLE"):
-        return _convert_create_table_dm(stripped)
-    if upper.startswith("ALTER TABLE"):
-        return stripped.replace("`", '"')
-    return stmt
+    table = m.group("table")
+    quote = _dm_quote(table)
+    actions_raw = m.group("actions")
+
+    actions: list[str] = []
+    depth = 0
+    in_str = False
+    cur: list[str] = []
+    for ch in actions_raw:
+        if in_str:
+            cur.append(ch)
+            if ch == "'":
+                in_str = False
+            continue
+        if ch == "'":
+            in_str = True
+            cur.append(ch)
+        elif ch == "(":
+            depth += 1
+            cur.append(ch)
+        elif ch == ")":
+            depth -= 1
+            cur.append(ch)
+        elif ch == "," and depth == 0:
+            actions.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(ch)
+    if "".join(cur).strip():
+        actions.append("".join(cur).strip())
+
+    kept: list[str] = []
+    extra: list[str] = []
+    comments: list[str] = []
+    for act in actions:
+        text = act.replace("`", '"')
+        m_add = re.match(
+            r"^(?P<kind>ADD\s+UNIQUE\s+KEY|ADD\s+UNIQUE\s+INDEX|ADD\s+KEY|ADD\s+INDEX)\s+"
+            r"""(?:"(?P<qname>[^"]+)"|'(?P<sname>[^']+)'|(?P<name>\w+))\s*\((?P<cols>[^)]*)\)\s*$""",
+            text, re.IGNORECASE,
+        )
+        if m_add:
+            raw_name = m_add.group("qname") or m_add.group("sname") or m_add.group("name")
+            name = pg_index_name(table, raw_name)
+            cols = _dm_cols(m_add.group("cols"))
+            if "UNIQUE" in m_add.group("kind").upper():
+                extra.append(f'CREATE UNIQUE INDEX "{name}" ON {quote} ({cols});')
+            else:
+                extra.append(f'CREATE INDEX "{name}" ON {quote} ({cols});')
+            continue
+        m_drop = re.match(
+            r'^DROP\s+INDEX\s+(?:"(?P<qname>[^"]+)"|\'(?P<sname>[^\']+)\'|(?P<name>\w+))\s*$',
+            text, re.IGNORECASE,
+        )
+        if m_drop:
+            raw_name = m_drop.group("qname") or m_drop.group("sname") or m_drop.group("name")
+            extra.append(f'DROP INDEX "{pg_index_name(table, raw_name)}";')
+            continue
+        m_col = re.match(r"^ADD\s+COLUMN\s+(?P<rest>.+)$", text, re.IGNORECASE | re.DOTALL)
+        if m_col:
+            kept.append("ADD COLUMN " + _dm_column_def(m_col.group("rest"), table, comments))
+            continue
+        kept.append(text)
+
+    parts: list[str] = []
+    for action in kept:
+        parts.append(f"ALTER TABLE {quote}\n  {action.strip()};")
+    parts.extend(comments)
+    parts.extend(extra)
+    return "\n".join(parts)
+
+
+def _convert_statement_dm(stmt: str, state: _State) -> str:
+    s = stmt.strip()
+    if not s:
+        return ""
+    if re.match(r"^SET\s+(NAMES|CHARSET|CHARACTER\s+SET)\b", s, re.IGNORECASE):
+        return ""
+    if re.match(r"^CREATE\s+TABLE\b", s, re.IGNORECASE):
+        return _convert_create_table_dm(s, state)
+    if re.match(r"^ALTER\s+TABLE\b", s, re.IGNORECASE):
+        return _convert_alter_dm(s, state)
+    s = s.replace("`", '"')
+    s = _apply_type_map(s, TYPE_MAP_DM)
+    s = re.sub(r"\bjson\b(?!\w)", "clob", s, flags=re.IGNORECASE)
+    s = _strip_common(s)
+    s = _apply_type_map(s, MYSQL_FUNC_DM)
+    s = s.rstrip()
+    if not s.endswith(";"):
+        s += ";"
+    return s
 
 
 def convert_mysql_file_to_dm(raw: str) -> str:
+    state = _State()
     out: list[str] = []
     header: list[str] = []
     for line in raw.split("\n"):
@@ -473,11 +700,20 @@ def convert_mysql_file_to_dm(raw: str) -> str:
     header_text = "\n".join(header).rstrip()
     if header_text:
         out.append(header_text)
+
     for stmt in _iter_statements(raw):
-        converted = _convert_statement_dm(stmt)
+        converted = _convert_statement_dm(stmt, state)
         if converted.strip():
             out.append(converted)
+
+    if state.indexes:
+        out.append("-- indexes")
+        for table, stmts in state.indexes.items():
+            for st in stmts:
+                out.append(st)
+
     return "\n\n".join(part for part in out if part.strip()) + "\n"
+
 
 CONVERTERS = {
     "pgsql": convert_mysql_file_to_pg,
@@ -507,3 +743,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
