@@ -97,13 +97,13 @@
 | B4 | Major | `tinyint(1) NOT NULL DEFAULT 0` → `smallint(1)`，Go 侧按 `bool`/`int` 读取 | `docs/db/ddl/pg/007_m16.sql:9` 等 | 需确认 `gconv.Bool("0")`→false 正常；JSON 输出若是 `uint` 会跨库不一致 | 生成器将 `tinyint(1)` 映射为 `smallint`（去精度）并记录"0/1 语义"；补 model 层单测 |
 | B5 | Major | 生产迁移入口 `hack/migrate` 默认只读 `docs/db/ddl`（MySQL 目录），无方言判定 | `server/hack/migrate/main.go:296` | PG 环境无法用现有迁移工具建库，只能靠测试 dbtest | 新增 `--driver` 参数按方言选 `ddl/pg`；`schema_migration` 台账建表语句亦需方言化 |
 
-**新增待确认项（需人工拍板，不自行假设）**：
+**待确认项（2026-12-21 更新：Q1–Q5 已全部闭环）**：
 
-- Q1：`ON UPDATE CURRENT_TIMESTAMP` 在 PG 下用触发器还是纯应用层维护？倾向应用层，但需全量扫描 `UPDATE` 是否都写 `updated_at`。
-- Q2：时间列在 PG 下用 `timestamptz` 还是 `timestamp`？现生成器保留 `datetime`，需映射并核对 `loc=UTC` 是否贯穿。
-- Q3：`json` → `jsonb` 后，模型层是否依赖键顺序/重复键（一般无，需确认 `moderation`/`platform` 的 `json` 使用）。
-- Q4：`DATE(end_at)`、`DATE(created_at)` 在 PG 可用，但返回 `date` 类型，`Trend` 的 `row["d"].String()` 格式（`2026-12-17` vs `... 00:00:00`）需补断言。
-- Q5：`ILIKE` 已统一，但 `ORDER BY` collation 差异会让中英文排序跨库不同，是否接受（一般可接受）。
+- Q1（已闭环，见 §10.6）：`ON UPDATE CURRENT_TIMESTAMP` 在 PG 下用触发器还是纯应用层维护？→ 已选定应用层公共 helper 统一补 `updated_at`。
+- Q2（已决策，见 §12.1）：时间列在 PG 下用 `timestamptz` 还是 `timestamp`？→ 保持 `timestamp`（无时区）+ 全库统一 UTC 存储约定。
+- Q3（已决策，见 §12.2）：`json` → `jsonb` 后是否依赖键顺序/重复键？→ 无依赖；PG 保持 `jsonb`、DM 保持 `clob`。
+- Q4（已覆盖）：`DATE()` 格式已由 `semantics_test.go` 断言，DM 使用 `dialect.DateOf`。
+- Q5（已决策，见 §12.3）：跨库 `ORDER BY` collation 差异接受；DM `LIKE` 大小写差异单列为后续修复项。
 
 ### 2.2 下一步执行顺序（建议）
 
@@ -396,7 +396,7 @@ DDL consistency     success
 ```
 
 至此阶段三（运行时方言适配）的阻塞项 B1–B5 与后续发现的 identity / 保留字问题全部关闭，
-可以进入阶段四（金仓 / OpenGauss / 达梦）。仍待人工确认的 Q1–Q5 不影响本阶段结论。
+可以进入阶段四（金仓 / OpenGauss / 达梦）。Q1–Q5 已于 2026-12-21 全部闭环（见 §10.6、§12）。
 
 ## 10. Q1：UPDATE 是否显式写 updated_at（2026-12-18）
 
@@ -639,6 +639,105 @@ PG DDL 由生成器移除 `ON UPDATE CURRENT_TIMESTAMP`，上述 25 处 UPDATE �
   `ci.yml` 通过 YAML 解析校验。
 - 限制/风险：镜像启动日志提示 `License will expire on 2027-01-04`，license 过期后该 job 可能无法启动，
   届时需更换带新 license 的镜像 tag；DM 全量测试耗时明显高于其它驱动。
+
+---
+
+## 12. Q2 / Q3 / Q5 决策记录（2026-12-21）
+
+> 人工已确认按以下推荐方案定稿。本节记录决策结论、依据与后续行动项；调研基于仓库内代码、
+> DDL 与 CI 配置（未读取生产配置原文，未依据外部驱动源码下结论）。
+
+### 12.1 Q2：时间列类型与时区——保持 `timestamp` + 统一 UTC 约定
+
+**决策**：采用 **A. 保持 `timestamp`（无时区），全库统一存储 UTC 秒级墙钟时间**，不改为
+`timestamptz`。
+
+**依据**：
+
+- MySQL 源 DDL 时间列均为 `datetime`，`gen_ddl.py` 对 PG（`tools/db/gen_ddl.py:36`）与 DM
+  （`:435`）均映射为 `timestamp`（无时区），并剥离 `ON UPDATE CURRENT_TIMESTAMP`。
+- 应用层绝大多数写入已按 UTC 秒级字符串（`2006-01-02 15:04:05`，如
+  `modules/order/service.go:32`、`expiry/expiry.go:22`、`lifecycle/tenant.go:81`）以及
+  Q1 的 `updated_at` 注入（§10.6）统一为 UTC。
+- 改为 `timestamptz` 并不能免除会话时区依赖：无时区字符串写入与读回都按会话时区解释，
+  而当前各库会话时区未统一；DM 的时区类型兼容性亦未验证。
+
+**约定与后续行动项**：
+
+1. **统一 UTC 存储**：修正仍直接写本地 `time.Now()`（`time.Time`）的路径为 UTC（或统一格式化字符串）：
+   `modules/auth/login.go:105,267,302,375`、`modules/auth/profile.go:113,123,145,264`、
+   `repository/auth/repository.go:220,302,337-342,350,363-369`；`modules/auth/surfaces.go` 的
+   `Touch*Login` 下游是否落库需复核。
+2. **数据库会话时区固定为 UTC**：生产 MySQL `time_zone`、PG `TimeZone`、DM 会话时区需在部署配置中
+   统一设为 UTC，并同步写入运维文档；建议连接串显式带时区参数。CI 的 MySQL / PG / DM DSN 目前
+   均未显式指定会话时区，后续可补齐并增加会话时区冒烟断言。
+3. **`DEFAULT CURRENT_TIMESTAMP` 语义**：取数据库会话时区当前墙钟时间；会话为 UTC 时等价于 UTC。
+   关键表尽量显式写 `created_at`。
+4. **历史数据**：改造前依赖 MySQL `ON UPDATE` 的路径可能写入非 UTC 值（§10.6.4），本次不迁移，
+   后续如需迁移单独评审。
+5. **既有边界查询**：`modules/system/service.go:291`、`repository/company/repository.go:690`
+   使用 CST 当日零点筛选 UTC 存储的 `created_at`，属既有 8 小时偏移隐患，后续单独修正。
+6. **需查证**：GoFrame pgsql/dm 驱动与 lib/pq 对 `time.Time` 参数及 `timestamp` 列的精确编码/解码行为。
+
+### 12.2 Q3：JSON 列映射——PG `jsonb` / DM `clob`
+
+**决策**：**PG 保持 `jsonb`，DM 保持 `clob`，17 个 JSON 列统一映射，不逐列区分。**
+
+**依据**：
+
+- MySQL 源 DDL 共 17 个 `json` 列：`tenant_config.value_json`、`tenant_wechat.template_ids_json`、
+  `tenant_operation_log.detail_json`、`platform_impersonation_log.modules/write_actions`、
+  `admin_menu.actions_json`、`package.features`、`admin_role.permission_json`、`company.benefit_tags`、
+  `company_user.settings`、`job.benefit_tags`、`notification_template.variables`、`report.evidence_urls`、
+  `feedback.images`、`dict_item.extra_json`、`moderation_task.snapshot_json`、
+  `platform_audit_log.detail_json`。
+- 生成器对 PG 映射为 `jsonb`（`tools/db/gen_ddl.py:140,292,315`）、对 DM 映射为 `clob`（`:480,685`）。
+- 代码中无 SQL JSON 函数/操作符查询、无 JSON 列等值比较/索引/唯一键/排序；读写均为整字段经 Go
+  `json.Marshal/Unmarshal` 处理，不依赖对象键顺序或重复键。`jsonb` 的键重排/去重规范化对当前
+  使用方式无业务影响，PG CI 已全绿；DM 保持原文 `clob` 可满足当前需求。
+
+**后续行动项**：
+
+- 复核 `repository/permission/repository.go:136-137` 原始 `PermissionJSON` 字符串透传是否用于指纹/缓存比较。
+- 可选：补一条「JSON 列写入→读回→Unmarshal 结构一致」的跨库语义测试。
+- 未来若需按 JSON 内容查询/校验，再评估 DM 原生 JSON 类型支持（需在目标版本查证）并扩展生成器。
+- 未在业务代码定位到读写点的列（`tenant_config.value_json`、`admin_menu.actions_json`、
+  `company_user.settings`、`platform_impersonation_log.modules/write_actions`、
+  `tenant_wechat.template_ids_json`）可能仅为 DDL/模型占位，保持现状即可。
+
+### 12.3 Q5：跨库排序 collation 差异——接受排序差异，DM `LIKE` 差异单列修复
+
+**决策**：**接受跨库排序 collation 差异**（不改业务排序逻辑、不模拟 MySQL collation）；
+**DM 的 `LIKE` 区分大小写不作为可接受差异**，列为后续修复项。
+
+**依据**：
+
+- MySQL 全表 `utf8mb4_0900_ai_ci`（不区分大小写/重音）；PG 剥离 `COLLATE` 使用实例默认排序规则；
+  DM 以 `CASE_SENSITIVE=1` 启动且 `LIKE` 区分大小写（§11.2）。
+- `dialect.Like`：MySQL `LIKE`、PG `ILIKE`、SQLite `LIKE`（ASCII 不区分大小写）、DM `LIKE`
+  （`server/internal/dialect/dameng.go:45`，区分大小写）。
+- 文本 `ORDER BY` 仅涉及 `company.name`、`region.code`、`agreement.code`、`setting.group_key`、
+  `banner.status` 等少量展示字段，不影响业务状态机。
+- 唯一约束多数已有规范化：`tenant.code`、`tenant_domain.host`、`package.code`、`admin_role.code`、
+  `order_no`、`refund_no`、`region.code`、`*_no`、手机号等；但 `admin_user.username`、
+  `company_user.username`、协议/模板 `code`、`Idempotency-Key`、`sensitive_word.keyword` 等
+  用户可输入字段在 PG/DM 精确比较下语义比 MySQL 更严格。
+
+**后续行动项**：
+
+1. **DM 搜索一致性**：后续评估将 `server/internal/dialect/dameng.go` 的 `Like` 调整为
+   `LOWER(col) LIKE LOWER(?)`（保持占位符数量不变，覆盖 18 个调用模块）并补 DM 测试；
+   注意会放弃部分索引可用性，`system` 前缀搜索需单独评估。
+2. **用户输入规范化复核**：检查 `username`、协议/模板 `code`、`Idempotency-Key`、
+   `sensitive_word.keyword` 的写入校验；必要时统一小写/固定格式，避免跨库重复或登录不一致。
+3. **文档**：保留本节记录 MySQL `ai_ci` 与 PG/DM 精确比较在排序/唯一键上的差异，以及 DM `LIKE` 现状。
+
+### 12.4 需查证 / 不确定项
+
+1. GoFrame pgsql/dm 驱动与 lib/pq 对 `time.Time` 参数的编码行为。
+2. PG/DM 生产环境数据库会话时区与实例默认 collation / DM NLS 排序设置。
+3. DM 字符串等值比较与唯一索引是否与 `LIKE` 一样区分大小写（仓库仅文档化 `LIKE` 行为）。
+4. DM8 原生 JSON 类型支持情况未在仓库中验证。
 
 ---
 
