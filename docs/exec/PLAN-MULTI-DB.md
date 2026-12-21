@@ -622,23 +622,48 @@ PG DDL 由生成器移除 `ON UPDATE CURRENT_TIMESTAMP`，上述 25 处 UPDATE �
 ### 11.4 CI 配置
 
 - `.github/workflows/ci.yml` 新增 `test-dm`（`Test (Dameng DM8)`）：`ubuntu-latest` 的 services 容器使用
-  Docker Hub 公共镜像 `loads/dm:v8.1.2.128_ent_x86_64_ctm_pack4`（与 GoFrame 官方 CI 一致，固定 tag），
-  显式设置 CI 临时测试密码 `SYSDBA_PWD` 及 `CASE_SENSITIVE=1`、`PAGE_SIZE=8`、`UNICODE_FLAG=0`、
-  `LENGTH_IN_CHAR=0`。容器首次启动执行 dminit 约 20-25s，health-cmd 在容器内用 `disql` 执行
-  `SELECT 1 FROM DUAL`（5s 间隔、start-period 60s、30 次重试），healthy 后以
+  Docker Hub 公共镜像 `liuys36/dameng:8-slim`（固定 tag，amd64/arm64 多架构清单，由官方
+  `dm8_20260427_x86_rh7_64` 安装包构建）。镜像入口脚本按 `SYSDBA_PWD` / `SYSAUDITOR_PWD`、
+  `PAGE_SIZE`、`CASE_SENSITIVE`、`CHARSET` 等环境变量执行 dminit，CI 显式设置临时测试密码
+  `SYSDBA_PWD` / `SYSAUDITOR_PWD`、`PAGE_SIZE=8`、`CASE_SENSITIVE=1`、`CHARSET=0`（GB18030，
+  对应旧镜像 `UNICODE_FLAG=0`）；入口脚本未暴露 `LENGTH_IN_CHAR`，保持 dminit 默认 0
+  （实测 `V$DM_INI.LENGTH_IN_CHAR=0`、`V$DATABASE.CASE_SENSITIVE=1`、`UNICODE=0`），
+  与项目带引号小写标识符的 DDL 约定一致。容器首次启动执行 dminit 约 10-20s，health-cmd 在容器内用
+  `disql` 执行 `SELECT 1 FROM DUAL`（5s 间隔、start-period 60s、30 次重试），healthy 后以
   `RECRUIT_TEST_DRIVER=dm`、`RECRUIT_TEST_DSN=dm:SYSDBA:<测试密码>@tcp(127.0.0.1:5236)/SYSDBA?charset=utf8`
   运行 `go test ./...`，job 设置 `timeout-minutes: 45`。
-- `check-ddl` 增加 DM DDL 与生成器一致性检查：运行
-  `python tools/db/gen_ddl.py --target dm --out docs/db/ddl/dm` 后 `git diff --exit-code docs/db/ddl/dm`。
-- 本地验证（2026-12-21）：本机直连 Docker Hub 不可达，经本机可用的镜像代理拉取的 `loads/dm` 与本地
-  `dm-test` 为同一 image ID（`sha256:c4088323442747a45d58bd33ef59e657c9b85f9e7dd956ba60b36d04a35b141d`）；
+- 镜像与 license 调研（2026-12-21）：旧镜像 `loads/dm:v8.1.2.128_ent_x86_64_ctm_pack4` 无 `dm.key` 时
+  使用内置默认 license，启动日志提示 `License will expire on 2027-01-04`（本地 `dm-test` 日志因时区显示
+  `2027-01-03`），过期后容器无法启动；Docker Hub 上 `loads/dm` 仅有该 tag。实测候选：
+
+  | 镜像 | 构建/版本 | license 过期时间（实测） | 结论 |
+  | --- | --- | --- | --- |
+  | `loads/dm:v8.1.2.128_ent_x86_64_ctm_pack4` | 旧镜像 | 2027-01-04（启动日志） | 到期不可用，Docker Hub 无更新 tag |
+  | 官方镜像 tar `dm8:dm8_20250506_rev270902_x86_rh6_64` | 2025-05-06 | 2027-01-04（日志 + `V$LICENSE.EXPIRED_DATE`） | 与旧镜像相同，无改善 |
+  | `flashcatcloud/dm8:20260710` | 2026-07-07 | 2027-07-07（日志 + `V$LICENSE`） | 可启动、冒烟通过，但入口脚本将 `HJ_BUF_GLOBAL_SIZE` / `MMT_GLOBAL_SIZE` 等下调（256MB / 512MB `MEMORY_TARGET`），全量并行测试报 `-524 超出全局hash join空间`，不选用 |
+  | `yhl452493373/dm8:dm8_20260710_x86_rh7_64` | 2026-07-10 | 未实测 | 入口脚本与参数更接近旧镜像且支持 `CASE_SENSITIVE`，但本机代理拉取层校验失败（`magic number mismatch`），另一代理仅约 45KB/s，无法完成本地验证，未选用 |
+  | `liuys36/dameng:8-slim` | 2026-04-14 | 2027-04-14（日志 + `V$LICENSE`） | **选用**：已验证可启动、冒烟与全量测试通过，较旧镜像延后约 100 天 |
+  | `wisedoggy/dm8:20261109-kylin10-sp3` | 2026-11-09（8.1.4.170） | 未实测 | 压缩层约 1GB，本机代理仅约 28-60KB/s，无法完成本地拉取验证；可作为后续升级候选 |
+
+- 本地验证（2026-12-21，`liuys36/dameng:8-slim`，经本机可用代理 `docker.1panel.live` 拉取）：
+  以与 `ci.yml` 相同的测试密码、`PAGE_SIZE` / `CASE_SENSITIVE` / `CHARSET` 与 health-cmd 启动容器约
+  12s 后 healthy，`SYSDBA` 可登录，`V$LICENSE.EXPIRED_DATE=2027-04-14`，
+  `V$DATABASE.CASE_SENSITIVE=1`、`UNICODE=0`，`V$DM_INI.LENGTH_IN_CHAR=0`；
+  `go test ./internal/dbcfg/... ./internal/testkit/dbtest/... ./hack/migrate/... -count=1` 通过；
+  `go test ./... -count=1` 52 个测试包全部通过（本机 258s，无并发下载负载）。
+- 旧镜像（`loads/dm`）此前的本地验证保留如下：经代理拉取的 `loads/dm` 与本地 `dm-test` 为同一 image ID
+  （`sha256:c4088323442747a45d58bd33ef59e657c9b85f9e7dd956ba60b36d04a35b141d`）；
   以相同镜像、测试密码、health-cmd 与 DSN 实测容器约 20s 就绪，
   `go test ./internal/dbcfg/... ./internal/testkit/dbtest/... ./hack/migrate/... -count=1` 通过，
   `go test ./... -count=1` 52 个测试包全部通过（本机 343s；首轮暴露的 interview 用例
   `feedback = ?` 对 DM `TEXT` 列不兼容问题已改为读回后断言），`gen_ddl.py --target dm` 无 diff，
   `ci.yml` 通过 YAML 解析校验。
-- 限制/风险：镜像启动日志提示 `License will expire on 2027-01-04`，license 过期后该 job 可能无法启动，
-  届时需更换带新 license 的镜像 tag；DM 全量测试耗时明显高于其它驱动。
+- `check-ddl` 保留 DM DDL 与生成器一致性检查：运行
+  `python tools/db/gen_ddl.py --target dm --out docs/db/ddl/dm` 后 `git diff --exit-code docs/db/ddl/dm`。
+- 限制/风险：当前镜像默认 license 于 2027-04-14 到期（非长期 license，仅比旧镜像晚约 100 天），
+  届时需再次更换带更新默认 license 的公共镜像（如构建日期更新的 tag）或挂载正式 `dm.key`；
+  本地网络未能验证 2026-07 之后构建的较小镜像（`yhl*` / `wisedoggy*`），后续网络可用时建议优先
+  验证并切换；DM 全量测试耗时明显高于其它驱动。
 
 ---
 

@@ -92,18 +92,21 @@ jobs:
     timeout-minutes: 45
     services:
       dm:
-        # 与 GoFrame 官方 CI 相同的公共镜像（固定 tag）。镜像默认参数即与本地一致：
-        # CASE_SENSITIVE=1 / PAGE_SIZE=8 / UNICODE_FLAG=0 / LENGTH_IN_CHAR=0；
-        # 这里显式声明，避免镜像默认值变化导致带引号小写标识符的 DDL 行为不一致。
-        image: loads/dm:v8.1.2.128_ent_x86_64_ctm_pack4
+        # Docker Hub 公共镜像（固定 tag，amd64/arm64 多架构清单，由官方 dm8_20260427 安装包构建）。
+        # 旧镜像 loads/dm:v8.1.2.128_ent_x86_64_ctm_pack4 的内置默认 license 于 2027-01-04 过期，
+        # 此镜像实测 V$LICENSE.EXPIRED_DATE = 2027-04-14。
+        # 入口脚本按 dminit 环境变量初始化实例：CASE_SENSITIVE=1、PAGE_SIZE=8、
+        # CHARSET=0（GB18030，对应旧镜像 UNICODE_FLAG=0）；LENGTH_IN_CHAR 未暴露环境变量，
+        # 保持 dminit 默认 0，带引号小写标识符的 DDL 行为与旧镜像一致。
+        image: liuys36/dameng:8-slim
         env:
           # 仅用于 CI 临时容器的测试密码：镜像启动脚本用 SYSDBA_PWD 执行 dminit，
           # 健康检查和 dbtest 的 DSN 使用同一个值。
           SYSDBA_PWD: RecruitTest123
+          SYSAUDITOR_PWD: RecruitTest123
           PAGE_SIZE: "8"
           CASE_SENSITIVE: "1"
-          UNICODE_FLAG: "0"
-          LENGTH_IN_CHAR: "0"
+          CHARSET: "0"
         ports:
           - 5236:5236
         options: >-
