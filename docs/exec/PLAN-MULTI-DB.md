@@ -592,6 +592,8 @@ PG DDL 由生成器移除 `ON UPDATE CURRENT_TIMESTAMP`，上述 25 处 UPDATE �
 - 种子导入后 DM 的自增序列不会随显式 id 写入推进，`hack/migrate` 在迁移/种子后调用
   `dbcfg.SyncDMIdentity` 重建 `seq_<表名>` 序列并打印 `identity sequences synced: N`。
 - DM 的 `LIKE` 区分大小写（与 Oracle 一致），与 MySQL 默认不区分大小写不同，属既有方言差异。
+- DM 的 `TEXT`/CLOB 列不能与绑定参数直接做 `=` 比较（Error -6105 数据类型不匹配）；
+  查询需改用字面量、`LIKE` 或 `CAST`，相应测试（如 interview 反馈校验）已改为读回后在测试内断言。
 - `dbtest` 的 DM 驱动在每次 `Open` 时重建全部序列以保证自增从 1 开始，DM 测试耗时明显高于其他驱动。
 
 ### 11.3 验证
@@ -616,6 +618,27 @@ PG DDL 由生成器移除 `ON UPDATE CURRENT_TIMESTAMP`，上述 25 处 UPDATE �
   - `RECRUIT_TEST_DRIVER=dm RECRUIT_TEST_DSN=... go test ./internal/dbcfg/... ./internal/testkit/dbtest/... ./hack/migrate/... -count=1`
     通过（dbtest 共享 `SyncDMIdentity` / `ResetDMSequences` 无回归）。
   - 默认 SQLite 模式 `go test ./hack/migrate/... ./internal/dbcfg/... ./internal/testkit/dbtest/... -count=1` 通过。
+
+### 11.4 CI 配置
+
+- `.github/workflows/ci.yml` 新增 `test-dm`（`Test (Dameng DM8)`）：`ubuntu-latest` 的 services 容器使用
+  Docker Hub 公共镜像 `loads/dm:v8.1.2.128_ent_x86_64_ctm_pack4`（与 GoFrame 官方 CI 一致，固定 tag），
+  显式设置 CI 临时测试密码 `SYSDBA_PWD` 及 `CASE_SENSITIVE=1`、`PAGE_SIZE=8`、`UNICODE_FLAG=0`、
+  `LENGTH_IN_CHAR=0`。容器首次启动执行 dminit 约 20-25s，health-cmd 在容器内用 `disql` 执行
+  `SELECT 1 FROM DUAL`（5s 间隔、start-period 60s、30 次重试），healthy 后以
+  `RECRUIT_TEST_DRIVER=dm`、`RECRUIT_TEST_DSN=dm:SYSDBA:<测试密码>@tcp(127.0.0.1:5236)/SYSDBA?charset=utf8`
+  运行 `go test ./...`，job 设置 `timeout-minutes: 45`。
+- `check-ddl` 增加 DM DDL 与生成器一致性检查：运行
+  `python tools/db/gen_ddl.py --target dm --out docs/db/ddl/dm` 后 `git diff --exit-code docs/db/ddl/dm`。
+- 本地验证（2026-12-21）：本机直连 Docker Hub 不可达，经本机可用的镜像代理拉取的 `loads/dm` 与本地
+  `dm-test` 为同一 image ID（`sha256:c4088323442747a45d58bd33ef59e657c9b85f9e7dd956ba60b36d04a35b141d`）；
+  以相同镜像、测试密码、health-cmd 与 DSN 实测容器约 20s 就绪，
+  `go test ./internal/dbcfg/... ./internal/testkit/dbtest/... ./hack/migrate/... -count=1` 通过，
+  `go test ./... -count=1` 52 个测试包全部通过（本机 343s；首轮暴露的 interview 用例
+  `feedback = ?` 对 DM `TEXT` 列不兼容问题已改为读回后断言），`gen_ddl.py --target dm` 无 diff，
+  `ci.yml` 通过 YAML 解析校验。
+- 限制/风险：镜像启动日志提示 `License will expire on 2027-01-04`，license 过期后该 job 可能无法启动，
+  届时需更换带新 license 的镜像 tag；DM 全量测试耗时明显高于其它驱动。
 
 ---
 
