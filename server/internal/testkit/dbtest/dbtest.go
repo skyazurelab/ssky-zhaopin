@@ -147,7 +147,8 @@ func SyncIdentity(t *testing.T, db gdb.DB) {
 		}
 	case "dm":
 		// DM 用序列默认值实现自增（显式写 id 时不会推进序列），播种后需重建序列。
-		if err := dmSyncIdentity(context.Background(), db); err != nil {
+		// 共享实现与 hack/migrate 的 DM 序列同步共用。
+		if _, err := dbcfg.SyncDMIdentity(context.Background(), db); err != nil {
 			t.Fatalf("sync dm sequences: %v", err)
 		}
 	}
@@ -364,7 +365,7 @@ func truncateAll(t *testing.T, db gdb.DB) {
 		}
 	}
 	if driver == "dm" {
-		if err := dmResetSequences(ctx, db); err != nil {
+		if err := dbcfg.ResetDMSequences(ctx, db); err != nil {
 			t.Fatalf("reset dm sequences: %v", err)
 		}
 	}
@@ -500,88 +501,4 @@ func truncateSQL(driver, quotedTable string) string {
 	default:
 		return "DELETE FROM " + quotedTable
 	}
-}
-
-func dmSequences(ctx context.Context, db gdb.DB) ([]string, error) {
-	rows, err := db.GetAll(ctx,
-		"SELECT sequence_name FROM all_sequences WHERE sequence_owner = SYS_CONTEXT('USERENV','CURRENT_SCHEMA') ORDER BY sequence_name")
-	if err != nil {
-		return nil, err
-	}
-	names := make([]string, 0, len(rows))
-	for _, row := range rows {
-		for _, value := range row {
-			if name := value.String(); name != "" {
-				names = append(names, name)
-			}
-		}
-	}
-	return names, nil
-}
-
-func dmTables(ctx context.Context, db gdb.DB) ([]string, error) {
-	rows, err := db.GetAll(ctx, showTablesSQL("dm"))
-	if err != nil {
-		return nil, err
-	}
-	names := make([]string, 0, len(rows))
-	for _, row := range rows {
-		for _, value := range row {
-			if name := value.String(); name != "" {
-				names = append(names, name)
-			}
-		}
-	}
-	return names, nil
-}
-
-func dmRecreateSequence(ctx context.Context, db gdb.DB, name string, start int64) error {
-	quoted := quoteIdent(name, "dm")
-	if _, err := db.Exec(ctx, "DROP SEQUENCE "+quoted); err != nil {
-		return err
-	}
-	_, err := db.Exec(ctx, fmt.Sprintf("CREATE SEQUENCE %s START WITH %d INCREMENT BY 1", quoted, start))
-	return err
-}
-
-func dmResetSequences(ctx context.Context, db gdb.DB) error {
-	names, err := dmSequences(ctx, db)
-	if err != nil {
-		return err
-	}
-	for _, name := range names {
-		if err := dmRecreateSequence(ctx, db, name, 1); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func dmSyncIdentity(ctx context.Context, db gdb.DB) error {
-	seqs, err := dmSequences(ctx, db)
-	if err != nil {
-		return err
-	}
-	seqSet := make(map[string]bool, len(seqs))
-	for _, name := range seqs {
-		seqSet[name] = true
-	}
-	tables, err := dmTables(ctx, db)
-	if err != nil {
-		return err
-	}
-	for _, table := range tables {
-		seq := "seq_" + table
-		if !seqSet[seq] {
-			continue
-		}
-		maxID, err := db.GetValue(ctx, fmt.Sprintf(`SELECT NVL(MAX("id"), 0) FROM %s`, quoteIdent(table, "dm")))
-		if err != nil {
-			return err
-		}
-		if err = dmRecreateSequence(ctx, db, seq, maxID.Int64()+1); err != nil {
-			return err
-		}
-	}
-	return nil
 }

@@ -8,10 +8,12 @@
 //	go run ./hack/migrate --seed --dsn "..."   # 建表后追加 docs/db/seed/*.sql
 //	go run ./hack/migrate --baseline --dsn "..." # 已有库：只登记台账，不执行 SQL
 //	go run ./hack/migrate --dsn "pgsql:host=... dbname=..."  # PostgreSQL / Kingbase / OpenGauss
+//	go run ./hack/migrate --dsn "dm:SYSDBA:<pw>@tcp(127.0.0.1:5236)/SCHEMA?charset=utf8" # 达梦 DM8
 //	go run ./hack/migrate --driver pgsql --dsn "..."          # 显式指定方言（DSN 前缀无法识别时）
 //
-// 方言选择：优先 --driver，其次从 DSN 前缀推断（mysql: / pgsql: / sqlite:）。
-// pgsql 方言使用 docs/db/ddl/pg 下的 DDL；mysql / sqlite 使用 docs/db/ddl。
+// 方言选择：优先 --driver，其次从 DSN 前缀推断（mysql: / pgsql: / sqlite: / dm:）。
+// pgsql 方言使用 docs/db/ddl/pg 下的 DDL；dm 方言使用 docs/db/ddl/dm 下的 DDL；
+// mysql / sqlite 使用 docs/db/ddl。DM 的 schema 需预先创建。
 //
 // 默认执行可重复：已登记且 checksum 未变化的文件跳过；checksum 变化视为漂移并中止，
 // 避免生产库被静默改了定义。--dry-run 不连接数据库；--status 只读台账。
@@ -47,25 +49,55 @@ const (
 )
 
 // ledgerDDL 按方言返回台账建表语句。MySQL / SQLite 沿用原语句；PostgreSQL 用
-// varchar + timestamp，避免 PG 下 DATETIME 类型不存在。
+// varchar + timestamp，避免 PG 下 DATETIME 类型不存在；DM 既没有 DATETIME 类型，
+// 又要求与 DDL 策略一致的带双引号小写标识符，否则驱动返回的列名无法按小写取值。
 func ledgerDDL(driver string) string {
-	if normalizeDriver(driver) == "pgsql" {
+	switch normalizeDriver(driver) {
+	case "pgsql":
 		return `CREATE TABLE IF NOT EXISTS schema_migration (
 	version VARCHAR(191) PRIMARY KEY,
 	checksum VARCHAR(64) NOT NULL,
 	applied_at TIMESTAMP NOT NULL,
 	execution_ms INTEGER NOT NULL
 )`
-	}
-	return `CREATE TABLE IF NOT EXISTS schema_migration (
+	case "dm":
+		return `CREATE TABLE IF NOT EXISTS "schema_migration" (
+	"version" VARCHAR(191) PRIMARY KEY,
+	"checksum" VARCHAR(64) NOT NULL,
+	"applied_at" TIMESTAMP NOT NULL,
+	"execution_ms" INTEGER NOT NULL
+)`
+	default:
+		return `CREATE TABLE IF NOT EXISTS schema_migration (
 	version VARCHAR(191) PRIMARY KEY,
 	checksum VARCHAR(64) NOT NULL,
 	applied_at DATETIME NOT NULL,
 	execution_ms INTEGER NOT NULL
 )`
+	}
 }
 
-// normalizeDriver 把各种驱动别名收敛为 mysql / pgsql / sqlite。
+// ledgerIdent 按方言引用台账标识符。DM 的 DDL 策略是带双引号的小写标识符，
+// 其余方言沿用原有的未加引号写法以保持 SQL 不变。
+func ledgerIdent(driver, name string) string {
+	if normalizeDriver(driver) == "dm" {
+		return dbcfg.QuoteIdent("dm", name)
+	}
+	return name
+}
+
+// ledgerInsertSQL 生成台账插入语句；DM 下的表名与列名都带双引号小写。
+func ledgerInsertSQL(driver string) string {
+	return fmt.Sprintf("INSERT INTO %s (%s, %s, %s, %s) VALUES (?, ?, ?, ?)",
+		ledgerIdent(driver, ledgerTable),
+		ledgerIdent(driver, "version"),
+		ledgerIdent(driver, "checksum"),
+		ledgerIdent(driver, "applied_at"),
+		ledgerIdent(driver, "execution_ms"),
+	)
+}
+
+// normalizeDriver 把各种驱动别名收敛为 mysql / pgsql / sqlite / dm。
 func normalizeDriver(name string) string {
 	switch strings.ToLower(strings.TrimSpace(name)) {
 	case "", "mysql", "tidb", "oceanbase":
@@ -74,6 +106,8 @@ func normalizeDriver(name string) string {
 		return "pgsql"
 	case "sqlite", "sqlite3":
 		return "sqlite"
+	case "dm", "dameng", "dm8":
+		return "dm"
 	default:
 		return name
 	}
@@ -93,9 +127,9 @@ type planStatus struct {
 }
 
 func main() {
-	dirFlag := flag.String("dir", "", "DDL 目录，默认按方言自动查找 docs/db/ddl 或 docs/db/ddl/pg")
+	dirFlag := flag.String("dir", "", "DDL 目录，默认按方言自动查找 docs/db/ddl、docs/db/ddl/pg 或 docs/db/ddl/dm")
 	dsnFlag := flag.String("dsn", "", "数据库连接串，默认使用 manifest/config 的 database.default")
-	driverFlag := flag.String("driver", "", "数据库方言（mysql/pgsql/sqlite）；留空则从 DSN 前缀推断")
+	driverFlag := flag.String("driver", "", "数据库方言（mysql/pgsql/sqlite/dm，dm 支持别名 dameng/dm8）；留空则从 DSN 前缀推断")
 	dryRun := flag.Bool("dry-run", false, "只打印将执行的文件，不连接数据库")
 	seed := flag.Bool("seed", false, "建表后执行 docs/db/seed/*.sql 种子数据")
 	statusOnly := flag.Bool("status", false, "只查询台账，不执行 SQL")
@@ -118,7 +152,7 @@ func main() {
 			fatal(err)
 		}
 	}
-	plan, err := buildPlan(dir, seedDir)
+	plan, err := buildPlan(dir, seedDir, driver)
 	if err != nil {
 		fatal(err)
 	}
@@ -146,7 +180,7 @@ func main() {
 	if err = ensureLedger(ctx, db, driver); err != nil {
 		fatal(fmt.Errorf("ensure %s: %w", ledgerTable, err))
 	}
-	records, err := loadRecords(ctx, db)
+	records, err := loadRecords(ctx, db, driver)
 	if err != nil {
 		fatal(fmt.Errorf("load %s: %w", ledgerTable, err))
 	}
@@ -165,7 +199,7 @@ func main() {
 	}
 
 	if *baseline {
-		if err = baselineAll(ctx, db, state.Pending); err != nil {
+		if err = baselineAll(ctx, db, driver, state.Pending); err != nil {
 			fatal(err)
 		}
 		fmt.Printf("baseline done: %d files recorded, no SQL executed\n", len(state.Pending))
@@ -174,14 +208,22 @@ func main() {
 
 	for _, item := range state.Pending {
 		fmt.Printf("executing %s ...\n", item.Version)
-		if err = apply(ctx, db, item); err != nil {
+		if err = apply(ctx, db, driver, item); err != nil {
 			fatal(err)
 		}
 	}
-	// PG 的 identity 序列不会因为显式 id 插入而推进（MySQL 的 AUTO_INCREMENT 会），
-	// 种子数据导入后必须补一次 setval，否则线上第一条自增写入就撞主键。
-	if normalizeDriver(driver) == "pgsql" {
+	// PG 的 identity 序列与 DM 的 NEXTVAL 序列都不会因为显式 id 插入而推进
+	// （MySQL 的 AUTO_INCREMENT 会），种子数据导入后必须补一次序列同步，
+	// 否则线上第一条自增写入就撞主键。
+	switch normalizeDriver(driver) {
+	case "pgsql":
 		synced, syncErr := dbcfg.SyncIdentity(ctx, db)
+		if syncErr != nil {
+			fatal(syncErr)
+		}
+		fmt.Printf("identity sequences synced: %d\n", synced)
+	case "dm":
+		synced, syncErr := dbcfg.SyncDMIdentity(ctx, db)
 		if syncErr != nil {
 			fatal(syncErr)
 		}
@@ -190,7 +232,7 @@ func main() {
 	fmt.Printf("migration done: applied=%d skipped=%d drift=0\n", len(state.Pending), len(state.Applied))
 }
 
-func buildPlan(ddlDir, seedDir string) ([]migration, error) {
+func buildPlan(ddlDir, seedDir, driver string) ([]migration, error) {
 	files, err := sqlFiles(ddlDir)
 	if err != nil {
 		return nil, err
@@ -215,9 +257,23 @@ func buildPlan(ddlDir, seedDir string) ([]migration, error) {
 		if err != nil {
 			return nil, err
 		}
+		// checksum 仍按原始文件计算；仅执行语句按目标方言适配，保证幂等判断稳定。
+		for index, statement := range item.Statements {
+			item.Statements[index] = adaptSeedStatement(driver, statement)
+		}
 		plan = append(plan, item)
 	}
 	return plan, nil
+}
+
+// adaptSeedStatement 把 docs/db/seed 下的种子 SQL 适配到目标方言。
+// 种子文件按 MySQL 写法使用反引号标识符，DM 只接受双引号；其他方言原样返回，
+// 不改变 mysql / sqlite / pgsql 的既有行为。
+func adaptSeedStatement(driver, statement string) string {
+	if normalizeDriver(driver) != "dm" {
+		return statement
+	}
+	return strings.ReplaceAll(statement, "`", `"`)
 }
 
 func loadMigration(file, version string) (migration, error) {
@@ -239,8 +295,13 @@ func ensureLedger(ctx context.Context, db gdb.DB, driver string) error {
 	return err
 }
 
-func loadRecords(ctx context.Context, db gdb.DB) (map[string]string, error) {
-	rows, err := db.GetAll(ctx, "SELECT version, checksum FROM "+ledgerTable)
+func loadRecords(ctx context.Context, db gdb.DB, driver string) (map[string]string, error) {
+	query := fmt.Sprintf("SELECT %s, %s FROM %s",
+		ledgerIdent(driver, "version"),
+		ledgerIdent(driver, "checksum"),
+		ledgerIdent(driver, ledgerTable),
+	)
+	rows, err := db.GetAll(ctx, query)
 	if err != nil {
 		return nil, err
 	}
@@ -304,29 +365,29 @@ func containsMigration(items []migration, version string) bool {
 	return false
 }
 
-func apply(ctx context.Context, db gdb.DB, item migration) error {
+func apply(ctx context.Context, db gdb.DB, driver string, item migration) error {
 	start := time.Now()
 	for index, statement := range item.Statements {
 		if _, err := db.Exec(ctx, statement); err != nil {
 			return fmt.Errorf("%s statement %d failed: %w", item.Version, index+1, err)
 		}
 	}
-	_, err := db.Exec(ctx,
-		"INSERT INTO "+ledgerTable+" (version, checksum, applied_at, execution_ms) VALUES (?, ?, ?, ?)",
+	_, err := db.Exec(ctx, ledgerInsertSQL(driver),
 		item.Version, item.Checksum, time.Now().UTC().Format(dbTimeLayout), time.Since(start).Milliseconds(),
 	)
 	return err
 }
 
-func baselineAll(ctx context.Context, db gdb.DB, items []migration) error {
+func baselineAll(ctx context.Context, db gdb.DB, driver string, items []migration) error {
 	now := time.Now().UTC().Format(dbTimeLayout)
+	deleteSQL := fmt.Sprintf("DELETE FROM %s WHERE %s = ?",
+		ledgerIdent(driver, ledgerTable), ledgerIdent(driver, "version"))
 	for _, item := range items {
-		if _, err := db.Exec(ctx, "DELETE FROM "+ledgerTable+" WHERE version = ?", item.Version); err != nil {
+		if _, err := db.Exec(ctx, deleteSQL, item.Version); err != nil {
 			return err
 		}
-		if _, err := db.Exec(ctx,
-			"INSERT INTO "+ledgerTable+" (version, checksum, applied_at, execution_ms) VALUES (?, ?, ?, 0)",
-			item.Version, item.Checksum, now,
+		if _, err := db.Exec(ctx, ledgerInsertSQL(driver),
+			item.Version, item.Checksum, now, 0,
 		); err != nil {
 			return err
 		}
@@ -339,15 +400,24 @@ func fatal(err error) {
 	os.Exit(1)
 }
 
+// ddlSubdir 返回各驱动对应的 DDL 子目录（相对 docs/db）。
+// PostgreSQL 目录名是 pg，达梦目录名是 dm；mysql / sqlite 直接使用 ddl。
+func ddlSubdir(driver string) string {
+	switch normalizeDriver(driver) {
+	case "pgsql":
+		return filepath.Join("ddl", "pg")
+	case "dm":
+		return filepath.Join("ddl", "dm")
+	default:
+		return "ddl"
+	}
+}
+
 func resolveDir(explicit, driver string) (string, error) {
 	if explicit != "" {
 		return explicit, nil
 	}
-	// pgsql 读方言目录 docs/db/ddl/pg；mysql / sqlite 读 docs/db/ddl。
-	subdir := filepath.Join("docs", "db", "ddl")
-	if normalizeDriver(driver) == "pgsql" {
-		subdir = filepath.Join("docs", "db", "ddl", "pg")
-	}
+	subdir := filepath.Join("docs", "db", ddlSubdir(driver))
 	candidates := []string{
 		filepath.Join("..", subdir),
 		subdir,
@@ -461,7 +531,8 @@ func maskLinkPassword(link string) string {
 	return head[:secondColon+1] + "***" + link[at:]
 }
 
-// driverFromDSN 从连接串前缀推断方言，例如 "pgsql:host=..." / "mysql:..." / "sqlite::@file(...)"。
+// driverFromDSN 从连接串前缀推断方言，例如 "pgsql:host=..." / "mysql:..." /
+// "sqlite::@file(...)" / "dm:SYSDBA:...@tcp(...)/SCHEMA?charset=utf8"。
 // 无法识别时回退 mysql（与既有默认一致）。
 func driverFromDSN(dsn string) string {
 	dsn = strings.TrimSpace(dsn)

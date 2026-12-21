@@ -580,9 +580,17 @@ PG DDL 由生成器移除 `ON UPDATE CURRENT_TIMESTAMP`，上述 25 处 UPDATE �
 
 ### 11.2 已知限制与未覆盖项
 
-- `hack/migrate` 目前仅接入 `dmdriver` 的驱动 shim；其 DM 运行时迁移路径
-  （`normalizeDriver("dm")`、选择 `docs/db/ddl/dm`、DM 台账 DDL、种子导入后的 DM 序列同步）
-  尚未接入，本次 DM 建库由 `dbtest` provision 覆盖。
+- `hack/migrate` 已接入 DM 运行时迁移路径：`--driver` 支持 `dm` / `dameng` / `dm8`，
+  也可从 `dm:` DSN 前缀自动识别；按方言选择 `docs/db/ddl/dm`。
+- DM 的 schema 必须预先存在（如 `CREATE SCHEMA RECRUIT_xxx AUTHORIZATION SYSDBA`），
+  `hack/migrate` 不负责建/删 schema；DSN 库名段指向该 schema，不加引号（由驱动折叠为大写）。
+- 种子文件（`docs/db/seed/*.sql`）按 MySQL 反引号标识符编写，dm 执行前将反引号替换为双引号，
+  mysql / sqlite / pgsql 保持原样；台账 checksum 仍按原始种子文件计算，保证幂等判断稳定。
+- DM 台账表与列使用带双引号的小写标识符（`"schema_migration"` 等），`applied_at` 使用 `TIMESTAMP`
+  （DM 无 `DATETIME` 类型）。当前 DM8 实测支持 `CREATE TABLE IF NOT EXISTS` 与
+  `'YYYY-MM-DD HH:MM:SS'` 字符串参数写入 `TIMESTAMP`，因此无需额外分支。
+- 种子导入后 DM 的自增序列不会随显式 id 写入推进，`hack/migrate` 在迁移/种子后调用
+  `dbcfg.SyncDMIdentity` 重建 `seq_<表名>` 序列并打印 `identity sequences synced: N`。
 - DM 的 `LIKE` 区分大小写（与 Oracle 一致），与 MySQL 默认不区分大小写不同，属既有方言差异。
 - `dbtest` 的 DM 驱动在每次 `Open` 时重建全部序列以保证自增从 1 开始，DM 测试耗时明显高于其他驱动。
 
@@ -594,9 +602,23 @@ PG DDL 由生成器移除 `ON UPDATE CURRENT_TIMESTAMP`，上述 25 处 UPDATE �
 - `python tools/db/check_ddl_consistency.py` 通过；
   `python -m unittest discover -s tools/db -t tools/db -p "test_*.py"` 通过；
   `python tools/db/gen_ddl.py --target pgsql --out docs/db/ddl/pg` 无 diff。
+- 2026-12-21 `hack/migrate` DM 实测（本地容器 `dm-test`，临时 schema 验证后 `DROP SCHEMA ... CASCADE` 清理）：
+  - `--driver dm --dry-run` 与仅传 `dm:` 前缀 DSN 均识别为 dm，列出 `docs/db/ddl/dm` 下 8 个文件，
+    输出 target 中密码以 `***` 打码。
+  - 新 schema 首次 `--seed`：8 个 DDL + `seed/001_region.sql` 全部成功，`applied=9 skipped=0 drift=0`，
+    `identity sequences synced: 67`；`region` 表 3348 行（31 省 + 342 市 + 2975 区县）。
+  - 二次 `--seed`：`applied=0 skipped=9 drift=0`（台账读写正确、无 drift、幂等）；
+    `--status` 退出码 0，全部 `[applied]`。
+  - 序列推进：`region` 无 id 插入得到 `id=3349`；显式写入 `tenant.id=500` 后再次执行 migrate，
+    无 id 插入得到 `id=501`（不撞主键）；台账查询 `applied_at`/`version`/`checksum` 取值均为小写键。
+  - `--seed --baseline`：`baseline done: 9 files recorded, no SQL executed`，`region` 表不存在，
+    `--status --seed` 退出码 0。
+  - `RECRUIT_TEST_DRIVER=dm RECRUIT_TEST_DSN=... go test ./internal/dbcfg/... ./internal/testkit/dbtest/... ./hack/migrate/... -count=1`
+    通过（dbtest 共享 `SyncDMIdentity` / `ResetDMSequences` 无回归）。
+  - 默认 SQLite 模式 `go test ./hack/migrate/... ./internal/dbcfg/... ./internal/testkit/dbtest/... -count=1` 通过。
 
 ---
 
-*Last updated: 2026-12-20*
+*Last updated: 2026-12-21*
 
 
