@@ -879,11 +879,14 @@ DM 全量测试验证了 `LOWER(...) LIKE LOWER(?)` 在 `text` 列上的可用�
 转义字符的 JSON，读回后 `json.Unmarshal` 到结构体并与期望值 `reflect.DeepEqual`。
 不依赖键顺序与原始文本格式，覆盖 §12.2 的可选行动项。
 
-### 14.5 本地验证
+### 14.5 验证
 
-- `cd server && go test ./... -count=1`：全部包 `ok`（sqlite 默认驱动）。
-- `gofmt`/`go build` 仅触及本次修改文件（仓库存在历史 CRLF 文件未批量格式化）。
-- CI 五矩阵结果待 push 后补充。
+- **本地**：`cd server && go test ./... -count=1` 全部包 `ok`（sqlite 默认驱动）；
+  `gofmt` 仅作用于本次修改文件（仓库存在历史 CRLF 文件未批量格式化）。
+- **CI**：`ad8a92d`（含 §14 初版记录）的 run `51019617330` 五个 job 全部 success：
+  `DDL consistency` / `Test (SQLite)` / `Test (MySQL)` / `Test (PostgreSQL)` / `Test (Dameng DM8)`。
+  新增的 CST 日界、用户输入大小写不敏感、`LOWER(?)` 查询与 `TestJSONWriteReadUnmarshal`
+  （MySQL `JSON` / PG `JSONB` / DM `CLOB`）均在真实库验证通过。
 
 ---
 
