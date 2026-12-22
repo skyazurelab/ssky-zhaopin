@@ -824,6 +824,69 @@ DM 全量测试验证了 `LOWER(...) LIKE LOWER(?)` 在 `text` 列上的可用�
 
 ---
 
+## 14. 剩余排期项落地（2026-12-22）
+
+对应 §12.1 第 5 条、§12.3 后续行动项 2、§12.2 可选测试与 §12.4 第 2 条。
+
+### 14.1 CST 当日零点筛选与趋势分桶（`f069b37`）
+
+- 新增 `internal/biztime`：`DayStartUTC(now)` 取 `now` 所在 CST（UTC+8）自然日零点并换算为
+  UTC，`DBLayout = "2006-01-02 15:04:05"`；新增 `biztime_test.go` 覆盖 CST 跨日边界。
+- `dialect.Dialect` 新增 `DateOfOffset(column, offsetHours)`：MySQL
+  `DATE(DATE_ADD(col, INTERVAL 8 HOUR))`、PG `DATE(col + interval '8 hour')`、SQLite
+  `DATE(col, '+8 hours')`、DM `TO_CHAR(DATEADD(HOUR, 8, col), 'YYYY-MM-DD')`，并补单测。
+- 修正三处 UTC 存储 + CST 自然日口径：
+  - `repository/system.Trend` 分桶改用 `DateOfOffset(created_at, 8)`，与仪表盘返回的 CST 日期键一致；
+  - `modules/system.Dashboard` 的 `since` 改为 CST 自然日零点换算的 UTC 时间；
+  - `dashboardCounts.ApplicationsToday` 与 `repository/company.ApplicationCounts` 改用
+    `biztime.DayStartUTC(time.Now())`。
+- `modules/system/module_test.go` 的「今日」夹具由 CST 墙钟字符串改为 UTC，避免旧夹具掩盖偏移。
+- 验证：`go test ./internal/dialect/... ./internal/modules/system/... ./internal/repository/company/... ./internal/biztime/... -count=1` 通过。
+
+### 14.2 用户输入规范化复核（`3b4eb66`）
+
+统一原则：以 MySQL 默认 `utf8mb4_0900_ai_ci` 的「大小写不敏感」为语义基线，通过「写入统一
+小写/固定格式 + 查询 `LOWER(col)=?`」让 PG/DM/SQLite 行为一致；不迁移历史混合大小写数据，
+但查询可兼容命中。
+
+| 字段 | 复核与处理 |
+| --- | --- |
+| `admin_user.username` | 新建租户管理员/后台账号仍严格为 11 位手机号（纯数字，无大小写问题）；登录查询 `FindAdminByUsername` / `FindPlatformAdminByUsername` 与 `adminuser.UsernameExists` 改为 `LOWER(quoted username)=?`，兼容人工创建的平台账号混合大小写并消除 PG/DM 精确比较差异 |
+| `company_user.username` | `CreateMember` 统一 `strings.ToLower(strings.TrimSpace(...))` 后按 `^[a-z0-9_]{4,20}$` 校验；`CountUsername` 与 jobpost `LookupCompanyUser` 改为大小写不敏感比较 |
+| 协议 `agreement.code` | 已强制 `^[a-z][a-z0-9_]{2,39}$`；`Create`、`AdminList` 过滤、`GetContent` 均先 trim + 小写规范化，消除 MySQL 大写查询可命中、PG/DM 不命中的差异 |
+| 模板 `notification_template.code` | 无法经 API 新建；`AdminTemplates` 过滤与 `SaveTemplate` 统一 trim + 小写；仓储 `ListTemplates` / `GetTemplateByCode` / `UpdateTemplate` 改为 `LOWER(quoted code)=?` 大小写不敏感查询 |
+| `Idempotency-Key` | application / jobpost / order 五个入口统一 `strings.ToLower(strings.TrimSpace(...))`；jobpost 长度校验由字节改为 rune；order 五个入口补 64 字符上限校验（保留既有最小长度规则与错误码）；order `GetOrderByKey` / `GetRefundByKey` / `GetInvoiceByKey` 改为大小写不敏感查询 |
+| `sensitive_word.keyword` | 创建/更新/导入统一 trim + 小写保存；`FindWord` 与唯一性校验大小写不敏感；`locate` 改为逐 rune `unicode.ToLower` 比较，使 ASCII 敏感词匹配不区分大小写且位置正确 |
+
+- 回归测试：`auth_test.go` 增加后台/平台大写用户名登录；`company/module_test.go` 大写用户名创建归一化与重复冲突；
+  `agreement/module_test.go` 大写 code 过滤/详情/创建归一化；`notification/module_test.go` 大写模板 code 查询与保存；
+  `application`/`jobpost`/`order` 的大小写不同幂等键重放（order 另加 65 字符上限 422）；
+  `moderation/module_test.go` 新增 `TestSensitiveWordASCIIFold`。
+- 说明：`LOWER(col)` 查询不走普通索引，这些字段均为小表/低频查询，可接受；历史混合大小写数据未改写，
+  规范化后新写入均为小写。
+
+### 14.3 生产部署时区文档（`c677f3d`）
+
+新增 `docs/db/deploy-timezone.md`：记录 UTC 存储约定、MySQL / PG / DM 的 `database.default.link`
+示例（MySQL `loc=UTC&time_zone=%27%2B00%3A00%27`，PG/DM `timezone=UTC`）、PG 数据库/角色默认时区
+与 PgBouncer 注意事项、DM 实例时区与 `disql` 校验、历史数据检查与上线检查清单；在 `README.md`、
+`docs/README.md`、`deploy/config.docker.yaml` 补充入口与提醒。
+
+### 14.4 JSON 跨库语义测试（`9dc422e`）
+
+`internal/testkit/dbtest/semantics_test.go` 新增 `TestJSONWriteReadUnmarshal`：按驱动建探针表
+（SQLite `TEXT`、MySQL `JSON`、PG `JSONB`、DM `CLOB`），写入含嵌套对象/数组/布尔/数字/中文/
+转义字符的 JSON，读回后 `json.Unmarshal` 到结构体并与期望值 `reflect.DeepEqual`。
+不依赖键顺序与原始文本格式，覆盖 §12.2 的可选行动项。
+
+### 14.5 本地验证
+
+- `cd server && go test ./... -count=1`：全部包 `ok`（sqlite 默认驱动）。
+- `gofmt`/`go build` 仅触及本次修改文件（仓库存在历史 CRLF 文件未批量格式化）。
+- CI 五矩阵结果待 push 后补充。
+
+---
+
 *Last updated: 2026-12-22*
 
 
