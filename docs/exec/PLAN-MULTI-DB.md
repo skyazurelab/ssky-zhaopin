@@ -766,6 +766,57 @@ PG DDL 由生成器移除 `ON UPDATE CURRENT_TIMESTAMP`，上述 25 处 UPDATE �
 
 ---
 
-*Last updated: 2026-12-21*
+## 13. Q2 / Q3 / Q5 后续跟进落地（2026-12-22）
+
+### 13.1 Q2：时间统一 UTC（代码与连接配置）
+
+- **auth 写入路径全部显式 UTC**：`modules/auth/login.go`、`profile.go`、`surfaces.go` 以及
+  `repository/auth/repository.go` 中写入 `last_login_at` / `updated_at` / `created_at` /
+  `audited_at` 的 `time.Now()` 改为 `time.Now().UTC()`；`TouchAdminLogin` /
+  `TouchPlatformAdminLogin` / `TouchCompanyUserLogin` 在仓储入口再做一次 `at.UTC()` 防御。
+  `tokens.go` 的 token 过期时间是 Unix 时间戳（与时区无关），未改动。
+- **驱动统一配置 Timezone=UTC**：`dbtest.configNode` 与 `hack/migrate` 的 `openDB` 为
+  非 sqlite 连接设置 `ConfigNode.Timezone = "UTC"`，使 mysql 驱动 `loc=UTC`、PG 连接参数
+  `timezone=UTC`、DM 驱动壁钟/会话偏移为 0。
+- **连接串显式时区**：
+  - MySQL：`manifest/config/config.yaml`、`deploy/config.docker.yaml` 与 CI MySQL DSN 增加
+    `time_zone=%27%2B00%3A00%27`（会话时区 `+00:00`），保留 `loc=UTC`；
+  - PostgreSQL：CI DSN 增加 `timezone=UTC`；
+  - DM：CI DSN 增加 `timezone=UTC`（GoFrame dm 驱动转换为会话 `timeZone=0`）。
+- **回归测试**：
+  - `modules/auth/auth_test.go` 新增 `TestLoginWritesUTCTimestamps`：把进程 `time.Local`
+    临时设为 UTC+8 后登录，断言写入的 `last_login_at` / `updated_at` 仍是 UTC 墙钟时间
+    （改前在本地 CST 环境会写成 +8 小时）；
+  - `testkit/dbtest/semantics_test.go` 新增 `TestSessionTimezoneUTC`：断言非 sqlite 连接
+    `ConfigNode.Timezone=UTC`，并在 MySQL 查询 `@@session.time_zone='+00:00'`、PG 查询
+    `SHOW timezone` 为 `UTC`（DM 由驱动偏移参数与配置断言覆盖）。
+
+未纳入本次的内容：§12.1 第 5 条的两个 CST 当日零点筛选（`modules/system/service.go:291`、
+`repository/company/repository.go:690`）属既有业务日期边界语义，仍单独排期；历史非 UTC 数据不迁移；
+生产 PG/DM 配置与实例会话时区需在部署配置中按同样参数设置。
+
+### 13.2 Q5：DM `LIKE` 大小写一致
+
+- `internal/dialect/dameng.go` 的 `Like(column)` 改为
+  `LOWER(<quoted col>) LIKE LOWER(?)`（占位符数量不变，支持 `alias.column` 分段引用），
+  使 DM 的模糊搜索与 MySQL / SQLite（ASCII 不区分大小写）、PG（`ILIKE`）语义对齐。
+- `internal/dialect/dialect_test.go` 更新 DM 片段断言；`semantics_test.go` 新增
+  `TestLikeCaseInsensitive`，在四种驱动下用 `"%go engineer%"` 匹配 `"Senior Go Engineer"`。
+- 已知代价：`LOWER(col)` 使普通索引无法用于 LIKE 前缀匹配；涉及 `resume.self_intro` 为 DM
+  `text` 列，由 DM CI job 实跑验证 `LOWER(text)` 可用性。§12.3 的「用户输入规范化复核」
+  （`username`、协议/模板 `code`、`Idempotency-Key`、`sensitive_word.keyword`）仍待单独排期。
+
+### 13.3 Q3：权限 JSON 透传复核结论
+
+`repository/permission/repository.go` 的 `fingerprint(roles)` 确实把原始
+`admin_role.permission_json` 字符串纳入 FNV-1a 哈希，但该指纹只作为进程内权限缓存的
+刷新键（`codesCache`），不跨库共享、不落库；权限码本身由 `authn.ParsePermissionJSON`
+解析并去重排序。PG `jsonb` 的键重排/去重/空白规范化只会让「仅格式变化」的更新不改变指纹，
+而有效权限码集合与解析结果仍一致；同库内缓存一致性不受影响，无需改动代码。
+可选的「JSON 列写入→读回→Unmarshal 结构一致」跨库测试未在本轮新增。
+
+---
+
+*Last updated: 2026-12-22*
 
 

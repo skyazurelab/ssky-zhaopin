@@ -69,7 +69,7 @@ jobs:
         working-directory: server
     env:
       RECRUIT_TEST_DRIVER: mysql
-      RECRUIT_TEST_DSN: "mysql:recruit:recruit@tcp(127.0.0.1:3306)/recruit_test?charset=utf8mb4&parseTime=true"
+      RECRUIT_TEST_DSN: "mysql:recruit:recruit@tcp(127.0.0.1:3306)/recruit_test?charset=utf8mb4&parseTime=true&loc=UTC&time_zone=%27%2B00%3A00%27"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -122,7 +122,7 @@ jobs:
       RECRUIT_TEST_DRIVER: dm
       # gdb link 格式；库名段指向 SYSDBA schema，dbtest 会在此基础上按测试包
       # 创建/删除 recruit_t_<hash> schema 并加载 docs/db/ddl/dm。
-      RECRUIT_TEST_DSN: "dm:SYSDBA:RecruitTest123@tcp(127.0.0.1:5236)/SYSDBA?charset=utf8"
+      RECRUIT_TEST_DSN: "dm:SYSDBA:RecruitTest123@tcp(127.0.0.1:5236)/SYSDBA?charset=utf8&timezone=UTC"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -156,7 +156,7 @@ jobs:
     env:
       RECRUIT_TEST_DRIVER: pgsql
       # libpq 关键字式：dbcfg.NormalizeLink 会转成 gdb 的 link 格式，两种写法都支持。
-      RECRUIT_TEST_DSN: "pgsql:host=127.0.0.1 port=5432 user=recruit password=recruit dbname=recruit_test sslmode=disable"
+      RECRUIT_TEST_DSN: "pgsql:host=127.0.0.1 port=5432 user=recruit password=recruit dbname=recruit_test sslmode=disable timezone=UTC"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

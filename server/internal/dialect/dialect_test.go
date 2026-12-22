@@ -97,7 +97,7 @@ func TestDialectFragments(t *testing.T) {
 	if got := dm.DateOf(`"created_at"`); got != `TO_CHAR("created_at", 'YYYY-MM-DD')` {
 		t.Fatalf("dm DateOf = %q", got)
 	}
-	if got := dm.Like("lr.mobile"); got != `"lr"."mobile" LIKE ?` {
+	if got := dm.Like("lr.mobile"); got != `LOWER("lr"."mobile") LIKE LOWER(?)` {
 		t.Fatalf("dm Like alias = %q", got)
 	}
 	if got := dm.Quote("job"); got != `"job"` {

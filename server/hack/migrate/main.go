@@ -498,6 +498,10 @@ func openDB(dsn, driver string) (gdb.DB, error) {
 	}
 	// --dsn 允许 libpq 关键字式（pgsql:host=... dbname=...），gdb 只认 link 格式。
 	node := gdb.ConfigNode{Link: dbcfg.NormalizeLink(driver, dsn), Type: driver}
+	if driver != "sqlite" {
+		// 与测试夹具保持一致：迁移连接按 UTC 解释/写入 time.Time，并固定会话时区。
+		node.Timezone = "UTC"
+	}
 	return gdb.New(node)
 }
 

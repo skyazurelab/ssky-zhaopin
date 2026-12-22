@@ -28,14 +28,16 @@ func (dmDialect) DateAddMinutes(column, minutes string) string {
 }
 
 func (dmDialect) Like(column string) string {
-	// DM8 默认区分大小写，与 Oracle 一致。DDL 使用带引号小写标识符，
-	// 未加引号的列名会被折成大写而找不到，因此这里按段引用（支持 alias.column）。
+	// DM8 的 LIKE 区分大小写（与 Oracle 一致），而 MySQL 默认不区分大小写。
+	// 用 LOWER(col) LIKE LOWER(?) 与 MySQL/PG/SQLite 对齐；占位符数量不变。
+	// DDL 使用带引号小写标识符，未加引号的列名会被折成大写而找不到，
+	// 因此这里按段引用（支持 alias.column）。
 	parts := strings.Split(column, ".")
 	for i, part := range parts {
 		part = strings.Trim(strings.TrimSpace(part), `"`)
 		parts[i] = dmDialect{}.Quote(part)
 	}
-	return strings.Join(parts, ".") + " LIKE ?"
+	return "LOWER(" + strings.Join(parts, ".") + ") LIKE LOWER(?)"
 }
 
 func (dmDialect) TruncateSQL(table string) string {

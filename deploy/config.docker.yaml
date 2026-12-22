@@ -14,7 +14,7 @@ logger:
 
 database:
   default:
-    link: "mysql:recruit:recruit_dev_pw@tcp(mysql:3306)/recruit?charset=utf8mb4&parseTime=True&loc=UTC&timeout=5s&readTimeout=5s&writeTimeout=5s"
+    link: "mysql:recruit:recruit_dev_pw@tcp(mysql:3306)/recruit?charset=utf8mb4&parseTime=True&loc=UTC&time_zone=%27%2B00%3A00%27&timeout=5s&readTimeout=5s&writeTimeout=5s"
     debug: false
     maxIdle: 10
     maxOpen: 100

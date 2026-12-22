@@ -373,6 +373,57 @@ func TestApiPasswordLoginAndMe(t *testing.T) {
 	}
 }
 
+// TestLoginWritesUTCTimestamps 在非 UTC 进程时区下验证登录写入的
+// last_login_at / updated_at 仍是 UTC 墙钟时间（Q2：全库统一存 UTC）。
+func TestLoginWritesUTCTimestamps(t *testing.T) {
+	base, db := setup(t)
+	userID := seedUser(t, db, 1, "13800000009", "pass1234", "时区用户")
+
+	origLocal := time.Local
+	time.Local = time.FixedZone("CST", 8*3600)
+	t.Cleanup(func() { time.Local = origLocal })
+
+	loginUser(t, base, "a", "13800000009", "pass1234")
+
+	rows, err := db.GetAll(context.Background(),
+		"SELECT last_login_at, updated_at FROM user WHERE id = ?", userID)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("read login timestamps: rows=%d err=%v", len(rows), err)
+	}
+	now := time.Now().UTC()
+	for _, column := range []string{"last_login_at", "updated_at"} {
+		value := rows[0][column]
+		if value.IsNil() || value.IsEmpty() {
+			t.Fatalf("%s not written", column)
+		}
+		raw := strings.TrimSpace(value.String())
+		stored, ok := value.Val().(time.Time)
+		if !ok {
+			stored = parseStoredTimestamp(raw)
+		}
+		if stored.IsZero() {
+			t.Fatalf("%s cannot parse stored value %q", column, raw)
+		}
+		if diff := now.Sub(stored.UTC()); diff < -2*time.Minute || diff > 2*time.Minute {
+			t.Fatalf("%s stored %s, UTC now %s (diff %s)", column, stored.UTC(), now, diff)
+		}
+	}
+}
+
+func parseStoredTimestamp(raw string) time.Time {
+	for _, layout := range []string{
+		time.RFC3339Nano,
+		"2006-01-02 15:04:05.999999999-07:00",
+		"2006-01-02 15:04:05-07:00",
+		"2006-01-02 15:04:05",
+	} {
+		if parsed, err := time.ParseInLocation(layout, raw, time.UTC); err == nil {
+			return parsed
+		}
+	}
+	return time.Time{}
+}
+
 func TestSmsCodeSendAndLogin(t *testing.T) {
 	base, db := setup(t)
 	seedUser(t, db, 1, "13800000001", "pass1234", "短信用户")

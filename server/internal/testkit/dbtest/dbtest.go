@@ -414,17 +414,21 @@ func findDDLDir(start string, driver string) (string, error) {
 // DM 的隔离单位也是 schema，把 link 的 name 换成不带引号的 schema 名
 // （驱动会把它折叠成大写，与 provision 创建的 RECRUIT_T_XXX 模式一致）。
 func configNode(driver, link, schema string) gdb.ConfigNode {
+	// 所有服务端驱动统一使用 UTC 作为驱动读写 time.Time 与会话时区的基准，
+	// 与「timestamp 无时区列 + 全库统一存 UTC」的约定一致（docs/exec/PLAN-MULTI-DB.md §12.1）。
+	// sqlite 走独立分支（本函数不用于 sqlite）。
+	node := gdb.ConfigNode{Type: driver, Link: link, Timezone: "UTC"}
 	switch driver {
 	case "pgsql":
-		return gdb.ConfigNode{Type: driver, Link: link, Namespace: schema}
+		node.Namespace = schema
 	case "dm":
-		if schema == "" {
-			return gdb.ConfigNode{Type: driver, Link: link}
+		if schema != "" {
+			node.Link = withDatabase(link, schema)
 		}
-		return gdb.ConfigNode{Type: driver, Link: withDatabase(link, schema)}
 	default:
-		return gdb.ConfigNode{Type: driver, Link: withDatabase(link, schema)}
+		node.Link = withDatabase(link, schema)
 	}
+	return node
 }
 
 func withDatabase(link, database string) string {

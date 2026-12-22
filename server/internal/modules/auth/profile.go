@@ -110,7 +110,7 @@ func (h *handler) updateProfile(r *ghttp.Request) {
 		return
 	}
 
-	now := time.Now()
+	now := time.Now().UTC()
 	var emailValue any
 	if emailSet && email != "" {
 		emailValue = email
@@ -261,7 +261,7 @@ func (h *handler) changePassword(r *ghttp.Request) {
 	}
 	if err = authrepo.UpdateUser(ctx, user.ID, g.Map{
 		"password_hash": hash,
-		"updated_at":    time.Now(),
+		"updated_at":    time.Now().UTC(),
 	}); err != nil {
 		g.Log().Errorf(ctx, "update password: %v", err)
 		resp.Fail(r, consts.CodeInternal, "change password failed")

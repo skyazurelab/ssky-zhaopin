@@ -7,13 +7,15 @@ package dbtest_test
 // 泄漏到业务层，否则同一份代码在不同库下行为不一致。本文件在真实驱动下断言：
 //
 //  1. 写 0/1 读回仍是 0/1（不会因为 PG 的 smallint 或 bool 语义变成 true/false）；
-//  2. DATE(col) 的字符串读回统一为 "YYYY-MM-DD"。
+//  2. DATE(col) 的字符串读回统一为 "YYYY-MM-DD"；
+//  3. dialect.Like 的模糊匹配大小写不敏感（含 DM 的 LOWER(col) LIKE LOWER(?)）。
 //
-// 这三种驱动（sqlite 默认 / RECRUIT_TEST_DRIVER=mysql / pgsql）由 CI 矩阵覆盖。
+// 四种驱动（sqlite 默认 / RECRUIT_TEST_DRIVER=mysql / pgsql / dm）由 CI 矩阵覆盖。
 
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/gogf/gf/v2/database/gdb"
@@ -128,5 +130,107 @@ func TestDateFuncReturnsYMD(t *testing.T) {
 	got := rows[0]["d"].String()
 	if got != "2026-03-05" {
 		t.Fatalf("DATE() = %q on %s, want 2026-03-05", got, dbtest.DriverName())
+	}
+}
+
+// newLikeProbeDB 建一张带文本列的探针表，用于验证 dialect.Like 的大小写语义。
+func newLikeProbeDB(t *testing.T) gdb.DB {
+	t.Helper()
+	db := dbtest.Open(t)
+	if dbtest.DriverName() == "sqlite" {
+		dbtest.ApplySchema(t, db,
+			`CREATE TABLE like_probe (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				title TEXT NOT NULL DEFAULT ''
+			)`,
+		)
+		return db
+	}
+	d := dialect.ForDB(db)
+	stmt := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
+		%s BIGINT PRIMARY KEY,
+		%s VARCHAR(200) NOT NULL DEFAULT ''
+	)`, d.Quote("like_probe"), d.Quote("id"), d.Quote("title"))
+	if _, err := db.Exec(context.Background(), stmt); err != nil {
+		t.Fatalf("create like_probe: %v", err)
+	}
+	return db
+}
+
+// TestLikeCaseInsensitive 验证各驱动下 dialect.Like 对 ASCII 大小写不敏感。
+// DM8 默认区分大小写，需经 LOWER(col) LIKE LOWER(?) 与 MySQL/PG/SQLite 对齐。
+func TestLikeCaseInsensitive(t *testing.T) {
+	db := newLikeProbeDB(t)
+	ctx := context.Background()
+	d := dialect.ForDB(db)
+	table := d.Quote("like_probe")
+	idCol := d.Quote("id")
+	titleCol := d.Quote("title")
+
+	if _, err := db.Exec(ctx, fmt.Sprintf("DELETE FROM %s", table)); err != nil {
+		t.Fatalf("clean: %v", err)
+	}
+	if _, err := db.Exec(ctx,
+		fmt.Sprintf("INSERT INTO %s (%s, %s) VALUES (?, ?)", table, idCol, titleCol),
+		1, "Senior Go Engineer",
+	); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+
+	rows, err := db.GetAll(ctx,
+		fmt.Sprintf("SELECT %s FROM %s WHERE %s", idCol, table, d.Like(titleCol)),
+		"%go engineer%",
+	)
+	if err != nil {
+		t.Fatalf("like query: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("LIKE case-insensitive on %s: want 1 row, got %d", dbtest.DriverName(), len(rows))
+	}
+}
+
+// TestSessionTimezoneUTC 验证服务端驱动的会话/读写时区固定为 UTC。
+// 生产与 CI 的 DSN 均显式带时区参数，dbtest 也为非 sqlite 连接统一设置 Timezone=UTC。
+func TestSessionTimezoneUTC(t *testing.T) {
+	driver := dbtest.DriverName()
+	if driver == "sqlite" {
+		t.Skip("sqlite has no server session time zone")
+	}
+	db := dbtest.Open(t)
+	if got := db.GetConfig().Timezone; got != "UTC" {
+		t.Fatalf("config timezone = %q on %s, want UTC", got, driver)
+	}
+
+	ctx := context.Background()
+	var query string
+	switch driver {
+	case "mysql":
+		query = "SELECT @@session.time_zone AS tz"
+	case "pgsql":
+		query = "SHOW timezone"
+	default:
+		// DM 的会话时区由驱动通过 timeZone 偏移参数设置，连接配置已在上方断言。
+		return
+	}
+	rows, err := db.GetAll(ctx, query)
+	if err != nil {
+		t.Fatalf("query session timezone: %v", err)
+	}
+	if len(rows) != 1 || len(rows[0]) != 1 {
+		t.Fatalf("query session timezone: unexpected rows %v", rows)
+	}
+	var raw string
+	for _, value := range rows[0] {
+		raw = value.String()
+	}
+	got := strings.TrimSpace(raw)
+	if driver == "mysql" {
+		if got != "+00:00" {
+			t.Fatalf("mysql session time_zone = %q, want +00:00", got)
+		}
+		return
+	}
+	if !strings.EqualFold(got, "UTC") && !strings.EqualFold(got, "Etc/UTC") {
+		t.Fatalf("pgsql session timezone = %q, want UTC", got)
 	}
 }
