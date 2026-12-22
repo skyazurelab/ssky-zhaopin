@@ -815,6 +815,13 @@ PG DDL 由生成器移除 `ON UPDATE CURRENT_TIMESTAMP`，上述 25 处 UPDATE �
 而有效权限码集合与解析结果仍一致；同库内缓存一致性不受影响，无需改动代码。
 可选的「JSON 列写入→读回→Unmarshal 结构一致」跨库测试未在本轮新增。
 
+### 13.4 CI 验证
+
+`665d34a` 的 CI（run `51008962690`）：`Test (SQLite)` / `Test (MySQL)` / `Test (PostgreSQL)` /
+`Test (Dameng DM8)` / `DDL consistency` 五个 job 全部 success。
+其中 MySQL 通过 `@@session.time_zone=+00:00` 断言、PG 通过 `SHOW timezone=UTC` 断言，
+DM 全量测试验证了 `LOWER(...) LIKE LOWER(?)` 在 `text` 列上的可用性。
+
 ---
 
 *Last updated: 2026-12-22*
