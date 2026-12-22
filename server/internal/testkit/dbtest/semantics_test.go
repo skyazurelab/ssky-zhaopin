@@ -8,13 +8,16 @@ package dbtest_test
 //
 //  1. 写 0/1 读回仍是 0/1（不会因为 PG 的 smallint 或 bool 语义变成 true/false）；
 //  2. DATE(col) 的字符串读回统一为 "YYYY-MM-DD"；
-//  3. dialect.Like 的模糊匹配大小写不敏感（含 DM 的 LOWER(col) LIKE LOWER(?)）。
+//  3. dialect.Like 的模糊匹配大小写不敏感（含 DM 的 LOWER(col) LIKE LOWER(?)）；
+//  4. JSON 列写入→读回→Unmarshal 结构一致（MySQL JSON / PG JSONB / DM CLOB / SQLite TEXT）。
 //
 // 四种驱动（sqlite 默认 / RECRUIT_TEST_DRIVER=mysql / pgsql / dm）由 CI 矩阵覆盖。
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -186,6 +189,86 @@ func TestLikeCaseInsensitive(t *testing.T) {
 	}
 	if len(rows) != 1 {
 		t.Fatalf("LIKE case-insensitive on %s: want 1 row, got %d", dbtest.DriverName(), len(rows))
+	}
+}
+
+// TestJSONWriteReadUnmarshal 验证 JSON 列在各驱动下写入、读回、Unmarshal 后结构一致。
+// MySQL JSON 会保留/规范化对象，PG JSONB 会重排键并去重，DM 为 CLOB 原文、SQLite 为 TEXT；
+// 业务代码只依赖整体 json.Marshal/Unmarshal，不依赖键顺序与存储格式。
+func TestJSONWriteReadUnmarshal(t *testing.T) {
+	db := dbtest.Open(t)
+	if dbtest.DriverName() == "sqlite" {
+		dbtest.ApplySchema(t, db,
+			`CREATE TABLE json_probe (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				payload TEXT NOT NULL
+			)`,
+		)
+	} else {
+		d := dialect.ForDB(db)
+		payloadType := "CLOB"
+		switch dbtest.DriverName() {
+		case "mysql":
+			payloadType = "JSON"
+		case "pgsql":
+			payloadType = "JSONB"
+		}
+		stmt := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
+			%s BIGINT PRIMARY KEY,
+			%s %s
+		)`, d.Quote("json_probe"), d.Quote("id"), d.Quote("payload"), payloadType)
+		if _, err := db.Exec(context.Background(), stmt); err != nil {
+			t.Fatalf("create json_probe: %v", err)
+		}
+	}
+
+	ctx := context.Background()
+	d := dialect.ForDB(db)
+	table := d.Quote("json_probe")
+	idCol := d.Quote("id")
+	payloadCol := d.Quote("payload")
+
+	if _, err := db.Exec(ctx, "DELETE FROM "+table); err != nil {
+		t.Fatalf("clean: %v", err)
+	}
+
+	const rawPayload = `{"meta":{"b":"2","a":"1"},"count":3,"title":"Go 引擎","active":true,"tags":["go","backend"],"note":"line1\n\"quoted\""}`
+	if _, err := db.Exec(ctx,
+		fmt.Sprintf("INSERT INTO %s (%s, %s) VALUES (?, ?)", table, idCol, payloadCol),
+		1, rawPayload,
+	); err != nil {
+		t.Fatalf("insert json on %s: %v", dbtest.DriverName(), err)
+	}
+
+	rows, err := db.GetAll(ctx,
+		fmt.Sprintf("SELECT %s AS %s FROM %s WHERE %s = ?", payloadCol, d.Quote("payload"), table, idCol),
+		1,
+	)
+	if err != nil {
+		t.Fatalf("select json on %s: %v", dbtest.DriverName(), err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("want 1 row, got %d", len(rows))
+	}
+	stored := rows[0]["payload"].String()
+
+	type jsonProbePayload struct {
+		Title  string            `json:"title"`
+		Tags   []string          `json:"tags"`
+		Meta   map[string]string `json:"meta"`
+		Active bool              `json:"active"`
+		Count  int               `json:"count"`
+		Note   string            `json:"note"`
+	}
+	var want, got jsonProbePayload
+	if err := json.Unmarshal([]byte(rawPayload), &want); err != nil {
+		t.Fatalf("unmarshal fixture: %v", err)
+	}
+	if err := json.Unmarshal([]byte(stored), &got); err != nil {
+		t.Fatalf("unmarshal stored json on %s: %v (raw=%q)", dbtest.DriverName(), err, stored)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("json round trip mismatch on %s: got %+v, want %+v (raw=%q)", dbtest.DriverName(), got, want, stored)
 	}
 }
 
