@@ -21,6 +21,7 @@ import (
 	"recruit/server/internal/authn"
 	"recruit/server/internal/bootstrap"
 	"recruit/server/internal/consts"
+	"recruit/server/internal/dialect"
 	"recruit/server/internal/middleware"
 	tenantstore "recruit/server/internal/repository/tenant"
 	"recruit/server/internal/session"
@@ -385,8 +386,10 @@ func TestLoginWritesUTCTimestamps(t *testing.T) {
 
 	loginUser(t, base, "a", "13800000009", "pass1234")
 
-	rows, err := db.GetAll(context.Background(),
-		"SELECT last_login_at, updated_at FROM user WHERE id = ?", userID)
+	d := dialect.ForDB(db)
+	query := fmt.Sprintf("SELECT %s, %s FROM %s WHERE %s = ?",
+		d.Quote("last_login_at"), d.Quote("updated_at"), d.Quote("user"), d.Quote("id"))
+	rows, err := db.GetAll(context.Background(), query, userID)
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("read login timestamps: rows=%d err=%v", len(rows), err)
 	}
