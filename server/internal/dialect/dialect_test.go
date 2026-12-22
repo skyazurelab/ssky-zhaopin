@@ -92,10 +92,22 @@ func TestDialectFragments(t *testing.T) {
 			t.Fatalf("%s DateOf = %q", item.Name(), got)
 		}
 	}
+	if got := mysql.DateOfOffset("created_at", 8); got != "DATE(DATE_ADD(created_at, INTERVAL 8 HOUR))" {
+		t.Fatalf("mysql DateOfOffset = %q", got)
+	}
+	if got := pg.DateOfOffset("created_at", 8); got != "DATE(created_at + interval '8 hour')" {
+		t.Fatalf("pgsql DateOfOffset = %q", got)
+	}
+	if got := sq.DateOfOffset("created_at", 8); got != "DATE(created_at, '+8 hours')" {
+		t.Fatalf("sqlite DateOfOffset = %q", got)
+	}
 
 	dm, _ := Get("dm")
 	if got := dm.DateOf(`"created_at"`); got != `TO_CHAR("created_at", 'YYYY-MM-DD')` {
 		t.Fatalf("dm DateOf = %q", got)
+	}
+	if got := dm.DateOfOffset(`"created_at"`, 8); got != `TO_CHAR(DATEADD(HOUR, 8, "created_at"), 'YYYY-MM-DD')` {
+		t.Fatalf("dm DateOfOffset = %q", got)
 	}
 	if got := dm.Like("lr.mobile"); got != `LOWER("lr"."mobile") LIKE LOWER(?)` {
 		t.Fatalf("dm Like alias = %q", got)

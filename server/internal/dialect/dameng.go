@@ -51,4 +51,8 @@ func (dmDialect) DateOf(column string) string {
 	return fmt.Sprintf("TO_CHAR(%s, 'YYYY-MM-DD')", column)
 }
 
+func (dmDialect) DateOfOffset(column string, offsetHours int) string {
+	return fmt.Sprintf("TO_CHAR(DATEADD(HOUR, %d, %s), 'YYYY-MM-DD')", offsetHours, column)
+}
+
 func init() { Register(dmDialect{}) }

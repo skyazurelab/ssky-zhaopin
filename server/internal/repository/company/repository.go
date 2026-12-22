@@ -17,6 +17,7 @@ import (
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 
+	"recruit/server/internal/biztime"
 	"recruit/server/internal/dialect"
 	"recruit/server/internal/metrics"
 	"recruit/server/internal/model"
@@ -687,7 +688,8 @@ func CompanyJobStats(ctx context.Context, companyID int64) (JobStats, error) {
 
 // ApplicationCounts 返回今日投递数与待处理投递数。
 func ApplicationCounts(ctx context.Context, companyID int64) (today, pending int, err error) {
-	todayStart := time.Now().In(time.FixedZone("CST", 8*3600)).Format("2006-01-02") + " 00:00:00"
+	// created_at 存 UTC，业务「今日」按 CST 自然日：把 CST 零点换算成 UTC 存储值再比较。
+	todayStart := biztime.DayStartUTC(time.Now()).Format(dbTimeLayout)
 	if today, err = scopedModel(ctx, "job_apply").
 		Where("company_id", companyID).
 		WhereGTE("created_at", todayStart).

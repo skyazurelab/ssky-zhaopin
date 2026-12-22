@@ -28,4 +28,8 @@ func (mysqlDialect) TruncateSQL(table string) string {
 
 func (mysqlDialect) DateOf(column string) string { return "DATE(" + column + ")" }
 
+func (mysqlDialect) DateOfOffset(column string, offsetHours int) string {
+	return fmt.Sprintf("DATE(DATE_ADD(%s, INTERVAL %d HOUR))", column, offsetHours)
+}
+
 func init() { Register(mysqlDialect{}) }
