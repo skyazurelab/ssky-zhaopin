@@ -651,8 +651,8 @@ func TestApplyCreateDuplicate409(t *testing.T) {
 		t.Fatal("job_apply_log rows != 1")
 	}
 
-	// 同 key 重放返回同一 id，且不新增记录。
-	response, body = env.createApplication("tenant-a", token, jobID, resumeID, key)
+	// 同 key 重放（大小写不敏感）返回同一 id，且不新增记录。
+	response, body = env.createApplication("tenant-a", token, jobID, resumeID, "IDEM-KEY-0001")
 	if response.StatusCode != http.StatusCreated {
 		t.Fatalf("replay status = %d, want 201, body=%+v", response.StatusCode, body)
 	}

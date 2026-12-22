@@ -198,7 +198,9 @@ func GetOrderByKey(ctx context.Context, key string) (*model.PaymentOrder, error)
 		return nil, nil
 	}
 	var row model.PaymentOrder
-	err := tenantrepo.Model(ctx, "payment_order").Unscoped().Where("idempotency_key", key).Scan(&row)
+	d := dialect.ForDB(tenantrepo.DB())
+	err := tenantrepo.Model(ctx, "payment_order").Unscoped().
+		Where("LOWER("+d.Quote("idempotency_key")+") = ?", strings.ToLower(strings.TrimSpace(key))).Scan(&row)
 	if err != nil {
 		if isNotFound(err) {
 			return nil, nil
@@ -856,7 +858,9 @@ func GetRefundByKey(ctx context.Context, key string) (*model.PaymentRefund, erro
 		return nil, nil
 	}
 	var row model.PaymentRefund
-	err := tenantrepo.Model(ctx, "payment_refund").Unscoped().Where("idempotency_key", key).Scan(&row)
+	d := dialect.ForDB(tenantrepo.DB())
+	err := tenantrepo.Model(ctx, "payment_refund").Unscoped().
+		Where("LOWER("+d.Quote("idempotency_key")+") = ?", strings.ToLower(strings.TrimSpace(key))).Scan(&row)
 	if err != nil {
 		if isNotFound(err) {
 			return nil, nil
@@ -1135,7 +1139,9 @@ func GetInvoiceByKey(ctx context.Context, key string) (*model.InvoiceRequest, er
 		return nil, nil
 	}
 	var row model.InvoiceRequest
-	err := tenantrepo.Model(ctx, "invoice_request").Unscoped().Where("idempotency_key", key).Scan(&row)
+	d := dialect.ForDB(tenantrepo.DB())
+	err := tenantrepo.Model(ctx, "invoice_request").Unscoped().
+		Where("LOWER("+d.Quote("idempotency_key")+") = ?", strings.ToLower(strings.TrimSpace(key))).Scan(&row)
 	if err != nil {
 		if isNotFound(err) {
 			return nil, nil

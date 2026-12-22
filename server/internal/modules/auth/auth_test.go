@@ -685,6 +685,12 @@ func TestAdminCompanyPlatformLogins(t *testing.T) {
 	if adminLogin.Scope != "tenant_admin" {
 		t.Fatalf("admin scope = %q", adminLogin.Scope)
 	}
+	// 登录名大小写不敏感，MySQL/PG/DM/SQLite 行为一致。
+	response, env = request(t, base, "a", http.MethodPost, "/admin/v1/auth/login", "",
+		map[string]string{"username": "ADMIN", "password": "adminpass1"})
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("admin login uppercase status=%d env=%+v", response.StatusCode, env)
+	}
 	response, env = request(t, base, "a", http.MethodGet, "/admin/v1/auth/me", adminLogin.AccessToken, nil)
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("admin me status=%d env=%+v", response.StatusCode, env)
@@ -735,6 +741,11 @@ func TestAdminCompanyPlatformLogins(t *testing.T) {
 	platformLogin := decodeData[authapi.LoginResult](t, env)
 	if platformLogin.Scope != "platform" {
 		t.Fatalf("platform scope = %q", platformLogin.Scope)
+	}
+	response, env = request(t, base, "a", http.MethodPost, "/platform/v1/auth/login", "",
+		map[string]string{"username": "OPS", "password": "opspass12", "totp_code": "123456"})
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("platform login uppercase status=%d env=%+v", response.StatusCode, env)
 	}
 	response, env = request(t, base, "a", http.MethodGet, "/platform/v1/auth/me", platformLogin.AccessToken, nil)
 	if response.StatusCode != http.StatusOK {

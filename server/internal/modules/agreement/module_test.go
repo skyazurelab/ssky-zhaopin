@@ -276,6 +276,11 @@ func TestGetContentByCodeAndVersion(t *testing.T) {
 		t.Fatalf("published_by missing: %+v", item.PublishedBy)
 	}
 
+	_, body = env.do("GET", "/api/v1/agreements/USER_AGREEMENT?version=1", "tenant-a", "", nil)
+	if history := decodeData[apiag.Agreement](t, body); history.Version != 1 || history.Content != "旧版正文" {
+		t.Fatalf("uppercase code lookup failed: %+v", history)
+	}
+
 	_, body = env.do("GET", "/api/v1/agreements/user_agreement?version=1", "tenant-a", "", nil)
 	if history := decodeData[apiag.Agreement](t, body); history.Version != 1 || history.Content != "旧版正文" {
 		t.Fatalf("history version failed: %+v", history)
@@ -311,7 +316,7 @@ func TestAdminListAndCreate(t *testing.T) {
 	if page := decodeData[apiag.Page](t, body); page.Total != 7 || page.List[0].Code != "company_agreement" {
 		t.Fatalf("admin list failed: %+v", page)
 	}
-	_, body = env.do("GET", "/admin/v1/agreements?code=privacy_policy", "tenant-a", admin, nil)
+	_, body = env.do("GET", "/admin/v1/agreements?code=PRIVACY_POLICY", "tenant-a", admin, nil)
 	if page := decodeData[apiag.Page](t, body); page.Total != 3 || page.List[0].Version != 3 {
 		t.Fatalf("code filter should order version desc: %+v", page)
 	}
@@ -329,13 +334,13 @@ func TestAdminListAndCreate(t *testing.T) {
 	}
 
 	res, body = env.do("POST", "/admin/v1/agreements", "tenant-a", admin, map[string]any{
-		"code": "refund_policy", "title": "退款规则新版", "content": "新版正文", "requires_consent": true, "summary": "2026 版",
+		"code": "Refund_Policy", "title": "退款规则新版", "content": "新版正文", "requires_consent": true, "summary": "2026 版",
 	})
 	if res.StatusCode != http.StatusCreated {
 		t.Fatalf("create: %d %+v", res.StatusCode, body)
 	}
 	created := decodeData[apiag.Agreement](t, body)
-	if created.Version != 2 || created.Status != "draft" || !created.RequiresConsent {
+	if created.Code != "refund_policy" || created.Version != 2 || created.Status != "draft" || !created.RequiresConsent {
 		t.Fatalf("default version should be max+1: %+v", created)
 	}
 	if loc := res.Header.Get("Location"); loc != fmt.Sprintf("/admin/v1/agreements/%d", created.ID) {

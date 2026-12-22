@@ -8,11 +8,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 
+	"recruit/server/internal/dialect"
 	"recruit/server/internal/model"
 	tenantstore "recruit/server/internal/repository/tenant"
 	tenantctx "recruit/server/internal/tenant"
@@ -124,8 +126,13 @@ func UpdateResume(ctx context.Context, id int64, data g.Map) error {
 }
 
 // FindAdminByUsername 按登录名查租户后台管理员。
+//
+// 登录名按大小写不敏感匹配：MySQL 默认大小写不敏感 collation，而 PG/DM/SQLite
+// 为精确比较；用 LOWER(...) 对齐各库行为（并兼容人工创建的历史混合大小写账号）。
 func FindAdminByUsername(ctx context.Context, username string) (*model.AdminUser, error) {
-	return scanAdmin(ctx, tenantstore.Model(ctx, "admin_user").Where("username", username))
+	d := dialect.ForDB(tenantstore.DB())
+	return scanAdmin(ctx, tenantstore.Model(ctx, "admin_user").
+		Where("LOWER("+d.Quote("username")+") = ?", strings.ToLower(strings.TrimSpace(username))))
 }
 
 // FindAdminByID 按主键查租户后台管理员。
@@ -141,9 +148,10 @@ func FindAdminByID(ctx context.Context, id int64) (*model.AdminUser, error) {
 // schema 中没有独立的 platform_admin 表，平台运营账号按约定存放在 admin_user 且 tenant_id=0。
 // 这是本包唯一使用 ModelWithoutScope 的地方，仅用于读取全局账号。
 func FindPlatformAdminByUsername(ctx context.Context, username string) (*model.AdminUser, error) {
+	d := dialect.ForDB(tenantstore.DB())
 	return scanAdmin(ctx, tenantstore.ModelWithoutScope(ctx, "admin_user").
 		Where("tenant_id", 0).
-		Where("username", username))
+		Where("LOWER("+d.Quote("username")+") = ?", strings.ToLower(strings.TrimSpace(username))))
 }
 
 // FindPlatformAdminByID 按主键查平台级账号（tenant_id=0）。

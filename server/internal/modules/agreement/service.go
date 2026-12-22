@@ -49,6 +49,7 @@ func (s *Service) ListEffective(ctx context.Context, requiresConsent *bool) (*ap
 
 // GetContent 返回指定协议正文，version 为 0 时取当前生效版本。
 func (s *Service) GetContent(ctx context.Context, code string, version int) (*apiag.Agreement, error) {
+	code = normalizeCode(code)
 	var (
 		row *model.Agreement
 		err error
@@ -69,6 +70,7 @@ func (s *Service) GetContent(ctx context.Context, code string, version int) (*ap
 
 // AdminList 返回后台协议版本分页。
 func (s *Service) AdminList(ctx context.Context, code, status string, page, pageSize int) (*apiag.Page, error) {
+	code = normalizeCode(code)
 	var fields []apiag.FieldError
 	if code != "" && !codePattern.MatchString(code) {
 		fields = append(fields, apiag.FieldError{Field: "code", Code: "invalid_format", Message: "code 需为 3-40 位小写字母、数字或下划线"})
@@ -80,7 +82,7 @@ func (s *Service) AdminList(ctx context.Context, code, status string, page, page
 		return nil, errValidation(fields)
 	}
 	page, pageSize = consts.NormalizePage(page, pageSize)
-	rows, total, err := repo.List(ctx, repo.Filter{Code: strings.TrimSpace(code), Status: status, Page: page, PageSize: pageSize})
+	rows, total, err := repo.List(ctx, repo.Filter{Code: code, Status: status, Page: page, PageSize: pageSize})
 	if err != nil {
 		return nil, resp.NewError(consts.CodeInternal, "协议查询失败")
 	}
@@ -105,7 +107,7 @@ func (s *Service) AdminGet(ctx context.Context, id int64) (*apiag.Agreement, err
 
 // Create 新建协议版本，默认草稿。
 func (s *Service) Create(ctx context.Context, req apiag.CreateRequest) (*apiag.Agreement, error) {
-	code := strings.TrimSpace(req.Code)
+	code := normalizeCode(req.Code)
 	var fields []apiag.FieldError
 	if !codePattern.MatchString(code) {
 		fields = append(fields, apiag.FieldError{Field: "code", Code: "invalid_format", Message: "code 需为 3-40 位小写字母、数字或下划线"})
@@ -333,6 +335,11 @@ func toAgreement(row model.Agreement) apiag.Agreement {
 		CreatedAt:   formatDBTimeStr(row.CreatedAt),
 		UpdatedAt:   formatDBTimeStr(row.UpdatedAt),
 	}
+}
+
+// normalizeCode 把协议编码统一规范为小写并去除首尾空白，保证跨库唯一键与查询一致。
+func normalizeCode(code string) string {
+	return strings.ToLower(strings.TrimSpace(code))
 }
 
 func checkText(fields *[]apiag.FieldError, field, value string, min, max int) {

@@ -208,6 +208,7 @@ func (s *Service) Create(ctx context.Context, req applications.ApplicationCreate
 		return nil, errValidation(fields)
 	}
 
+	idempotencyKey = strings.ToLower(strings.TrimSpace(idempotencyKey))
 	cacheKey := tenantctx.Key(ctx, fmt.Sprintf("application:create:%d:%s", userID, idempotencyKey))
 	if cached, cacheErr := s.createCache.Get(ctx, cacheKey); cacheErr == nil && !cached.IsNil() {
 		var result applications.ApplicationDetail
@@ -311,9 +312,9 @@ func validateCreate(req applications.ApplicationCreateRequest) []applications.Fi
 	return fields
 }
 
-// ValidateIdempotencyKey 校验创建投递所需的 Idempotency-Key（8-64 字符）。
+// ValidateIdempotencyKey 校验创建投递所需的 Idempotency-Key（8-64 字符，按小写规范化后比较）。
 func ValidateIdempotencyKey(key string) error {
-	length := utf8.RuneCountInString(key)
+	length := utf8.RuneCountInString(strings.ToLower(strings.TrimSpace(key)))
 	if length < 8 || length > 64 {
 		return errValidation([]applications.FieldError{{
 			Field: "Idempotency-Key", Code: "invalid_length", Message: "Idempotency-Key 长度必须为 8-64 个字符",

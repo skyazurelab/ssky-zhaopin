@@ -30,7 +30,7 @@ import (
 
 var (
 	cityCodePattern = regexp.MustCompile(`^[0-9]{6}$`)
-	usernamePattern = regexp.MustCompile(`^[A-Za-z0-9_]{4,20}$`)
+	usernamePattern = regexp.MustCompile(`^[a-z0-9_]{4,20}$`)
 	mobilePattern   = regexp.MustCompile(`^1[3-9][0-9]{9}$`)
 	cst             = time.FixedZone("CST", 8*3600)
 
@@ -428,7 +428,8 @@ func (s *Service) CreateMember(ctx context.Context, req companies.MemberCreateRe
 	if err = current.requireWritable(); err != nil {
 		return nil, err
 	}
-	req.Username = strings.TrimSpace(req.Username)
+	// 登录账号统一按小写保存与比较，避免 MySQL（ai_ci）与 PG/DM/SQLite 在唯一约束上行为不一致。
+	req.Username = strings.ToLower(strings.TrimSpace(req.Username))
 	req.Mobile = strings.TrimSpace(req.Mobile)
 	req.Realname = strings.TrimSpace(req.Realname)
 	if fields := validateMemberCreate(req); len(fields) > 0 {

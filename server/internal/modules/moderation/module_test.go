@@ -557,6 +557,40 @@ func TestSensitiveWordCRUD(t *testing.T) {
 	}
 }
 
+func TestSensitiveWordASCIIFold(t *testing.T) {
+	env := newEnv(t)
+	admin := env.token(1, "1", consts.ScopeAdmin)
+
+	res, body := env.do("POST", "/admin/v1/sensitive-words", "tenant-a", admin, map[string]any{
+		"keyword": "Spam", "category": "ad", "level": "block",
+	})
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("create ascii word: %d %+v", res.StatusCode, body)
+	}
+	if word := decodeData[apimod.SensitiveWord](t, body); word.Keyword != "spam" {
+		t.Fatalf("keyword should be lowercased, got %q", word.Keyword)
+	}
+
+	// 大小写不同的同词必须视为重复，跨库（MySQL ai_ci / PG 精确比较）行为一致。
+	res, body = env.do("POST", "/admin/v1/sensitive-words", "tenant-a", admin, map[string]any{
+		"keyword": "SPAM", "category": "ad", "level": "block",
+	})
+	if res.StatusCode != http.StatusConflict {
+		t.Fatalf("case-insensitive duplicate should be 409, got %d %+v", res.StatusCode, body)
+	}
+
+	_, body = env.do("POST", "/admin/v1/sensitive-words/test", "tenant-a", admin, map[string]any{
+		"text": "buy SPAM now",
+	})
+	result := decodeData[apimod.SensitiveTestResult](t, body)
+	if result.Action != "block" || len(result.Matches) != 1 || result.Matches[0].Keyword != "spam" {
+		t.Fatalf("unexpected ascii match result: %+v", result)
+	}
+	if got := result.Matches[0].Positions; len(got) != 1 || got[0] != 4 {
+		t.Fatalf("ascii keyword position = %v, want [4]", got)
+	}
+}
+
 func TestSensitiveWordImportAndIsolation(t *testing.T) {
 	env := newEnv(t)
 	admin := env.token(1, "1", consts.ScopeAdmin)

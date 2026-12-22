@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gogf/gf/v2/frame/g"
 
@@ -34,6 +35,11 @@ const dbTimeLayout = "2006-01-02 15:04:05"
 const orderTTL = 30 * time.Minute
 
 var cst = time.FixedZone("CST", 8*3600)
+
+// normalizeIdempotencyKey 统一幂等键为小写去空白，避免 MySQL ai_ci 与 PG/DM/SQLite 精确比较的分叉。
+func normalizeIdempotencyKey(key string) string {
+	return strings.ToLower(strings.TrimSpace(key))
+}
 
 // boostPrices 是置顶档位价格（分）。生产环境应改为平台配置，当前按产品定价固化。
 var boostPrices = map[int]int64{7: 6900, 15: 12900, 30: 19900}
@@ -341,9 +347,12 @@ func (s *Service) CreateOrder(ctx context.Context, req apio.OrderCreateRequest, 
 		return apio.Order{}, false, err
 	}
 	fields := make([]apio.FieldError, 0, 4)
-	key := strings.TrimSpace(idempotencyKey)
+	key := normalizeIdempotencyKey(idempotencyKey)
 	if key == "" {
 		fields = append(fields, apio.FieldError{Field: "Idempotency-Key", Code: "required", Message: "缺少幂等键"})
+	}
+	if utf8.RuneCountInString(key) > 64 {
+		fields = append(fields, apio.FieldError{Field: "Idempotency-Key", Code: "invalid_length", Message: "Idempotency-Key 长度不能超过 64 个字符"})
 	}
 	if len(fields) > 0 {
 		return apio.Order{}, false, errValidation(fields)
@@ -546,8 +555,12 @@ func (s *Service) PayOrder(ctx context.Context, id int64, req apio.PayRequest, i
 		return apio.PayParams{}, err
 	}
 	fields := make([]apio.FieldError, 0, 2)
-	if strings.TrimSpace(idempotencyKey) == "" {
+	key := normalizeIdempotencyKey(idempotencyKey)
+	if key == "" {
 		fields = append(fields, apio.FieldError{Field: "Idempotency-Key", Code: "required", Message: "缺少幂等键"})
+	}
+	if utf8.RuneCountInString(key) > 64 {
+		fields = append(fields, apio.FieldError{Field: "Idempotency-Key", Code: "invalid_length", Message: "Idempotency-Key 长度不能超过 64 个字符"})
 	}
 	channel := strings.TrimSpace(req.Channel)
 	if !payChannels[channel] {
@@ -854,10 +867,13 @@ func (s *Service) AdminRefund(ctx context.Context, id int64, req apio.RefundRequ
 	if err != nil {
 		return apio.OrderAction{}, err
 	}
-	fields := make([]apio.FieldError, 0, 3)
-	key := strings.TrimSpace(idempotencyKey)
+	fields := make([]apio.FieldError, 0, 4)
+	key := normalizeIdempotencyKey(idempotencyKey)
 	if key == "" {
 		fields = append(fields, apio.FieldError{Field: "Idempotency-Key", Code: "required", Message: "缺少幂等键"})
+	}
+	if utf8.RuneCountInString(key) > 64 {
+		fields = append(fields, apio.FieldError{Field: "Idempotency-Key", Code: "invalid_length", Message: "Idempotency-Key 长度不能超过 64 个字符"})
 	}
 	if req.AmountCent <= 0 {
 		fields = append(fields, apio.FieldError{Field: "amount_cent", Code: "min", Message: "退款金额必须大于 0"})
@@ -974,10 +990,13 @@ func (s *Service) CreateCompanyInvoice(ctx context.Context, req apio.InvoiceCrea
 	if err != nil {
 		return apio.Invoice{}, false, err
 	}
-	fields := make([]apio.FieldError, 0, 5)
-	key := strings.TrimSpace(idempotencyKey)
+	fields := make([]apio.FieldError, 0, 6)
+	key := normalizeIdempotencyKey(idempotencyKey)
 	if key == "" {
 		fields = append(fields, apio.FieldError{Field: "Idempotency-Key", Code: "required", Message: "缺少幂等键"})
+	}
+	if utf8.RuneCountInString(key) > 64 {
+		fields = append(fields, apio.FieldError{Field: "Idempotency-Key", Code: "invalid_length", Message: "Idempotency-Key 长度不能超过 64 个字符"})
 	}
 	ids := uniqueIDs(req.OrderIDs)
 	if len(ids) == 0 || len(ids) > 20 {
@@ -1182,10 +1201,13 @@ func (s *Service) AdminCreatePackageOrder(ctx context.Context, companyID int64, 
 	if _, err := requireAdminActor(ctx); err != nil {
 		return apio.AdminPackageOrderResult{}, false, err
 	}
-	fields := make([]apio.FieldError, 0, 2)
-	key := strings.TrimSpace(idempotencyKey)
+	fields := make([]apio.FieldError, 0, 3)
+	key := normalizeIdempotencyKey(idempotencyKey)
 	if key == "" {
 		fields = append(fields, apio.FieldError{Field: "Idempotency-Key", Code: "required", Message: "缺少幂等键"})
+	}
+	if utf8.RuneCountInString(key) > 64 {
+		fields = append(fields, apio.FieldError{Field: "Idempotency-Key", Code: "invalid_length", Message: "Idempotency-Key 长度不能超过 64 个字符"})
 	}
 	if companyID <= 0 {
 		fields = append(fields, apio.FieldError{Field: "company_id", Code: "invalid", Message: "企业 ID 非法"})

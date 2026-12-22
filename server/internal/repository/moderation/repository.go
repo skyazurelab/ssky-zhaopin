@@ -229,10 +229,12 @@ func GetWord(ctx context.Context, id int64) (*model.SensitiveWord, error) {
 	return &row, nil
 }
 
-// FindWord 按 keyword 取敏感词，用于唯一性校验。
+// FindWord 按 keyword 取敏感词（大小写不敏感），用于唯一性校验。
 func FindWord(ctx context.Context, keyword string) (*model.SensitiveWord, error) {
 	var row model.SensitiveWord
-	err := tenantrepo.Model(ctx, "sensitive_word").Unscoped().Where("keyword", keyword).Scan(&row)
+	d := dialect.ForDB(tenantrepo.DB())
+	err := tenantrepo.Model(ctx, "sensitive_word").Unscoped().
+		Where("LOWER("+d.Quote("keyword")+") = ?", strings.ToLower(strings.TrimSpace(keyword))).Scan(&row)
 	if err != nil {
 		if isNotFound(err) {
 			return nil, nil

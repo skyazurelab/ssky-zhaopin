@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gogf/gf/v2/net/ghttp"
 
@@ -219,8 +220,8 @@ func (h *handler) companyRefresh(r *ghttp.Request) {
 		r.SetError(err)
 		return
 	}
-	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
-	if key != "" && (len(key) < 8 || len(key) > 64) {
+	key := strings.ToLower(strings.TrimSpace(r.Header.Get("Idempotency-Key")))
+	if key != "" && (utf8.RuneCountInString(key) < 8 || utf8.RuneCountInString(key) > 64) {
 		r.SetError(errValidation([]jobposts.FieldError{{Field: "Idempotency-Key", Code: "invalid_length", Message: "幂等键长度为 8-64"}}))
 		return
 	}

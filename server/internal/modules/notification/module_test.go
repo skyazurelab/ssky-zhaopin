@@ -824,7 +824,13 @@ func TestNotificationTemplateUpdate(t *testing.T) {
 		t.Fatalf("template flags = %+v", list.List[0])
 	}
 
-	response, body = env.doJSON(http.MethodPut, "/admin/v1/notification-templates/application_received", "tenant-a", admin, map[string]any{
+	// 模板 code 查询与保存大小写不敏感（跨库对齐 MySQL 行为）。
+	response, _ = env.doJSON(http.MethodGet, "/admin/v1/notification-templates?code=APPLICATION_RECEIVED", "tenant-a", admin, nil)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("uppercase template filter status = %d, want 200", response.StatusCode)
+	}
+
+	response, body = env.doJSON(http.MethodPut, "/admin/v1/notification-templates/APPLICATION_RECEIVED", "tenant-a", admin, map[string]any{
 		"title":   "投递成功通知（新）",
 		"body":    "{{nickname}}，您已成功投递「{{job_title}}」，请留意企业反馈。",
 		"enabled": false,

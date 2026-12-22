@@ -712,7 +712,7 @@ func TestCompanyMembersCRUD(t *testing.T) {
 	}
 
 	response, body = env.do(http.MethodPost, "/company/v1/members", "tenant-a", owner, g.Map{
-		"username": "new_staff", "mobile": "13800000011", "password": "company123", "realname": "新人",
+		"username": "New_Staff", "mobile": "13800000011", "password": "company123", "realname": "新人",
 	})
 	if response.StatusCode != http.StatusCreated {
 		t.Fatalf("create status=%d env=%+v", response.StatusCode, body)
@@ -723,7 +723,7 @@ func TestCompanyMembersCRUD(t *testing.T) {
 	}
 
 	response, _ = env.do(http.MethodPost, "/company/v1/members", "tenant-a", owner, g.Map{
-		"username": "new_staff", "mobile": "13800000012", "password": "company123",
+		"username": "NEW_STAFF", "mobile": "13800000012", "password": "company123",
 	})
 	if response.StatusCode != http.StatusConflict {
 		t.Fatalf("duplicate status=%d, want 409", response.StatusCode)

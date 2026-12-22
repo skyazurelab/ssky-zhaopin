@@ -763,8 +763,8 @@ func TestRefreshIdempotency(t *testing.T) {
 		t.Fatalf("first refresh result = %+v", first)
 	}
 
-	// 相同 Idempotency-Key 再请求，24h 内返回首次结果。
-	response, body = env.do(http.MethodPost, path, "tenant-a", companyToken, nil, headers)
+	// 相同 Idempotency-Key（大小写不敏感）再请求，24h 内返回首次结果。
+	response, body = env.do(http.MethodPost, path, "tenant-a", companyToken, nil, map[string]string{"Idempotency-Key": "REFRESH-KEY-0001"})
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("idempotent retry status = %d, body=%+v", response.StatusCode, body)
 	}

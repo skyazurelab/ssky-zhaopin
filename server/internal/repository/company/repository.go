@@ -398,9 +398,11 @@ func GetOwnerOfCompanyIDs(ctx context.Context, ids []int64) (map[int64]model.Com
 	return result, nil
 }
 
-// CountUsername 判断账号在本租户内是否已被占用。
+// CountUsername 判断账号在本租户内是否已被占用（大小写不敏感）。
 func CountUsername(ctx context.Context, username string) (int, error) {
-	return scopedModel(ctx, "company_user").Where("username", username).Count()
+	d := dialect.ForDB(tenantrepo.DB())
+	return scopedModel(ctx, "company_user").
+		Where("LOWER("+d.Quote("username")+") = ?", strings.ToLower(strings.TrimSpace(username))).Count()
 }
 
 // CountMobile 判断手机号在本租户内是否已被占用。

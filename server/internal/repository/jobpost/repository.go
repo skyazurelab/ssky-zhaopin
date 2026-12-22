@@ -474,7 +474,8 @@ func LookupCompanyUser(ctx context.Context, idOrUsername string) (*model.JobComp
 	if isNumeric(idOrUsername) {
 		m = m.Where("id", idOrUsername)
 	} else {
-		m = m.Where("username", idOrUsername)
+		d := dialect.ForDB(tenantrepo.DB())
+		m = m.Where("LOWER("+d.Quote("username")+") = ?", strings.ToLower(strings.TrimSpace(idOrUsername)))
 	}
 	if err := m.Scan(&row); err != nil {
 		if isNoRows(err) {

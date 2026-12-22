@@ -93,9 +93,11 @@ func GetUser(ctx context.Context, id int64) (*model.AdminUser, error) {
 	return &row, nil
 }
 
-// UsernameExists 判断登录名是否已被占用。
+// UsernameExists 判断登录名是否已被占用（按小写比较，对齐 MySQL 不区分大小写语义）。
 func UsernameExists(ctx context.Context, username string, excludeID int64) (bool, error) {
-	m := tenantrepo.Model(ctx, "admin_user").Unscoped().Where("username", username)
+	d := dialect.ForDB(tenantrepo.DB())
+	m := tenantrepo.Model(ctx, "admin_user").Unscoped().
+		Where("LOWER("+d.Quote("username")+") = ?", strings.ToLower(strings.TrimSpace(username)))
 	if excludeID > 0 {
 		m = m.WhereNot("id", excludeID)
 	}
