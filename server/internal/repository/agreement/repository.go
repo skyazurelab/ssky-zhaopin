@@ -10,6 +10,7 @@ import (
 
 	"github.com/gogf/gf/v2/database/gdb"
 
+	"recruit/server/internal/dialect"
 	"recruit/server/internal/model"
 	tenantrepo "recruit/server/internal/repository/tenant"
 )
@@ -61,12 +62,23 @@ func ListEffective(ctx context.Context, requiresConsent *bool) ([]model.Agreemen
 	return rows, nil
 }
 
+// codeWhere 返回协议编码的大小写不敏感比较条件，跨库对齐 MySQL ai_ci 语义，
+// 并兼容历史上以混合大小写写入的 code。
+func codeWhere() string {
+	d := dialect.ForDB(tenantrepo.DB())
+	return "LOWER(" + d.Quote("code") + ") = ?"
+}
+
+func codeArg(code string) string {
+	return strings.ToLower(strings.TrimSpace(code))
+}
+
 // GetEffective 返回某 code 当前生效的最高版本。
 func GetEffective(ctx context.Context, code string) (*model.Agreement, error) {
 	now := time.Now().UTC().Format(timeLayout)
 	var row model.Agreement
 	err := tenantrepo.Model(ctx, "agreement").Unscoped().
-		Where("code", code).Where("status", "published").
+		Where(codeWhere(), codeArg(code)).Where("status", "published").
 		WhereNotNull("effective_at").WhereLTE("effective_at", now).
 		OrderDesc("version").OrderDesc("id").Scan(&row)
 	if err != nil {
@@ -86,7 +98,7 @@ func GetByCodeVersion(ctx context.Context, code string, version int) (*model.Agr
 	now := time.Now().UTC().Format(timeLayout)
 	var row model.Agreement
 	err := tenantrepo.Model(ctx, "agreement").Unscoped().
-		Where("code", code).Where("version", version).Where("status", "published").
+		Where(codeWhere(), codeArg(code)).Where("version", version).Where("status", "published").
 		WhereNotNull("effective_at").WhereLTE("effective_at", now).
 		Scan(&row)
 	if err != nil {
@@ -122,7 +134,7 @@ func List(ctx context.Context, f Filter) ([]model.Agreement, int, error) {
 	query := func() *gdb.Model {
 		m := tenantrepo.Model(ctx, "agreement").Unscoped()
 		if f.Code != "" {
-			m = m.Where("code", f.Code)
+			m = m.Where(codeWhere(), codeArg(f.Code))
 		}
 		if f.Status != "" {
 			m = m.Where("status", f.Status)
@@ -152,7 +164,7 @@ func MaxVersion(ctx context.Context, code string) (int, error) {
 		Version int `orm:"version"`
 	}
 	err := tenantrepo.Model(ctx, "agreement").Unscoped().
-		Fields("version").Where("code", code).
+		Fields("version").Where(codeWhere(), codeArg(code)).
 		OrderDesc("version").Limit(1).Scan(&row)
 	if err != nil {
 		if isNotFound(err) {
@@ -166,7 +178,7 @@ func MaxVersion(ctx context.Context, code string) (int, error) {
 // VersionExists 判断同 code 下版本是否已存在。
 func VersionExists(ctx context.Context, code string, version int) (bool, error) {
 	count, err := tenantrepo.Model(ctx, "agreement").Unscoped().
-		Where("code", code).Where("version", version).Count()
+		Where(codeWhere(), codeArg(code)).Where("version", version).Count()
 	if err != nil {
 		return false, err
 	}

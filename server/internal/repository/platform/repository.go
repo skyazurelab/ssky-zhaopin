@@ -655,11 +655,12 @@ func FindAdmin(ctx context.Context, tenantID, id int64) (*AdminRow, error) {
 	return &row, nil
 }
 
-// AdminPhoneExists 判断租户内登录名是否已存在。
+// AdminPhoneExists 判断租户内登录名是否已存在（大小写不敏感）。
 func AdminPhoneExists(ctx context.Context, tenantID int64, username string) (bool, error) {
+	d := dialect.ForDB(tenantstore.DB())
 	count, err := tenantstore.ModelWithoutScope(ctx, "admin_user").
 		Where("tenant_id", tenantID).
-		Where("username", username).
+		Where("LOWER("+d.Quote("username")+") = ?", strings.ToLower(strings.TrimSpace(username))).
 		Count()
 	if err != nil {
 		return false, err

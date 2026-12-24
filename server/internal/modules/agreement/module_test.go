@@ -308,6 +308,33 @@ func TestGetContentByCodeAndVersion(t *testing.T) {
 	}
 }
 
+func TestAgreementCodeCaseInsensitiveLegacyRows(t *testing.T) {
+	env := newEnv(t)
+	if _, err := env.db.Model("agreement").Ctx(context.Background()).Unscoped().Data(g.Map{
+		"id": 9, "tenant_id": 1, "code": "Legacy_Terms", "title": "历史大写协议",
+		"content": "历史正文", "status": "published", "version": 1, "requires_consent": 0,
+		"effective_at": "2026-01-01 00:00:00", "published_at": "2025-12-20 02:00:00",
+		"published_by": 1, "created_at": "2025-12-19 02:00:00", "updated_at": "2025-12-20 02:00:00",
+	}).Insert(); err != nil {
+		t.Fatalf("seed legacy uppercase agreement: %v", err)
+	}
+
+	// 历史混合大小写 code 在小写查询下仍可命中（跨库 LOWER 比较）。
+	res, body := env.do("GET", "/api/v1/agreements/legacy_terms", "tenant-a", "", nil)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("legacy uppercase code lookup: %d %+v", res.StatusCode, body)
+	}
+	if item := decodeData[apiag.Agreement](t, body); item.Code != "Legacy_Terms" || item.Content != "历史正文" {
+		t.Fatalf("legacy uppercase code lookup returned %+v", item)
+	}
+
+	admin := env.token(1, "1", consts.ScopeAdmin)
+	_, body = env.do("GET", "/admin/v1/agreements?code=LEGACY_TERMS", "tenant-a", admin, nil)
+	if page := decodeData[apiag.Page](t, body); page.Total != 1 || page.List[0].Code != "Legacy_Terms" {
+		t.Fatalf("legacy uppercase admin filter returned %+v", page)
+	}
+}
+
 func TestAdminListAndCreate(t *testing.T) {
 	env := newEnv(t)
 	admin := env.token(1, "1", consts.ScopeAdmin)
