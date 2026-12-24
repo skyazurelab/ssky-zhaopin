@@ -851,15 +851,16 @@ DM 全量测试验证了 `LOWER(...) LIKE LOWER(?)` 在 `text` 列上的可用�
 
 | 字段 | 复核与处理 |
 | --- | --- |
-| `admin_user.username` | 新建租户管理员/后台账号仍严格为 11 位手机号（纯数字，无大小写问题）；登录查询 `FindAdminByUsername` / `FindPlatformAdminByUsername` 与 `adminuser.UsernameExists` 改为 `LOWER(quoted username)=?`，兼容人工创建的平台账号混合大小写并消除 PG/DM 精确比较差异 |
+| `admin_user.username` | 新建租户管理员/后台账号仍严格为 11 位手机号（纯数字，无大小写问题）；登录查询 `FindAdminByUsername` / `FindPlatformAdminByUsername` 与 `adminuser.UsernameExists`、`platform.AdminPhoneExists` 改为 `LOWER(quoted username)=?`，兼容人工创建的平台账号混合大小写并消除 PG/DM 精确比较差异 |
 | `company_user.username` | `CreateMember` 统一 `strings.ToLower(strings.TrimSpace(...))` 后按 `^[a-z0-9_]{4,20}$` 校验；`CountUsername` 与 jobpost `LookupCompanyUser` 改为大小写不敏感比较 |
-| 协议 `agreement.code` | 已强制 `^[a-z][a-z0-9_]{2,39}$`；`Create`、`AdminList` 过滤、`GetContent` 均先 trim + 小写规范化，消除 MySQL 大写查询可命中、PG/DM 不命中的差异 |
+| 协议 `agreement.code` | 已强制 `^[a-z][a-z0-9_]{2,39}$`；`Create`、`AdminList` 过滤、`GetContent` 均先 trim + 小写规范化；仓储 `GetEffective` / `GetByCodeVersion` / `List` / `MaxVersion` / `VersionExists` 改为 `LOWER(quoted code)=?`（`9dacc46` 复核补齐），兼容历史混合大小写 code |
 | 模板 `notification_template.code` | 无法经 API 新建；`AdminTemplates` 过滤与 `SaveTemplate` 统一 trim + 小写；仓储 `ListTemplates` / `GetTemplateByCode` / `UpdateTemplate` 改为 `LOWER(quoted code)=?` 大小写不敏感查询 |
 | `Idempotency-Key` | application / jobpost / order 五个入口统一 `strings.ToLower(strings.TrimSpace(...))`；jobpost 长度校验由字节改为 rune；order 五个入口补 64 字符上限校验（保留既有最小长度规则与错误码）；order `GetOrderByKey` / `GetRefundByKey` / `GetInvoiceByKey` 改为大小写不敏感查询 |
 | `sensitive_word.keyword` | 创建/更新/导入统一 trim + 小写保存；`FindWord` 与唯一性校验大小写不敏感；`locate` 改为逐 rune `unicode.ToLower` 比较，使 ASCII 敏感词匹配不区分大小写且位置正确 |
 
 - 回归测试：`auth_test.go` 增加后台/平台大写用户名登录；`company/module_test.go` 大写用户名创建归一化与重复冲突；
-  `agreement/module_test.go` 大写 code 过滤/详情/创建归一化；`notification/module_test.go` 大写模板 code 查询与保存；
+  `agreement/module_test.go` 大写 code 过滤/详情/创建归一化，并新增 `TestAgreementCodeCaseInsensitiveLegacyRows`
+  覆盖历史混合大小写 code 行；`notification/module_test.go` 大写模板 code 查询与保存；
   `application`/`jobpost`/`order` 的大小写不同幂等键重放（order 另加 65 字符上限 422）；
   `moderation/module_test.go` 新增 `TestSensitiveWordASCIIFold`。
 - 说明：`LOWER(col)` 查询不走普通索引，这些字段均为小表/低频查询，可接受；历史混合大小写数据未改写，
