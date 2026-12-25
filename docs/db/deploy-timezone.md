@@ -97,6 +97,11 @@ go run ./hack/dbcheck --dsn "pgsql:host=db-host port=5432 user=recruit password=
   运维脚本中调用 `now()` / `CURRENT_TIMESTAMP` 时仍受会话时区影响，必须保持 UTC。
 - 使用 PgBouncer 等连接池时，确认客户端启动参数中的 `timezone=UTC` 能透传，或把数据库/
   角色默认时区设为 UTC；建议上线前用应用同一账号经连接池执行 `SHOW timezone` 复核。
+  本地实测 PgBouncer 1.26.2（`pool_mode=transaction`）：经连接池使用带 `timezone=UTC` 的应用 DSN
+  执行 `hack/dbcheck`，`session_timezone` 与 `db_clock_utc` 均为 PASS；去掉 `timezone` 参数后，
+  新会话按库/角色默认时区（实测设为 `Asia/Shanghai`）产生 +8 小时偏差，未观察到连接复用串时区。
+  不同版本或 `track_extra_parameters` / `ignore_startup_parameters` 配置的行为可能不同，仍以
+  实际连接池执行 `go run ./hack/dbcheck --dsn "..."` 复核为准。
 
 ## 4. OpenGauss 运维配置
 
@@ -191,8 +196,13 @@ go run ./hack/dbcheck --dsn "<同 §2 的应用 DSN>" --audit-history
 ### 6.3 数据修正脚本模板（需人工评审与备份，工具不执行）
 
 仅当 §6.1 / §6.2 确认某些列在 `cutover_utc` 之前按 CST 墙钟写入时，才在**备份后、事务中**按表
-执行 `-8 小时` 回退；不要对已按 UTC 写入的数据重复执行。下面为模板（`<table>`、`<cutover_utc>`
-替换为实际表名与 UTC 切换时间，列可按实际增减）：
+执行 `-8 小时` 回退；不要对已按 UTC 写入的数据重复执行。
+
+修正前先只读预览影响范围：用 `SELECT COUNT(*) AS affected FROM <table> WHERE <created_at> < '<cutover_utc>'`
+统计将受影响的行数，并抽检边界前后记录（分页语法按方言调整），确认与 §6.2 抽样结论一致。
+（标识符引用按方言调整：MySQL 用反引号，PG / OpenGauss / DM 用双引号。）
+
+下面为模板（`<table>`、`<cutover_utc>` 替换为实际表名与 UTC 切换时间，列可按实际增减）：
 
 ```sql
 -- MySQL：单表事务内回退 8 小时；先核对影响行数与抽样结果
@@ -227,6 +237,10 @@ COMMIT;
 说明：`NULL` 值经 `DATE_SUB` / `- interval` / `DATEADD` 后仍为 `NULL`；`DEFAULT CURRENT_TIMESTAMP`
 列无需改结构。修正前确认 `cutover_utc` 边界、目标列清单（避免把业务时间如 `expires_at` 误改）
 与影响行数，并由人工复核后执行。
+
+上述模板与 §6.2 元数据 SQL 已在本地四库实测（2026-12-25：MySQL 8.4、PostgreSQL 16、OpenGauss 6.0.0、
+达梦 DM8）：5 行样本（切换前 2 行、边界 1 行、切换后 1 行、`NULL` 1 行）均只更新切换前的 2 行，
+边界与切换后行不变，`NULL` 保持 `NULL`。
 
 ### 6.4 上线检查清单
 
