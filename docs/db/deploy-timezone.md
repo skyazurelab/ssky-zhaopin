@@ -32,6 +32,9 @@
 - 程序内通过 `gdb.ConfigNode` 建连时（`internal/testkit/dbtest`、`hack/migrate`）已为
   非 sqlite 连接设置 `Timezone = "UTC"`；直接使用 `hack/migrate --dsn` 时仍建议在 DSN
   中显式保留 `timezone=UTC`，便于排查与复用。
+- 本机开发/测试示例（`README.md`、`.env.example`、`docs/exec/ACCEPTANCE-M15.md`）的 MySQL
+  DSN 已统一补 `parseTime=True&loc=UTC&time_zone=%27%2B00%3A00%27`；测试连接串统一使用
+  `RECRUIT_TEST_DSN`（支持 `mysql:` / `pgsql:` / `opengauss:` / `dm:` 前缀，库名须以 `_test` 结尾）。
 
 ### 2.1 上线前自检工具 `hack/dbcheck`（只读）
 

@@ -28,7 +28,7 @@ go test ./... -count=1 -timeout 1800s
 # 真实 MySQL 8（compose 已暴露 13306）
 docker compose up -d mysql redis
 $env:RECRUIT_TEST_DRIVER = "mysql"
-$env:RECRUIT_TEST_MYSQL_DSN = "recruit:recruit_dev_pw@tcp(127.0.0.1:13306)/?charset=utf8mb4&parseTime=True&loc=UTC&multiStatements=true"
+$env:RECRUIT_TEST_DSN = "mysql:root:root_dev_pw@tcp(127.0.0.1:13306)/recruit_test?charset=utf8mb4&parseTime=True&loc=UTC&time_zone=%27%2B00%3A00%27"
 go test ./... -count=1 -timeout 3600s
 ```
 

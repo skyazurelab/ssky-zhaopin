@@ -41,7 +41,7 @@ Invoke-RestMethod http://127.0.0.1:8000/readyz
 ```powershell
 Copy-Item .env.example .env
 docker compose up -d mysql redis
-.\scripts\dev.ps1 -Seed -Dsn "mysql:recruit:recruit_dev_pw@tcp(127.0.0.1:13306)/recruit?charset=utf8mb4&parseTime=True&loc=UTC"
+.\scripts\dev.ps1 -Seed -Dsn "mysql:recruit:recruit_dev_pw@tcp(127.0.0.1:13306)/recruit?charset=utf8mb4&parseTime=True&loc=UTC&time_zone=%27%2B00%3A00%27"
 ```
 
 `dev.ps1` 会读取 `.env`，先执行迁移与种子，再 `go run ./cmd`。已有数据库时加 `-SkipMigrate`。
@@ -63,11 +63,11 @@ Unix 或未来 CI 可使用 `make check`、`make test`、`make contract`、`make
 ```powershell
 docker compose up -d mysql redis
 $env:RECRUIT_TEST_DRIVER = "mysql"
-$env:RECRUIT_TEST_MYSQL_DSN = "recruit:recruit_dev_pw@tcp(127.0.0.1:13306)/?charset=utf8mb4&parseTime=True&loc=UTC&multiStatements=true"
+$env:RECRUIT_TEST_DSN = "mysql:root:root_dev_pw@tcp(127.0.0.1:13306)/recruit_test?charset=utf8mb4&parseTime=True&loc=UTC&time_zone=%27%2B00%3A00%27"
 .\scripts\check.ps1
 ```
 
-测试按包创建独立 schema，执行真实 DDL，运行前清空数据；不会触碰 `recruit` 业务库。
+测试按包创建/删除独立库 `recruit_t_<hash>`（库名须以 `_test` 结尾），执行真实 DDL，运行前清空数据；不会触碰 `recruit` 业务库。示例使用 compose 的 root 账号（需要建库/删库权限），CI 使用已全局授权的 `recruit` 账号。`RECRUIT_TEST_DSN` 支持 `mysql:` / `pgsql:` / `opengauss:` / `dm:` 前缀，格式见 `docs/db/deploy-timezone.md`。
 
 ## 环境变量
 
@@ -76,8 +76,8 @@ $env:RECRUIT_TEST_MYSQL_DSN = "recruit:recruit_dev_pw@tcp(127.0.0.1:13306)/?char
 | `GF_GCFG_FILE` | GoFrame 配置文件路径 | `manifest/config/config.yaml` |
 | `RECRUIT_JWT_SECRET` | JWT 签名密钥，优先级高于配置文件 | 空（必须配置） |
 | `UPLOAD_ROOT` | 本地上传根目录 | `data/uploads` |
-| `RECRUIT_TEST_DRIVER` | 测试驱动 `sqlite` / `mysql` | `sqlite` |
-| `RECRUIT_TEST_MYSQL_DSN` | MySQL 测试连接串 | 空 |
+| `RECRUIT_TEST_DRIVER` | 测试驱动 `sqlite` / `mysql` / `pgsql` / `opengauss` / `dm` | `sqlite` |
+| `RECRUIT_TEST_DSN` | 测试连接串（对应驱动前缀；库名须以 `_test` 结尾） | 空 |
 | `RECRUIT_DEV_DSN` | `dev.ps1` 默认迁移连接串 | 空 |
 | `RECRUIT_AUTH_REQUIRE_PLATFORM_TOTP` | 平台账号强制绑定 TOTP，优先级高于配置 | 空（按配置，默认 false） |
 | `RECRUIT_WECHAT_MODE` | 微信小程序登录 `mock` / `live`，优先级高于配置 | 空（按配置，默认 mock） |
