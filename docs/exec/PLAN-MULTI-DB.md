@@ -757,12 +757,33 @@ PG DDL 由生成器移除 `ON UPDATE CURRENT_TIMESTAMP`，上述 25 处 UPDATE �
    `sensitive_word.keyword` 的写入校验；必要时统一小写/固定格式，避免跨库重复或登录不一致。
 3. **文档**：保留本节记录 MySQL `ai_ci` 与 PG/DM 精确比较在排序/唯一键上的差异，以及 DM `LIKE` 现状。
 
-### 12.4 需查证 / 不确定项
+### 12.4 需查证 / 不确定项（2026-12-25 复核：1、3、4 已本地实测，2 依赖部署环境）
 
-1. GoFrame pgsql/dm 驱动与 lib/pq 对 `time.Time` 参数的编码行为。
-2. PG/DM 生产环境数据库会话时区与实例默认 collation / DM NLS 排序设置。
-3. DM 字符串等值比较与唯一索引是否与 `LIKE` 一样区分大小写（仓库仅文档化 `LIKE` 行为）。
-4. DM8 原生 JSON 类型支持情况未在仓库中验证。
+1. **GoFrame pgsql/dm 驱动与 lib/pq 对 `time.Time` 参数的编码（已实测）**
+   - **PostgreSQL**（GoFrame pgsql 驱动 + lib/pq，实测本机 PG 18.6，进程时区 UTC+8）：lib/pq 按
+     `time.Time` 值自身时区偏移格式化时间文本；写入无时区 `timestamp` 列时 PostgreSQL 忽略偏移，
+     **按值自身时区的墙钟保存，与会话时区无关**——同一瞬间 `05:00Z` 与 `13:00+08` 分别存为
+     `05:00:00` / `13:00:00`（会话 UTC 与 Asia/Shanghai 结果一致），直接写本地 `time.Now()` 会存
+     本地墙钟；`timestamptz` 列两类值均保持同一瞬间，仅显示随会话时区变化。**结论**：写
+     `timestamp` 必须传 UTC 值（项目已统一 `time.Now().UTC()` / UTC 字符串）；`timezone=UTC`
+     只约束 `CURRENT_TIMESTAMP`/列默认值与 `timestamptz` 显示，不会把非 UTC 的 `time.Time` 转成 UTC。
+   - **达梦 DM8**（GoFrame dm 驱动 + `dmdriver`，实测 `liuys36/dameng:8-slim` 8.1.3.x build 20260414）：
+     `ConfigNode.Timezone=UTC`（DSN `timezone=UTC`）时驱动按瞬间换算墙钟，UTC、`+08` 与本地
+     `time.Now()` 均存为 UTC 墙钟，`CURRENT_TIMESTAMP` 也为 UTC；`Timezone` 为空时退化为本地墙钟。
+     **结论**：生产 DM 连接串必须带 `timezone=UTC`（已写入 `docs/db/deploy-timezone.md`）。
+2. **PG/DM 生产环境数据库会话时区与实例默认 collation / DM NLS 排序设置**：仍依赖部署环境核对，
+   本次未接触生产环境；`docs/db/deploy-timezone.md` 已给出连接参数、`SHOW timezone` / `disql`
+   校验与上线检查清单。
+3. **DM 字符串等值比较与唯一索引大小写（已实测，`CASE_SENSITIVE=1`）**：`=` 等值比较、`LIKE` 与
+   **唯一索引均区分大小写**（`'Abc' = 'abc'` 为 0 行；含 `'Abc'` 的 `UNIQUE` 列可再插入
+   `'abc'`/`'ABC'`/`'AbC'`，重复 `'xyz'` 才报唯一约束冲突）——与 PG 默认行为一致，与 MySQL 默认
+   `utf8mb4_0900_ai_ci` 不同。§14.2 已将 username / 协议模板 `code` / `Idempotency-Key` / 敏感词
+   统一小写并用 `LOWER(col)=?` 查询，新写入行为一致；历史混合大小写数据在 DM/PG 下可共存而 MySQL
+   唯一键不允许，需知悉。
+4. **DM8 原生 JSON 类型（已实测，当前 CI 镜像 8.1.3.x build 20260414）**：支持 `JSON` 与 `JSONB`
+   列类型（`ALL_TAB_COLUMNS.DATA_TYPE` 均显示为 `JSONB`），可建表、写入 `'{"a":1}'` 并读回；
+   旧版 8.1.2.128 镜像未验证。DDL 生成器继续映射为 `clob`，保持跨版本与既有 ORM 行为一致；
+   未来如需按 JSON 内容查询/校验可再评估。
 
 ---
 
