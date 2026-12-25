@@ -155,7 +155,9 @@ go run ./hack/dbcheck --dsn "pgsql:host=db-host port=5432 user=recruit password=
   ```
 
   `dbcheck` 同时输出 `dm_license`（`V$LICENSE.EXPIRED_DATE` 剩余天数）；CI 使用的
-  `liuys36/dameng:8-slim` 默认 license 到期日为 2027-04-14，临期前需更换镜像或挂载正式 `dm.key`。
+  `flashcatcloud/dm8:20260710` 默认 license 到期日为 2027-07-07（镜像入口脚本会下调内存参数，
+  CI 在测试前动态调高 `HJ_BUF_GLOBAL_SIZE` 等，见 `docs/exec/PLAN-MULTI-DB.md` §19），
+  临期前需更换镜像或挂载正式 `dm.key`。
 - DM schema 需提前创建，DSN 库名段指向该 schema；DDL 变更使用
   `hack/migrate --driver dm --dsn ...`，迁移完成后会自动同步 identity 序列。
 

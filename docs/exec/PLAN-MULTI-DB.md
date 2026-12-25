@@ -640,9 +640,9 @@ PG DDL 由生成器移除 `ON UPDATE CURRENT_TIMESTAMP`，上述 25 处 UPDATE �
   | --- | --- | --- | --- |
   | `loads/dm:v8.1.2.128_ent_x86_64_ctm_pack4` | 旧镜像 | 2027-01-04（启动日志） | 到期不可用，Docker Hub 无更新 tag |
   | 官方镜像 tar `dm8:dm8_20250506_rev270902_x86_rh6_64` | 2025-05-06 | 2027-01-04（日志 + `V$LICENSE.EXPIRED_DATE`） | 与旧镜像相同，无改善 |
-  | `flashcatcloud/dm8:20260710` | 2026-07-07 | 2027-07-07（日志 + `V$LICENSE`） | 可启动、冒烟通过，但入口脚本将 `HJ_BUF_GLOBAL_SIZE` / `MMT_GLOBAL_SIZE` 等下调（256MB / 512MB `MEMORY_TARGET`），全量并行测试报 `-524 超出全局hash join空间`，不选用 |
+  | `flashcatcloud/dm8:20260710` | 2026-07-07 | 2027-07-07（日志 + `V$LICENSE`） | 未调参时入口脚本将 `HJ_BUF_GLOBAL_SIZE` / `MMT_GLOBAL_SIZE` 等下调（256MB / 512MB `MEMORY_TARGET`），全量并行测试报 `-524 超出全局hash join空间`；2026-12-25 确认这些参数可动态调高，**已改用**（见 §19） |
   | `yhl452493373/dm8:dm8_20260710_x86_rh7_64` | 2026-07-10 | 未实测 | 入口脚本与参数更接近旧镜像且支持 `CASE_SENSITIVE`，但本机代理拉取层校验失败（`magic number mismatch`），另一代理仅约 45KB/s，无法完成本地验证，未选用 |
-  | `liuys36/dameng:8-slim` | 2026-04-14 | 2027-04-14（日志 + `V$LICENSE`） | **选用**：已验证可启动、冒烟与全量测试通过，较旧镜像延后约 100 天 |
+  | `liuys36/dameng:8-slim` | 2026-04-14 | 2027-04-14（日志 + `V$LICENSE`） | 2026-12-21 至 2026-12-25 曾选用；已验证可启动、冒烟与全量测试通过，2026-12-25 起由 `flashcatcloud/dm8:20260710` 替换（见 §19） |
   | `wisedoggy/dm8:20261109-kylin10-sp3` | 2026-11-09（8.1.4.170） | 未实测 | 压缩层约 1GB，本机代理仅约 28-60KB/s，无法完成本地拉取验证；可作为后续升级候选 |
 
 - 本地验证（2026-12-21，`liuys36/dameng:8-slim`，经本机可用代理 `docker.1panel.live` 拉取）：
@@ -668,6 +668,7 @@ PG DDL 由生成器移除 `ON UPDATE CURRENT_TIMESTAMP`，上述 25 处 UPDATE �
   `magic number mismatch`，经 `docker.1panel.live` 当前速率约 90KB/s 无法完成；
   `wisedoggy/dm8:20261109-kylin10-sp3` 经 `docker.1ms.run` 约 54KB/s 无法完成；
   暂继续使用 `liuys36/dameng:8-slim`（license 2027-04-14），后续网络可用时再验证候选镜像。
+  2026-12-25 晚些时候：已通过动态调高内存参数验证 `flashcatcloud/dm8:20260710` 并切换 CI，见 §19。
 
 ---
 
@@ -1096,6 +1097,7 @@ DBA 人工执行的事项。本轮在不接触生产环境、不修改任何数�
    候选 `yhl452493373/dm8:dm8_20260710_x86_rh7_64`：经 `docker.1ms.run` 仍报 `magic number mismatch`；
    经 `docker.1panel.live` 约 10 分钟无任何层下载进度（未完成），未能本地验证。网络可用时仍需验证
    更新的镜像并切换 CI，或挂载正式 `dm.key`；`hack/dbcheck` 的 `dm_license` 检查可提前发现临期。
+   2026-12-25 进展：已改用 `flashcatcloud/dm8:20260710`（license 2027-07-07）并在 CI 动态调高内存参数，见 §19。
 
 ## 18. 待人工事项继续推进：修正模板实测、连接池复测与 DM 候选镜像复测（2026-12-25）
 
@@ -1140,8 +1142,30 @@ DBA 人工执行的事项。本轮在不接触生产环境、不修改任何数�
   `TestGetMineIsolation`（`Error -524: 超出全局hash join空间,适当增加HJ_BUF_GLOBAL_SIZE`）与
   `internal/modules/home` `TestHomeDegradesWhenBlockFails`（`jobs=0`）；两个用例单独重跑均通过。
   复现了 §11.4 记录的「入口脚本下调内存参数，高并发测试触发 -524」问题，属镜像资源配置缺陷而非代码不兼容。
-- 结论：维持 §11.4 不选用该镜像的决定，CI 继续使用 `liuys36/dameng:8-slim`（license 2027-04-14）；
-  后续需拉取并验证带更新默认 license 的公共镜像，或在 CI 挂载正式 `dm.key`。
+- 结论：初测（未调参）时不选用该镜像；随后确认内存参数可动态调高，已改用，见 §19。
+
+## 19. DM CI 镜像切换至 `flashcatcloud/dm8:20260710`（2026-12-25）
+
+- **根因**：`flashcatcloud/dm8:20260710` 入口脚本将 `HJ_BUF_GLOBAL_SIZE` / `HAGR_BUF_GLOBAL_SIZE` /
+  `MMT_GLOBAL_SIZE` / `SORT_BUF_GLOBAL_SIZE` 从旧镜像的 `800/800/4000/500` 下调为 `256/256/256/256`
+  （`MEMORY_TARGET` 512）。查 `V$DM_INI` 确认这 4 个参数 `PARA_TYPE=SYS`，可不重启实例，用
+  `SP_SET_PARA_VALUE(1, ...)` 仅在内存中动态调高。
+- **本地验证**（临时容器 `DM_CHARSET=0`、`DM_PAGE_SIZE=8`，license `2027-07-07`）：调高为
+  `HJ_BUF_GLOBAL_SIZE=2048`、`HAGR_BUF_GLOBAL_SIZE=2048`、`MMT_GLOBAL_SIZE=1024`、
+  `SORT_BUF_GLOBAL_SIZE=1024` 后重跑全量 `go test ./... -count=1`：`internal/modules/feedback`
+  `TestGetMineIsolation`（原 `Error -524: 超出全局hash join空间`）已通过；仅 `internal/modules/home`
+  `TestHomeDegradesWhenBlockFails` 在 52 个包极高并发下偶发失败（`jobs=0`，该区块 `blockTimeout=800ms`
+  超时被降级，单独运行通过），属本机高并发负载导致的慢查询超时，非镜像或 DM 兼容性问题。
+- **CI 改动**（`.github/workflows/ci.yml` 的 `test-dm`）：
+  - 镜像改为 `flashcatcloud/dm8:20260710`（license 2027-07-07，较原 `liuys36/dameng:8-slim` 的
+    2027-04-14 延后约 3 个月；amd64 单架构）；
+  - 入口环境变量改为 `DM_SYSDBA_PWD` / `DM_SYSAUDITOR_PWD` / `DM_PAGE_SIZE=8` / `DM_CHARSET=0`
+    （GB18030）；`CASE_SENSITIVE` 入口未暴露，dminit 默认 1（实测 `V$DATABASE.CASE_SENSITIVE=1`、
+    `V$DM_INI.LENGTH_IN_CHAR=0`）；
+  - 新增 `Tune DM memory` 步骤，在 `Preflight check (hack/dbcheck)` 前用 `disql` 动态调高上述 4 个参数；
+  - `options` 的 health-cmd 改用 `$DM_SYSDBA_PWD`。
+- `docs/db/deploy-timezone.md` §5 同步更新 CI 镜像与 license 到期日。切换结果以本 PR CI 的
+  `Test (Dameng DM8)`（含 `Preflight check` 的 `dm_license` 剩余天数）与全量测试为准。
 
 ---
 
