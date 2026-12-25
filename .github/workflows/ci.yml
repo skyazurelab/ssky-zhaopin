@@ -99,25 +99,26 @@ jobs:
     timeout-minutes: 45
     services:
       dm:
-        # Docker Hub 公共镜像（固定 tag，amd64/arm64 多架构清单，由官方 dm8_20260427 安装包构建）。
-        # 旧镜像 loads/dm:v8.1.2.128_ent_x86_64_ctm_pack4 的内置默认 license 于 2027-01-04 过期，
-        # 此镜像实测 V$LICENSE.EXPIRED_DATE = 2027-04-14。
-        # 入口脚本按 dminit 环境变量初始化实例：CASE_SENSITIVE=1、PAGE_SIZE=8、
-        # CHARSET=0（GB18030，对应旧镜像 UNICODE_FLAG=0）；LENGTH_IN_CHAR 未暴露环境变量，
-        # 保持 dminit 默认 0，带引号小写标识符的 DDL 行为与旧镜像一致。
-        image: liuys36/dameng:8-slim
+        # Docker Hub 公共镜像（固定 tag，amd64，2026-07-07 构建的 DM8；2026-12-25 起替换原
+        # liuys36/dameng:8-slim（license 2027-04-14），此镜像实测 V$LICENSE.EXPIRED_DATE = 2027-07-07）。
+        # 入口脚本用 DM_* 环境变量初始化实例：DM_PAGE_SIZE=8、DM_CHARSET=0（GB18030，
+        # 对应旧镜像 UNICODE_FLAG=0）；入口未暴露 CASE_SENSITIVE，dminit 默认 1（实测
+        # V$DATABASE.CASE_SENSITIVE=1），LENGTH_IN_CHAR 默认 0，带引号小写标识符的 DDL 行为一致。
+        # 入口脚本会把 HJ_BUF_GLOBAL_SIZE / HAGR_BUF_GLOBAL_SIZE / MMT_GLOBAL_SIZE /
+        # SORT_BUF_GLOBAL_SIZE 下调为 256MB，并行全量测试会报 `-524 超出全局hash join空间`，
+        # 由下方 Tune DM memory 步骤（SYS 级动态参数，不需重启实例）调高。
+        image: flashcatcloud/dm8:20260710
         env:
-          # 仅用于 CI 临时容器的测试密码：镜像启动脚本用 SYSDBA_PWD 执行 dminit，
+          # 仅用于 CI 临时容器的测试密码：镜像启动脚本用 DM_SYSDBA_PWD 执行 dminit，
           # 健康检查和 dbtest 的 DSN 使用同一个值。
-          SYSDBA_PWD: RecruitTest123
-          SYSAUDITOR_PWD: RecruitTest123
-          PAGE_SIZE: "8"
-          CASE_SENSITIVE: "1"
-          CHARSET: "0"
+          DM_SYSDBA_PWD: RecruitTest123
+          DM_SYSAUDITOR_PWD: RecruitTest123
+          DM_PAGE_SIZE: "8"
+          DM_CHARSET: "0"
         ports:
           - 5236:5236
         options: >-
-          --health-cmd="bash -c 'cd /opt/dmdbms/bin && echo SELECT 1 FROM DUAL | ./disql SYSDBA/$SYSDBA_PWD@127.0.0.1:5236'"
+          --health-cmd="bash -c 'cd /opt/dmdbms/bin && echo SELECT 1 FROM DUAL | ./disql SYSDBA/$DM_SYSDBA_PWD@127.0.0.1:5236'"
           --health-interval=5s
           --health-timeout=5s
           --health-retries=30
@@ -137,7 +138,20 @@ jobs:
           go-version-file: server/go.mod
           cache: true
       # services 的 health-cmd 已通过 disql 执行 SELECT 1，GHA 会等到容器 healthy 再跑测试。
-      # dbcheck 同时校验 DM 会话时区、DB 时钟与 V$LICENSE 到期日（含剩余天数）。
+      # flashcatcloud 镜像入口脚本把 HJ_BUF_GLOBAL_SIZE 等下调为 256MB（原镜像 800/800/4000/500），
+      # 这些参数 PARA_TYPE=SYS，可用 SP_SET_PARA_VALUE(1, ...) 在内存中动态调高（不重启实例），
+      # 避免并行测试报 `-524 超出全局hash join空间`。
+      - name: Tune DM memory
+        run: |
+          docker exec -i ${{ job.services.dm.id }} bash -c 'cd /opt/dmdbms/bin && ./disql "SYSDBA/\"$DM_SYSDBA_PWD\"@127.0.0.1:5236"' <<'SQL'
+          SP_SET_PARA_VALUE(1, 'HJ_BUF_GLOBAL_SIZE', 2048);
+          SP_SET_PARA_VALUE(1, 'HAGR_BUF_GLOBAL_SIZE', 2048);
+          SP_SET_PARA_VALUE(1, 'MMT_GLOBAL_SIZE', 1024);
+          SP_SET_PARA_VALUE(1, 'SORT_BUF_GLOBAL_SIZE', 1024);
+          SELECT PARA_NAME, PARA_VALUE FROM V$DM_INI WHERE PARA_NAME IN ('HJ_BUF_GLOBAL_SIZE','HAGR_BUF_GLOBAL_SIZE','MMT_GLOBAL_SIZE','SORT_BUF_GLOBAL_SIZE');
+          exit
+          SQL
+      # dbcheck 同时校验 DM 会话时区、DB 时钟、权限与 V$LICENSE 到期日（含剩余天数）。
       - name: Preflight check (hack/dbcheck)
         run: go run ./hack/dbcheck --dsn "$RECRUIT_TEST_DSN"
       - name: Run tests
