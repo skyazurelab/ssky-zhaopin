@@ -28,6 +28,7 @@ if hasattr(sys.stdout, "reconfigure"):
 ROOT = Path(__file__).resolve().parents[2]
 MYSQL_DIR = ROOT / "docs" / "db" / "ddl"
 PG_DIR = ROOT / "docs" / "db" / "ddl" / "pg"
+OPENGUAUSS_DIR = ROOT / "docs" / "db" / "ddl" / "opengauss"
 
 PG_IDENT_MAX = 63
 
@@ -81,6 +82,10 @@ TYPE_NORMALIZE: dict[str, str] = {
     "mediumtext": "text",
     "datetime": "timestamp",
     "json": "jsonb",
+    # OpenGauss 的自增列使用 serial 类型，对应 MySQL 的自增整型列。
+    "bigserial": "bigint",
+    "serial": "integer",
+    "smallserial": "smallint",
 }
 
 
@@ -273,63 +278,71 @@ def parse_columns_with_types(sql_dir: Path) -> dict[str, dict[str, str]]:
     return result
 
 
-def main() -> None:
-    mysql = parse_tables(MYSQL_DIR)
-    pg = parse_tables(PG_DIR)
-
-    missing_in_pg = set(mysql.keys()) - set(pg.keys())
-    extra_in_pg = set(pg.keys()) - set(mysql.keys())
-
+def check_no_identity_opengauss(sql_dir: Path) -> list[str]:
+    """OpenGauss 6.0 不支持 GENERATED ... AS IDENTITY，DDL 必须使用 serial 列。"""
+    pattern = re.compile(r"\bGENERATED\s+(?:BY\s+DEFAULT|ALWAYS)\s+AS\s+IDENTITY\b", re.IGNORECASE)
     errors: list[str] = []
-    if missing_in_pg:
-        errors.append(f"Tables in MySQL but missing in PG: {sorted(missing_in_pg)}")
-    if extra_in_pg:
-        errors.append(f"Tables in PG but missing in MySQL: {sorted(extra_in_pg)}")
+    for f in sorted(sql_dir.glob("*.sql")):
+        for i, line in enumerate(f.read_text(encoding="utf-8").split("\n"), 1):
+            if pattern.search(line):
+                errors.append(f"{f.name}:{i}: identity column syntax is not supported by OpenGauss: {line.strip()[:60]}")
+    return errors
 
-    for table in sorted(set(mysql.keys()) & set(pg.keys())):
+
+def check_pg_like_dir(sql_dir: Path, label: str) -> list[str]:
+    """检查 PG 兼容方言 DDL（PostgreSQL / OpenGauss）与 MySQL 源的一致性。"""
+    mysql = parse_tables(MYSQL_DIR)
+    target = parse_tables(sql_dir)
+    errors: list[str] = []
+
+    missing = set(mysql.keys()) - set(target.keys())
+    extra = set(target.keys()) - set(mysql.keys())
+    if missing:
+        errors.append(f"Tables in MySQL but missing in {label}: {sorted(missing)}")
+    if extra:
+        errors.append(f"Tables in {label} but missing in MySQL: {sorted(extra)}")
+
+    for table in sorted(set(mysql.keys()) & set(target.keys())):
         mc = mysql[table]
-        pc = pg[table]
-        miss = mc - pc
-        extra = pc - mc
+        tc = target[table]
+        miss = mc - tc
+        extra_cols = tc - mc
         if miss:
-            errors.append(f"Table '{table}': columns missing in PG: {sorted(miss)}")
-        if extra:
-            errors.append(f"Table '{table}': extra columns in PG: {sorted(extra)}")
+            errors.append(f"Table '{table}': columns missing in {label}: {sorted(miss)}")
+        if extra_cols:
+            errors.append(f"Table '{table}': extra columns in {label}: {sorted(extra_cols)}")
 
     # B3 新增：索引一致性
     mysql_idx = parse_indexes_mysql(MYSQL_DIR)
-    pg_idx = parse_indexes_pg(PG_DIR)
-    for table in sorted(set(mysql_idx.keys()) | set(pg_idx.keys())):
+    target_idx = parse_indexes_pg(sql_dir)
+    for table in sorted(set(mysql_idx.keys()) | set(target_idx.keys())):
         # 生成器给每个索引加了表名前缀（PG 全局唯一），比对时按同样规则换算
         mi = {pg_index_name(table, name) for name in mysql_idx.get(table, set())}
-        pi = pg_idx.get(table, set())
-        miss = mi - pi
-        extra = pi - mi
+        ti = target_idx.get(table, set())
+        miss = mi - ti
+        extra_idx = ti - mi
         if miss:
-            errors.append(f"Table '{table}': indexes missing in PG: {sorted(miss)}")
-        if extra:
-            errors.append(f"Table '{table}': extra indexes in PG: {sorted(extra)}")
+            errors.append(f"Table '{table}': indexes missing in {label}: {sorted(miss)}")
+        if extra_idx:
+            errors.append(f"Table '{table}': extra indexes in {label}: {sorted(extra_idx)}")
 
-    # B3 新增：PG DDL 裸 KEY 检查
-    bare_key_errors = check_no_bare_key_pg(PG_DIR)
-    if bare_key_errors:
-        errors.extend(bare_key_errors)
-
+    # B3 新增：DDL 裸 KEY 检查
+    errors.extend(check_no_bare_key_pg(sql_dir))
     # 索引名全局唯一 + 语句终止符 + PG 语法解析（需 pglast）
-    errors.extend(check_pg_index_names_global(PG_DIR))
-    errors.extend(check_statement_terminators_pg(PG_DIR))
-    errors.extend(check_pg_syntax(PG_DIR))
+    errors.extend(check_pg_index_names_global(sql_dir))
+    errors.extend(check_statement_terminators_pg(sql_dir))
+    errors.extend(check_pg_syntax(sql_dir))
 
     # 列类型一致性
     mysql_cols = parse_columns_with_types(MYSQL_DIR)
-    pg_cols = parse_columns_with_types(PG_DIR)
-    for table in sorted(set(mysql_cols.keys()) & set(pg_cols.keys())):
+    target_cols = parse_columns_with_types(sql_dir)
+    for table in sorted(set(mysql_cols.keys()) & set(target_cols.keys())):
         mc = mysql_cols[table]
-        pc = pg_cols[table]
-        for col in sorted(set(mc.keys()) & set(pc.keys())):
+        tc = target_cols[table]
+        for col in sorted(set(mc.keys()) & set(tc.keys())):
             mt = mc[col]
-            pt = pc[col]
-            if mt != pt:
+            tt = tc[col]
+            if mt != tt:
                 # 允许一些已知的等价映射
                 equiv = {
                     ("bigint", "bigint"),
@@ -341,8 +354,17 @@ def main() -> None:
                     ("varchar", "text"),
                     ("text", "varchar"),
                 }
-                if (mt, pt) not in equiv:
-                    errors.append(f"Table '{table}' column '{col}': type mismatch MySQL={mt} vs PG={pt}")
+                if (mt, tt) not in equiv:
+                    errors.append(f"Table '{table}' column '{col}': type mismatch MySQL={mt} vs {label}={tt}")
+    return errors
+
+
+def main() -> None:
+    mysql = parse_tables(MYSQL_DIR)
+    errors: list[str] = []
+    errors.extend(check_pg_like_dir(PG_DIR, "PG"))
+    errors.extend(check_pg_like_dir(OPENGUAUSS_DIR, "OpenGauss"))
+    errors.extend(check_no_identity_opengauss(OPENGUAUSS_DIR))
 
     if errors:
         print("DDL consistency check FAILED:")
@@ -350,7 +372,7 @@ def main() -> None:
             print(f"  - {e}")
         sys.exit(1)
     else:
-        print(f"OK. {len(mysql)} tables consistent between MySQL and PG.")
+        print(f"OK. {len(mysql)} tables consistent between MySQL, PG and OpenGauss.")
 
 
 if __name__ == "__main__":

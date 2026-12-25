@@ -96,7 +96,7 @@ $env:RECRUIT_TEST_MYSQL_DSN = "recruit:recruit_dev_pw@tcp(127.0.0.1:13306)/?char
 - 微信小程序登录默认走 Mock；生产需 `auth.wechatMode=live`，并在 `tenant_wechat` 写入 `active` 的小程序凭据与 `RECRUIT_SECRET_KEY`。
 - `metrics.enabled` 默认关闭；容器配置已开启，生产需限制抓取来源。
 - `lifecycle.enabled` 默认关闭，确认数据库时区后按需开启。
-- MySQL / PostgreSQL / 达梦的生产连接串与会话时区必须固定 UTC，配置示例与运维校验见 `docs/db/deploy-timezone.md`。
+- MySQL / PostgreSQL / OpenGauss / 达梦的生产连接串与会话时区必须固定 UTC，配置示例与运维校验见 `docs/db/deploy-timezone.md`。
 - JWT 密钥、数据库口令不得写入仓库；生产使用配置中心或密钥管理。
 
 ## 文档

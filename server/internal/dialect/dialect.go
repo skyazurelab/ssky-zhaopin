@@ -91,8 +91,10 @@ func normalize(name string) string {
 	switch name {
 	case "", "mysql", "tidb", "oceanbase":
 		return "mysql"
-	case "pgsql", "postgres", "postgresql", "kingbase", "kingbasees", "opengauss", "gaussdb":
+	case "pgsql", "postgres", "postgresql", "kingbase", "kingbasees":
 		return "pgsql"
+	case "opengauss", "gaussdb":
+		return "opengauss"
 	case "sqlite", "sqlite3":
 		return "sqlite"
 	case "dm", "dameng":

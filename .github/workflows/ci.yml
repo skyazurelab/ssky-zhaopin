@@ -24,6 +24,10 @@ jobs:
         run: python tools/db/gen_ddl.py --target pgsql --out docs/db/ddl/pg
       - name: Verify PG DDL is up to date
         run: git diff --exit-code docs/db/ddl/pg
+      - name: Regenerate OpenGauss DDL
+        run: python tools/db/gen_ddl.py --target opengauss --out docs/db/ddl/opengauss
+      - name: Verify OpenGauss DDL is up to date
+        run: git diff --exit-code docs/db/ddl/opengauss
       - name: Regenerate DM DDL
         run: python tools/db/gen_ddl.py --target dm --out docs/db/ddl/dm
       - name: Verify DM DDL is up to date
@@ -163,5 +167,55 @@ jobs:
         with:
           go-version-file: server/go.mod
           cache: true
+      - name: Run tests
+        run: go test ./...
+
+  test-opengauss:
+    name: Test (OpenGauss)
+    runs-on: ubuntu-latest
+    # OpenGauss 初始化（gs_initdb）约 15-30s，且单个实例内存占用较高、dbtest 按包重建 schema。
+    timeout-minutes: 45
+    services:
+      opengauss:
+        # 官方 6.0.0 镜像（PG 兼容模式，UTF-8）。初始用户 omm 禁止远程连接：
+        # GS_DB / GS_USERNAME 在初始化阶段创建测试库 recruit_test 与普通用户 recruit，
+        # 后续步骤再由 omm 本地连接给 recruit 提权并移交库属主。
+        image: enmotech/opengauss:6.0.0
+        env:
+          # 仅用于 CI 临时容器的测试密码（OpenGauss 要求大小写、数字、特殊字符且 >=8 位）。
+          GS_PASSWORD: OgProbe@2026
+          GS_DB: recruit_test
+          GS_USERNAME: recruit
+          GS_PORT: "5432"
+        ports:
+          - 5432:5432
+        options: >-
+          --privileged=true
+          --health-cmd="gosu omm env LD_LIBRARY_PATH=/usr/local/opengauss/lib PATH=/usr/local/opengauss/bin:/usr/bin:/bin gsql -d postgres -p 5432 -c 'SELECT 1'"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+          --health-start-period=30s
+    defaults:
+      run:
+        working-directory: server
+    env:
+      RECRUIT_TEST_DRIVER: opengauss
+      # libpq 关键字式，前缀 opengauss: 选择独立 OpenGauss 方言 / DDL。
+      RECRUIT_TEST_DSN: "opengauss:host=127.0.0.1 port=5432 user=recruit password=OgProbe@2026 dbname=recruit_test sslmode=disable timezone=UTC"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache: true
+      # OpenGauss 的 gsql 传入多个 -c 时只执行最后一个 -c，必须拆成多次独立调用，
+      # 否则 SYSADMIN / CREATEDB 授权会被跳过；set -e 保证任一调用失败即中止。
+      - name: Grant schema privileges
+        run: |
+          docker exec -u omm ${{ job.services.opengauss.id }} bash -lc 'set -e
+            gsql -d postgres -p 5432 -c "ALTER USER recruit SYSADMIN;"
+            gsql -d postgres -p 5432 -c "ALTER USER recruit CREATEDB;"
+            gsql -d postgres -p 5432 -c "ALTER DATABASE recruit_test OWNER TO recruit;"'
       - name: Run tests
         run: go test ./...

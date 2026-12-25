@@ -13,6 +13,7 @@ import (
 	"recruit/server/internal/bootstrap"
 	"recruit/server/internal/consts"
 	_ "recruit/server/internal/dbcfg/dmdriver"
+	_ "recruit/server/internal/dbcfg/opengaussdriver"
 	"recruit/server/internal/jobs"
 	"recruit/server/internal/middleware"
 	resp "recruit/server/internal/response"

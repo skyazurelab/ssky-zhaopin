@@ -1,6 +1,6 @@
 # 多库部署与运维：时间约定与会话时区（UTC）
 
-适用数据库：MySQL 8、PostgreSQL 16/18、达梦 DM8。配套决策见
+适用数据库：MySQL 8、PostgreSQL 16/18、OpenGauss 6.0、达梦 DM8。配套决策见
 `docs/exec/PLAN-MULTI-DB.md` §12.1、§13.1。
 
 ## 1. 时间约定
@@ -16,13 +16,14 @@
 
 ## 2. 应用连接配置
 
-生产配置可通过配置文件 `database.default.link` 或配置中心注入。三种驱动的推荐写法：
+生产配置可通过配置文件 `database.default.link` 或配置中心注入。各驱动的推荐写法：
 
 | 驱动 | `database.default.link` 示例 | 会话参数 | 说明 |
 | --- | --- | --- | --- |
 | MySQL | `mysql:user:password@tcp(db-host:3306)/recruit?charset=utf8mb4&parseTime=True&loc=UTC&time_zone=%27%2B00%3A00%27` | `loc=UTC` + `time_zone=+00:00` | 不要写 `timezone=UTC`：go-sql-driver 会把未知参数当作系统变量执行 `SET timezone`，MySQL 无此变量会报错 |
 | PostgreSQL | `pgsql:host=db-host port=5432 user=recruit password=*** dbname=recruit sslmode=require timezone=UTC` | `timezone=UTC` | 支持 libpq 关键字式，`dbcfg.NormalizeLink` 会转换为 gdb link；也可写 `pgsql:recruit:***@tcp(db-host:5432)/recruit?sslmode=require&timezone=UTC` |
 | 达梦 DM8 | `dm:RECRUIT:***@tcp(dm-host:5236)/RECRUIT?charset=utf8&timezone=UTC` | `timezone=UTC` | GoFrame dm 驱动将 `timezone=UTC` 转换为会话 timeZone 偏移 0 |
+| OpenGauss 6.0 | `opengauss:host=db-host port=5432 user=recruit password=*** dbname=recruit sslmode=disable timezone=UTC` | `timezone=UTC` | 前缀必须为 `opengauss:`（选择 OpenGauss 方言与 DDL）；复用 pgsql 驱动连接，初始化脚本创建普通用户并禁用初始用户 `omm` 远程连接 |
 
 仓库内已更新的配置：
 
@@ -63,7 +64,18 @@ SELECT now(), current_setting('TimeZone');    -- 会话时区 UTC
 - 使用 PgBouncer 等连接池时，确认客户端启动参数中的 `timezone=UTC` 能透传，或把数据库/
   角色默认时区设为 UTC；建议上线前用应用同一账号经连接池执行 `SHOW timezone` 复核。
 
-## 4. 达梦 DM8 运维配置
+## 4. OpenGauss 运维配置
+
+- 应用 DSN / `database.default.type` 使用 `opengauss`（`opengauss:` 前缀），不要沿用 `pgsql:`：
+  两者 DDL 与方言不同（OpenGauss 不支持 `GENERATED ... AS IDENTITY`、`TRUNCATE ... RESTART IDENTITY`
+  与 `DATE(expr)`，自增列使用 `bigserial` 并单独同步序列），`pgsql:` 前缀会选到 PG 方言。
+- `hack/migrate --dsn "opengauss:host=..." --seed` 使用 `docs/db/ddl/opengauss`，迁移结束后自动
+  同步 `bigserial` 序列；应用账号不要使用初始用户 `omm`（OpenGauss 禁止初始用户远程连接），
+  需另建普通用户并授予建表/建 schema 所需权限（测试环境 `recruit` 为 `SYSADMIN` 且为测试库属主）。
+- 会话时区同样要求 UTC：DSN 带 `timezone=UTC`，并建议 `ALTER DATABASE recruit SET timezone TO 'UTC'`
+  与 `ALTER ROLE recruit SET timezone TO 'UTC'`；用 `SHOW timezone` 与当前 UTC 时间复核。
+
+## 5. 达梦 DM8 运维配置
 
 - 应用连接串使用 `timezone=UTC`（见上表），GoFrame dm 驱动会按偏移 0 建立会话；
   `hack/migrate` 连接 DM 时同样使用 UTC。
@@ -76,7 +88,7 @@ SELECT now(), current_setting('TimeZone');    -- 会话时区 UTC
 - DM schema 需提前创建，DSN 库名段指向该 schema；DDL 变更使用
   `hack/migrate --driver dm --dsn ...`，迁移完成后会自动同步 identity 序列。
 
-## 5. 历史数据与上线注意
+## 6. 历史数据与上线注意
 
 - 本次约定只保证升级后的写入与查询统一 UTC；改造前在非 UTC 连接下写入的历史行
   **不会自动迁移**（见 PLAN §12.1 第 4 条）。上线前应抽样检查关键时间列（如
@@ -86,8 +98,8 @@ SELECT now(), current_setting('TimeZone');    -- 会话时区 UTC
 - 定时任务（`lifecycle`、配额、订阅扫描等）的 cron 触发时间仍按服务器本地时区解释；
   业务日期筛选应继续使用 CST 显式换算，不依赖进程或数据库会话时区。
 - 上线检查清单：
-  - [ ] 三种驱动的生产 link 均带对应时区参数（MySQL `loc=UTC` + `time_zone=+00:00`，PG/DM `timezone=UTC`）
-  - [ ] PG 用应用账号执行 `SHOW timezone` 为 `UTC`；MySQL 执行 `SELECT @@session.time_zone` 为 `+00:00`；DM 按 §4 核对
+  - [ ] 各驱动的生产 link 均带对应时区参数（MySQL `loc=UTC` + `time_zone=+00:00`，PG/OpenGauss/DM `timezone=UTC`）
+  - [ ] PG / OpenGauss 用应用账号执行 `SHOW timezone` 为 `UTC`；MySQL 执行 `SELECT @@session.time_zone` 为 `+00:00`；DM 按 §5 核对
   - [ ] 经实际连接池/网关复测会话时区
   - [ ] 登录时间、仪表盘「今日」与 CST 日期趋势在切换后验证正常
   - [ ] 历史非 UTC 数据已完成抽样检查/单独处理

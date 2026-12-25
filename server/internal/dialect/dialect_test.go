@@ -13,8 +13,8 @@ func TestGetByAlias(t *testing.T) {
 		"pgsql":      "pgsql",
 		"postgresql": "pgsql",
 		"kingbase":   "pgsql",
-		"opengauss":  "pgsql",
-		"gaussdb":    "pgsql",
+		"opengauss":  "opengauss",
+		"gaussdb":    "opengauss",
 		"sqlite3":    "sqlite",
 		"dm":         "dm",
 		"dameng":     "dm",
@@ -40,6 +40,7 @@ func TestForDSN(t *testing.T) {
 	cases := map[string]string{
 		"mysql:root:root@tcp(127.0.0.1:3306)/recruit": "mysql",
 		"pgsql:host=127.0.0.1 user=recruit":           "pgsql",
+		"opengauss:host=127.0.0.1 user=recruit":       "opengauss",
 		"sqlite::@file(./data/recruit.db)":            "sqlite",
 	}
 	for link, want := range cases {
@@ -114,5 +115,28 @@ func TestDialectFragments(t *testing.T) {
 	}
 	if got := dm.Quote("job"); got != `"job"` {
 		t.Fatalf("dm Quote = %q", got)
+	}
+
+	og, _ := Get("opengauss")
+	if got := og.Quote("job"); got != `"job"` {
+		t.Fatalf("opengauss Quote = %q", got)
+	}
+	if got := og.TruncateSQL("job"); got != `TRUNCATE TABLE "job" CASCADE` || strings.Contains(got, "RESTART IDENTITY") {
+		t.Fatalf("opengauss truncate = %q", got)
+	}
+	if got := og.DateOf(`"created_at"`); got != `TO_CHAR("created_at", 'YYYY-MM-DD')` {
+		t.Fatalf("opengauss DateOf = %q", got)
+	}
+	if got := og.DateOfOffset(`"created_at"`, 8); got != `TO_CHAR("created_at" + interval '8 hour', 'YYYY-MM-DD')` {
+		t.Fatalf("opengauss DateOfOffset = %q", got)
+	}
+	if got := og.Like("title"); got != "title ILIKE ?" {
+		t.Fatalf("opengauss like = %q", got)
+	}
+	if got := og.DateAddMinutes("scheduled_at", "120"); !strings.Contains(got, "interval '1 minute'") {
+		t.Fatalf("opengauss date add = %q", got)
+	}
+	if got := og.ShowTablesSQL(); !strings.Contains(got, "pg_tables") {
+		t.Fatalf("opengauss show tables = %q", got)
 	}
 }

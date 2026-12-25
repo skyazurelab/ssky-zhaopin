@@ -5,7 +5,8 @@ import (
 	"strings"
 )
 
-// pgsqlDialect 覆盖 PostgreSQL 14+ / KingbaseES / OpenGauss。
+// pgsqlDialect 覆盖 PostgreSQL 14+ / KingbaseES（PG 兼容模式）。
+// OpenGauss 的差异（IDENTITY / TRUNCATE RESTART IDENTITY / DATE()）见 opengauss.go。
 type pgsqlDialect struct{}
 
 func (pgsqlDialect) Name() string { return "pgsql" }

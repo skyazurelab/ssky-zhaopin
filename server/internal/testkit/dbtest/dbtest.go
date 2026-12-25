@@ -3,8 +3,12 @@
 // 默认行为：每个测试创建独立 sqlite 临时库。
 // 设置 RECRUIT_TEST_DRIVER=mysql 且提供 RECRUIT_TEST_DSN 后，按测试包创建独立 database，
 // 执行 docs/db/ddl 下的真实 MySQL DDL。
-// 设置 RECRUIT_TEST_DRIVER=pgsql（或 postgres / kingbase / opengauss）且提供 RECRUIT_TEST_DSN 后，
+// 设置 RECRUIT_TEST_DRIVER=pgsql（或 postgres / kingbase）且提供 RECRUIT_TEST_DSN 后，
 // 在同一 database 内按测试包创建独立 schema（search_path），执行 docs/db/ddl/pg 下的 PG DDL。
+// 设置 RECRUIT_TEST_DRIVER=opengauss（或 gaussdb）且提供 RECRUIT_TEST_DSN 后，
+// 按测试包创建独立 database（recruit_t_<hash>），执行 docs/db/ddl/opengauss 下的 OpenGauss DDL。
+// 注：OpenGauss 下 gdb 的表字段查询会按表名跨 schema 关联 information_schema.columns，
+// 多 schema 共享同名表时返回行数成倍增长且极慢，因此 OpenGauss 改用按测试包隔离 database。
 // 设置 RECRUIT_TEST_DRIVER=dm（或 dameng）且提供 RECRUIT_TEST_DSN 后，
 // 按测试包创建独立 schema，执行 docs/db/ddl/dm 下的 DM DDL。
 // RECRUIT_TEST_DSN 既可用 gdb 的 link 格式，也可用 libpq 关键字式，见 dbcfg.NormalizeLink。
@@ -31,6 +35,7 @@ import (
 
 	"recruit/server/internal/dbcfg"
 	_ "recruit/server/internal/dbcfg/dmdriver"
+	_ "recruit/server/internal/dbcfg/opengaussdriver"
 )
 
 const driverEnv = "RECRUIT_TEST_DRIVER"
@@ -41,15 +46,17 @@ var (
 	schemas   = map[string]bool{}
 )
 
-// DriverName 返回当前测试使用的方言名称，别名收敛为 sqlite / mysql / pgsql / dm。
+// DriverName 返回当前测试使用的方言名称，别名收敛为 sqlite / mysql / pgsql / opengauss / dm。
 func DriverName() string {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv(driverEnv))) {
 	case "", "sqlite", "sqlite3":
 		return "sqlite"
 	case "mysql", "tidb", "oceanbase":
 		return "mysql"
-	case "pgsql", "postgres", "postgresql", "kingbase", "kingbasees", "opengauss", "gaussdb":
+	case "pgsql", "postgres", "postgresql", "kingbase", "kingbasees":
 		return "pgsql"
+	case "opengauss", "gaussdb":
+		return "opengauss"
 	case "dm", "dameng":
 		return "dm"
 	default:
@@ -71,7 +78,7 @@ func driverError() error {
 		"dm", "dameng":
 		return nil
 	default:
-		return fmt.Errorf("%s=%q is not supported; use sqlite, mysql, pgsql or dm", driverEnv, raw)
+		return fmt.Errorf("%s=%q is not supported; use sqlite, mysql, pgsql, opengauss or dm", driverEnv, raw)
 	}
 }
 
@@ -145,6 +152,11 @@ func SyncIdentity(t *testing.T, db gdb.DB) {
 		if _, err := dbcfg.SyncIdentity(context.Background(), db); err != nil {
 			t.Fatalf("sync identity sequences: %v", err)
 		}
+	case "opengauss":
+		// OpenGauss 用 bigserial 序列实现自增（未启用 identity），按 nextval 默认值识别。
+		if _, err := dbcfg.SyncOpenGaussIdentity(context.Background(), db); err != nil {
+			t.Fatalf("sync opengauss sequences: %v", err)
+		}
 	case "dm":
 		// DM 用序列默认值实现自增（显式写 id 时不会推进序列），播种后需重建序列。
 		// 共享实现与 hack/migrate 的 DM 序列同步共用。
@@ -164,7 +176,7 @@ func RenameTable(t *testing.T, db gdb.DB, from, to string) {
 	switch driver {
 	case "mysql":
 		stmt = fmt.Sprintf("RENAME TABLE %s TO %s", quoteIdent(from, driver), quoteIdent(to, driver))
-	case "pgsql":
+	case "pgsql", "opengauss":
 		stmt = fmt.Sprintf("ALTER TABLE %s RENAME TO %s", quoteIdent(from, driver), quoteIdent(to, driver))
 	case "dm":
 		stmt = fmt.Sprintf("ALTER TABLE %s RENAME TO %s", quoteIdent(from, driver), quoteIdent(to, driver))
@@ -241,31 +253,53 @@ func provision(t *testing.T, link, schema, callerDir, driver string) {
 	}
 	defer admin.Close(ctx)
 
-	q := quoteIdent(schema, driver)
-	if driver == "dm" {
-		// DM 的 schema 必须用未加引号的大写标识符：DM 驱动连接时会按大写折叠
-		// 未加引号的 schema 名（RECRUIT_T_XXX）；若这里创建的是带引号小写的
-		// "recruit_t_xxx"，驱动折叠后找不到该模式。表/列仍是带引号小写。
-		q = schema
-	}
-	dropSQL := "DROP SCHEMA IF EXISTS " + q
-	if driver == "pgsql" || driver == "dm" {
-		// 上一次运行残留的表/序列随 schema 一起删除，避免受依赖顺序影响。
-		dropSQL += " CASCADE"
-	}
-	if _, err := admin.Exec(ctx, dropSQL); err != nil {
-		t.Fatalf("drop schema %s: %v", schema, err)
-	}
-	createSQL := "CREATE SCHEMA " + q
-	if driver == "dm" {
-		user, err := admin.GetValue(ctx, "SELECT USER FROM DUAL")
-		if err != nil {
-			t.Fatalf("resolve dm user: %v", err)
+	if driver == "opengauss" {
+		// OpenGauss 的隔离单位是 database + schema（见包注释）：每次重建 recruit_t_<hash> 库，
+		// 库内只建一个同名 schema，避免 gdb 元数据查询受其它测试包同名表拖累。
+		// 新库的 public schema 属主仍是 omm，重新建库无法直接建表，故使用自有 schema。
+		q := schema
+		if _, err := admin.Exec(ctx, "DROP DATABASE IF EXISTS "+q); err != nil {
+			t.Fatalf("drop database %s: %v", schema, err)
 		}
-		createSQL += " AUTHORIZATION " + quoteIdent(user.String(), driver)
-	}
-	if _, err := admin.Exec(ctx, createSQL); err != nil {
-		t.Fatalf("create schema %s: %v", schema, err)
+		if _, err := admin.Exec(ctx, "CREATE DATABASE "+q); err != nil {
+			t.Fatalf("create database %s: %v", schema, err)
+		}
+		target, err := gdb.New(configNode(driver, link, schema))
+		if err != nil {
+			t.Fatalf("connect database %s: %v", schema, err)
+		}
+		if _, err := target.Exec(ctx, "CREATE SCHEMA "+quoteIdent(schema, driver)); err != nil {
+			_ = target.Close(ctx)
+			t.Fatalf("create schema %s: %v", schema, err)
+		}
+		_ = target.Close(ctx)
+	} else {
+		q := quoteIdent(schema, driver)
+		if driver == "dm" {
+			// DM 的 schema 必须用未加引号的大写标识符：DM 驱动连接时会按大写折叠
+			// 未加引号的 schema 名（RECRUIT_T_XXX）；若这里创建的是带引号小写的
+			// "recruit_t_xxx"，驱动折叠后找不到该模式。表/列仍是带引号小写。
+			q = schema
+		}
+		dropSQL := "DROP SCHEMA IF EXISTS " + q
+		if driver == "pgsql" || driver == "dm" {
+			// 上一次运行残留的表/序列随 schema 一起删除，避免受依赖顺序影响。
+			dropSQL += " CASCADE"
+		}
+		if _, err := admin.Exec(ctx, dropSQL); err != nil {
+			t.Fatalf("drop schema %s: %v", schema, err)
+		}
+		createSQL := "CREATE SCHEMA " + q
+		if driver == "dm" {
+			user, err := admin.GetValue(ctx, "SELECT USER FROM DUAL")
+			if err != nil {
+				t.Fatalf("resolve dm user: %v", err)
+			}
+			createSQL += " AUTHORIZATION " + quoteIdent(user.String(), driver)
+		}
+		if _, err := admin.Exec(ctx, createSQL); err != nil {
+			t.Fatalf("create schema %s: %v", schema, err)
+		}
 	}
 
 	db, err := gdb.New(configNode(driver, link, schema))
@@ -369,6 +403,12 @@ func truncateAll(t *testing.T, db gdb.DB) {
 			t.Fatalf("reset dm sequences: %v", err)
 		}
 	}
+	if driver == "opengauss" {
+		// OpenGauss 的 TRUNCATE 不支持 RESTART IDENTITY，需单独复位 bigserial 序列。
+		if err := dbcfg.ResetOpenGaussSequences(ctx, db); err != nil {
+			t.Fatalf("reset opengauss sequences: %v", err)
+		}
+	}
 }
 
 func schemaName(dir string) string {
@@ -377,11 +417,14 @@ func schemaName(dir string) string {
 }
 
 // ddlSubdir 返回各驱动对应的 DDL 目录（相对 docs/db）。
-// PostgreSQL 目录名是 pg（与 gen_ddl.py / hack/migrate 保持一致）。
+// PostgreSQL 目录名是 pg（与 gen_ddl.py / hack/migrate 保持一致）；
+// OpenGauss 目录名是 opengauss；达梦目录名是 dm。
 func ddlSubdir(driver string) string {
 	switch driver {
 	case "pgsql":
 		return filepath.Join("ddl", "pg")
+	case "opengauss":
+		return filepath.Join("ddl", "opengauss")
 	case "dm":
 		return filepath.Join("ddl", "dm")
 	default:
@@ -411,6 +454,7 @@ func findDDLDir(start string, driver string) (string, error) {
 // MySQL 的隔离单位是 database，直接换 link 里的 dbname；
 // PostgreSQL 的隔离单位是 schema，保持 DSN 指定的 database，用 search_path
 // （ConfigNode.Namespace）指向按测试包生成的 schema；
+// OpenGauss 的隔离单位是 database，把 link 的库名换成按测试包生成的库名；
 // DM 的隔离单位也是 schema，把 link 的 name 换成不带引号的 schema 名
 // （驱动会把它折叠成大写，与 provision 创建的 RECRUIT_T_XXX 模式一致）。
 func configNode(driver, link, schema string) gdb.ConfigNode {
@@ -421,6 +465,11 @@ func configNode(driver, link, schema string) gdb.ConfigNode {
 	switch driver {
 	case "pgsql":
 		node.Namespace = schema
+	case "opengauss":
+		if schema != "" {
+			node.Link = withDatabase(link, schema)
+			node.Namespace = schema
+		}
 	case "dm":
 		if schema != "" {
 			node.Link = withDatabase(link, schema)
@@ -478,7 +527,7 @@ func showTablesSQL(driver string) string {
 	switch driver {
 	case "mysql":
 		return "SHOW TABLES"
-	case "pgsql":
+	case "pgsql", "opengauss":
 		return "SELECT tablename FROM pg_tables WHERE schemaname = current_schema() ORDER BY tablename"
 	case "dm":
 		return "SELECT table_name FROM all_tables WHERE owner = SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AND table_name NOT LIKE '##%' ORDER BY table_name"
@@ -500,6 +549,8 @@ func truncateSQL(driver, quotedTable string) string {
 		return "TRUNCATE TABLE " + quotedTable
 	case "pgsql":
 		return "TRUNCATE TABLE " + quotedTable + " RESTART IDENTITY CASCADE"
+	case "opengauss":
+		return "TRUNCATE TABLE " + quotedTable + " CASCADE"
 	case "dm":
 		return "TRUNCATE TABLE " + quotedTable
 	default:
