@@ -267,13 +267,16 @@ func buildPlan(ddlDir, seedDir, driver string) ([]migration, error) {
 }
 
 // adaptSeedStatement 把 docs/db/seed 下的种子 SQL 适配到目标方言。
-// 种子文件按 MySQL 写法使用反引号标识符，DM 只接受双引号；其他方言原样返回，
-// 不改变 mysql / sqlite / pgsql 的既有行为。
+// 种子文件按 MySQL 写法使用反引号标识符；MySQL 与 SQLite 接受反引号，保留原样，
+// PostgreSQL / Kingbase / OpenGauss / DM 等其余方言用双引号标识符，
+// 因此把反引号替换为双引号。
 func adaptSeedStatement(driver, statement string) string {
-	if normalizeDriver(driver) != "dm" {
+	switch normalizeDriver(driver) {
+	case "mysql", "sqlite":
 		return statement
+	default:
+		return strings.ReplaceAll(statement, "`", `"`)
 	}
-	return strings.ReplaceAll(statement, "`", `"`)
 }
 
 func loadMigration(file, version string) (migration, error) {

@@ -325,11 +325,13 @@ func TestDDLSubdir(t *testing.T) {
 
 func TestAdaptSeedStatement(t *testing.T) {
 	stmt := "INSERT INTO `region` (`code`,`name`) VALUES ('110000','北京市')"
-	wantDM := `INSERT INTO "region" ("code","name") VALUES ('110000','北京市')`
-	if got := adaptSeedStatement("dm", stmt); got != wantDM {
-		t.Fatalf("adaptSeedStatement(dm) = %q, want %q", got, wantDM)
+	wantQuoted := `INSERT INTO "region" ("code","name") VALUES ('110000','北京市')`
+	for _, driver := range []string{"dm", "pgsql", "kingbase", "opengauss"} {
+		if got := adaptSeedStatement(driver, stmt); got != wantQuoted {
+			t.Fatalf("adaptSeedStatement(%s) = %q, want %q", driver, got, wantQuoted)
+		}
 	}
-	for _, driver := range []string{"mysql", "sqlite", "pgsql"} {
+	for _, driver := range []string{"mysql", "sqlite"} {
 		if got := adaptSeedStatement(driver, stmt); got != stmt {
 			t.Fatalf("adaptSeedStatement(%s) = %q, want unchanged", driver, got)
 		}
