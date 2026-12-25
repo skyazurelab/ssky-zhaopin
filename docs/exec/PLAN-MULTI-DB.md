@@ -1167,6 +1167,28 @@ DBA 人工执行的事项。本轮在不接触生产环境、不修改任何数�
 - `docs/db/deploy-timezone.md` §5 同步更新 CI 镜像与 license 到期日。切换结果以本 PR CI 的
   `Test (Dameng DM8)`（含 `Preflight check` 的 `dm_license` 剩余天数）与全量测试为准。
 
+## 20. 本机开发/测试 DSN 模板对齐（2026-12-25）
+
+- 排查仓库内非 Go 文件的数据库连接串时发现，`README.md`、`.env.example`、
+  `docs/exec/ACCEPTANCE-M15.md` 的 MySQL 本机测试/开发示例已落后于 `internal/testkit/dbtest`：
+  - 测试环境变量仍写 `RECRUIT_TEST_MYSQL_DSN`，而 `dbtest` 实际读取 `RECRUIT_TEST_DSN`
+    （`RECRUIT_TEST_DRIVER=mysql` 时缺少 `RECRUIT_TEST_DSN` 会直接失败）；
+  - 测试 DSN 库名为空，不满足 `assertTestDatabase` 的 `_test` 结尾校验，且缺少
+    `time_zone=%27%2B00%3A00%27`（本地 MySQL 8.4 实测：缺该参数时 `TestSessionTimezoneUTC` 报
+    `mysql session time_zone = "SYSTEM", want +00:00`）。
+- 修正：
+  - `.env.example`：`RECRUIT_TEST_MYSQL_DSN` 改为 `RECRUIT_TEST_DSN`，示例改为
+    `mysql:root:...@tcp(127.0.0.1:13306)/recruit_test?...&time_zone=%27%2B00%3A00%27`（compose root
+    有建库/删库权限）；`RECRUIT_DEV_DSN` 补 `parseTime=True&loc=UTC&time_zone=%27%2B00%3A00%27`。
+  - `README.md`：本地开发 `-Dsn` 示例补 `time_zone`；MySQL 双驱动测试块改用 `RECRUIT_TEST_DSN`、
+    `_test` 库名与 `time_zone`；环境变量表同步改名并补充支持的驱动。
+  - `docs/exec/ACCEPTANCE-M15.md`：运行方式示例同步更新。
+  - `docs/db/deploy-timezone.md` §2 补充本机示例配置说明。
+- 本地验证（MySQL 8.4 临时容器）：旧示例环境变量报 `RECRUIT_TEST_DSN is required when
+  RECRUIT_TEST_DRIVER is set to mysql`；改用修正后的 `RECRUIT_TEST_DSN` + `time_zone` 后
+  `go test ./internal/testkit/dbtest -run TestSessionTimezoneUTC -count=1` 通过；去掉 `time_zone`
+  可复现 `SYSTEM` 失败。
+
 ---
 
 *Last updated: 2026-12-25*
