@@ -13,8 +13,10 @@ logger:
   stdout: true
 
 database:
+  # 生产 MySQL / PostgreSQL / DM 连接串与时区约定见 docs/db/deploy-timezone.md：
+  # MySQL 必须保留 loc=UTC 与 time_zone=+00:00，PG/DM 需带 timezone=UTC。
   default:
-    link: "mysql:recruit:recruit_dev_pw@tcp(mysql:3306)/recruit?charset=utf8mb4&parseTime=True&loc=UTC&timeout=5s&readTimeout=5s&writeTimeout=5s"
+    link: "mysql:recruit:recruit_dev_pw@tcp(mysql:3306)/recruit?charset=utf8mb4&parseTime=True&loc=UTC&time_zone=%27%2B00%3A00%27&timeout=5s&readTimeout=5s&writeTimeout=5s"
     debug: false
     maxIdle: 10
     maxOpen: 100

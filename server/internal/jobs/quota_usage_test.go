@@ -19,7 +19,8 @@ import (
 func quotaTestDB(t *testing.T) gdb.DB {
 	t.Helper()
 	db := dbtest.Open(t)
-	if dbtest.IsMySQL() {
+	// MySQL / PostgreSQL 由真实 DDL 建好表结构，只有 sqlite 需要这里补建。
+	if !dbtest.NeedsSchema() {
 		return db
 	}
 	ddls := []string{
@@ -115,6 +116,7 @@ func seedQuota(t *testing.T, db gdb.DB) {
 func TestCollectQuotaUsageRefreshesGauges(t *testing.T) {
 	db := quotaTestDB(t)
 	seedQuota(t, db)
+	dbtest.SyncIdentity(t, db)
 	tenantrepo.SetDBProvider(func() gdb.DB { return db })
 	t.Cleanup(func() { tenantrepo.SetDBProvider(nil) })
 	metrics.Reset()

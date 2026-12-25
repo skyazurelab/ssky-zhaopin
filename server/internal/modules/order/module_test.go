@@ -198,6 +198,7 @@ func newEnv(t *testing.T) *testEnv {
 	seedSchema(t, db)
 	seedFixtures(t, db)
 	testkit.SeedAdminPermission(t, db)
+	dbtest.SyncIdentity(t, db)
 
 	tenantrepo.SetDBProvider(func() gdb.DB { return db })
 	t.Cleanup(func() { tenantrepo.SetDBProvider(nil) })
@@ -877,7 +878,7 @@ func TestCreateOrderIdempotentAndCancel(t *testing.T) {
 	companyToken := e.token(1, "900", consts.ScopeCompany)
 
 	first := e.createOrder("tenant-a", companyToken, "idem-1", map[string]any{"type": "package", "package_id": 3})
-	second := e.createOrder("tenant-a", companyToken, "idem-1", map[string]any{"type": "package", "package_id": 3})
+	second := e.createOrder("tenant-a", companyToken, "IDEM-1", map[string]any{"type": "package", "package_id": 3})
 	if first.ID != second.ID || first.OrderNo != second.OrderNo {
 		t.Fatalf("idempotent create returned different orders: %+v %+v", first, second)
 	}
@@ -888,6 +889,11 @@ func TestCreateOrderIdempotentAndCancel(t *testing.T) {
 	res, env := e.doH(http.MethodPost, "/company/v1/orders", "tenant-a", companyToken, map[string]any{"type": "package", "package_id": 3}, nil)
 	if res.StatusCode != http.StatusUnprocessableEntity {
 		t.Fatalf("missing idempotency key should be 422, got %d msg=%s", res.StatusCode, env.Msg)
+	}
+	res, env = e.doH(http.MethodPost, "/company/v1/orders", "tenant-a", companyToken,
+		map[string]any{"type": "package", "package_id": 3}, map[string]string{"Idempotency-Key": strings.Repeat("k", 65)})
+	if res.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("overlong idempotency key should be 422, got %d msg=%s", res.StatusCode, env.Msg)
 	}
 
 	res, env = e.doH(http.MethodPost, fmt.Sprintf("/company/v1/orders/%d/pay", first.ID), "tenant-a", companyToken,
@@ -1086,7 +1092,7 @@ func TestRefundIsIdempotentAndTerminal(t *testing.T) {
 	}
 
 	res, env = e.doH(http.MethodPost, fmt.Sprintf("/admin/v1/orders/%d/refund", paid.ID), "tenant-a", adminToken,
-		map[string]any{"amount_cent": 9900, "reason": "重复购买"}, map[string]string{"Idempotency-Key": "refund-1"})
+		map[string]any{"amount_cent": 9900, "reason": "重复购买"}, map[string]string{"Idempotency-Key": "REFUND-1"})
 	if res.StatusCode != http.StatusOK || decodeData[orderAction](t, env).Status != "refunded" {
 		t.Fatalf("idempotent refund status=%d msg=%s", res.StatusCode, env.Msg)
 	}
@@ -1125,7 +1131,7 @@ func TestInvoiceMergeIssueAndReject(t *testing.T) {
 	if len(invoice.OrderIDs) != 2 || invoice.AmountCent != 19800 || invoice.Status != "pending" {
 		t.Fatalf("invoice = %+v", invoice)
 	}
-	res, env = e.doH(http.MethodPost, "/company/v1/invoices", "tenant-a", companyToken, body, map[string]string{"Idempotency-Key": "invoice-1"})
+	res, env = e.doH(http.MethodPost, "/company/v1/invoices", "tenant-a", companyToken, body, map[string]string{"Idempotency-Key": "INVOICE-1"})
 	if res.StatusCode != http.StatusCreated || decodeData[invoiceItem](t, env).ID != invoice.ID {
 		t.Fatalf("idempotent invoice status=%d msg=%s", res.StatusCode, env.Msg)
 	}

@@ -7,6 +7,7 @@ import (
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 
+	"recruit/server/internal/dialect"
 	tenantstore "recruit/server/internal/repository/tenant"
 )
 
@@ -27,7 +28,7 @@ func ListActiveExpiredTenants(ctx context.Context, now string, afterID int64, li
 		Fields("id", "code", "status", "expires_at", "grace_until", "deleted_at").
 		Where("status", "active").
 		WhereNotNull("expires_at").
-		Where("expires_at <= ?", now).
+		WhereLTE("expires_at", now).
 		WhereNull("deleted_at").
 		WhereGT("id", afterID).
 		OrderAsc("id").
@@ -39,11 +40,14 @@ func ListActiveExpiredTenants(ctx context.Context, now string, afterID int64, li
 // ListGraceExpiredTenants 返回宽限期已满（或宽限字段缺失但到期已超 15 天）的租户。
 func ListGraceExpiredTenants(ctx context.Context, now, graceCutoff string, afterID int64, limit int) ([]TenantLifecycleRow, error) {
 	rows := make([]TenantLifecycleRow, 0)
+	d := dialect.ForDB(tenantstore.DB())
+	graceUntil := d.Quote("grace_until")
+	expiresAt := d.Quote("expires_at")
 	err := tenantstore.ModelWithoutScope(ctx, "tenant").
 		Fields("id", "code", "status", "expires_at", "grace_until", "deleted_at").
 		Where("status", "grace").
 		WhereNull("deleted_at").
-		Where("(grace_until IS NOT NULL AND grace_until <= ?) OR (grace_until IS NULL AND expires_at IS NOT NULL AND expires_at <= ?)", now, graceCutoff).
+		Where("("+graceUntil+" IS NOT NULL AND "+graceUntil+" <= ?) OR ("+graceUntil+" IS NULL AND "+expiresAt+" IS NOT NULL AND "+expiresAt+" <= ?)", now, graceCutoff).
 		WhereGT("id", afterID).
 		OrderAsc("id").
 		Limit(limit).
@@ -57,9 +61,9 @@ func ListTenantsDeletedBefore(ctx context.Context, cutoff string, afterID int64,
 	err := tenantstore.ModelWithoutScope(ctx, "tenant").
 		Unscoped().
 		Fields("id", "code", "status", "expires_at", "grace_until", "deleted_at").
-		Where("status <> ?", "archived").
+		WhereNot("status", "archived").
 		WhereNotNull("deleted_at").
-		Where("deleted_at <= ?", cutoff).
+		WhereLTE("deleted_at", cutoff).
 		WhereGT("id", afterID).
 		OrderAsc("id").
 		Limit(limit).
@@ -76,6 +80,7 @@ func AdvanceTenantLifecycle(ctx context.Context, tenantID int64, from, to string
 		if graceUntil != nil {
 			data["grace_until"] = *graceUntil
 		}
+		injectUpdatedAt(data)
 		result, err := tx.Model("tenant").Ctx(ctx).Unscoped().
 			Data(data).
 			Where("id", tenantID).
@@ -166,8 +171,10 @@ func syncLatestSubscription(ctx context.Context, tx gdb.TX, tenantID int64, to s
 	if target == "" || target == row.Status {
 		return nil
 	}
+	data := g.Map{"status": target}
+	injectUpdatedAt(data)
 	_, err = tx.Model("tenant_subscription").Ctx(ctx).
-		Data(g.Map{"status": target}).
+		Data(data).
 		Where("id", row.ID).
 		Update()
 	return err

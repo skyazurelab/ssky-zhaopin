@@ -28,4 +28,10 @@ func (sqliteDialect) TruncateSQL(table string) string {
 	return "DELETE FROM " + sqliteDialect{}.Quote(table)
 }
 
+func (sqliteDialect) DateOf(column string) string { return "DATE(" + column + ")" }
+
+func (sqliteDialect) DateOfOffset(column string, offsetHours int) string {
+	return fmt.Sprintf("DATE(%s, '%+d hours')", column, offsetHours)
+}
+
 func init() { Register(sqliteDialect{}) }

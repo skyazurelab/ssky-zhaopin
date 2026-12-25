@@ -5,7 +5,7 @@
 | `../多租户SaaS招聘系统开发规划-GoFrame版-20261120.md` | 总体方案、里程碑、成本、决策记录、文档索引（§21） |
 | `api/` | OpenAPI 契约（唯一事实源）、设计规范、页面映射 |
 | `domain/` | 状态机与权限码 |
-| `db/` | 表结构、可执行 DDL、旧库映射 |
+| `db/` | 表结构、可执行 DDL、旧库映射；多库部署时区配置见 `db/deploy-timezone.md` |
 | `inventory/` | 旧平台路由与能力清单 |
 | `exec/` | 执行计划与验收报告：M1 `EXEC-PLAN.md` / `ACCEPTANCE.md`；M2~M17 各自的 `EXEC-PLAN-M*.md` / `TASKS-M*.csv` / `ACCEPTANCE-M*.md`；三端联合验证 `VERIFY-JOINT-*.md`；后台前端规划 `PLAN-ADMIN-WEB.md` |
 | `customer-confirmations.md` | 开工前需客户确认的 9 项 |

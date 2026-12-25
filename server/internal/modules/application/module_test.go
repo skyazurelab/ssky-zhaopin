@@ -447,7 +447,7 @@ func (e *testEnv) count(table, where string, args ...any) int {
 	e.t.Helper()
 	model := e.db.Model(table).Unscoped().Ctx(context.Background())
 	if where != "" {
-		model = model.Where(where, args...)
+		model = model.Where(dbtest.QuoteCondition(e.db, where), args...)
 	}
 	count, err := model.Count()
 	if err != nil {
@@ -520,7 +520,7 @@ func (e *testEnv) noticeRows(where string, args ...any) []noticeRow {
 	e.t.Helper()
 	model := e.db.Model("user_notice").Unscoped().Ctx(context.Background())
 	if where != "" {
-		model = model.Where(where, args...)
+		model = model.Where(dbtest.QuoteCondition(e.db, where), args...)
 	}
 	var rows []noticeRow
 	if err := model.Order("id ASC").Scan(&rows); err != nil {
@@ -651,8 +651,8 @@ func TestApplyCreateDuplicate409(t *testing.T) {
 		t.Fatal("job_apply_log rows != 1")
 	}
 
-	// 同 key 重放返回同一 id，且不新增记录。
-	response, body = env.createApplication("tenant-a", token, jobID, resumeID, key)
+	// 同 key 重放（大小写不敏感）返回同一 id，且不新增记录。
+	response, body = env.createApplication("tenant-a", token, jobID, resumeID, "IDEM-KEY-0001")
 	if response.StatusCode != http.StatusCreated {
 		t.Fatalf("replay status = %d, want 201, body=%+v", response.StatusCode, body)
 	}
@@ -1334,7 +1334,7 @@ func TestNotifyFailureDoesNotRollback(t *testing.T) {
 
 	// 通知表不可写：主业务必须仍然成功，且状态已提交。
 	if !dbtest.IsMySQL() {
-		if _, err := env.db.Exec(context.Background(), "DROP TABLE user_notice"); err != nil {
+		if _, err := env.db.Exec(context.Background(), "DROP TABLE "+dbtest.Quote(env.db, "user_notice")); err != nil {
 			t.Fatalf("drop user_notice: %v", err)
 		}
 	}

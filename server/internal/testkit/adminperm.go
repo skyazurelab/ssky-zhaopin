@@ -97,4 +97,6 @@ func SeedAdminPermission(t *testing.T, db gdb.DB) {
 			t.Fatalf("seed admin_user for tenant %d: %v", tenantID, err)
 		}
 	}
+	// 显式写入 id 后，PG 的 identity 序列仍从 1 开始，后台新增用户会撞主键。
+	dbtest.SyncIdentity(t, db)
 }

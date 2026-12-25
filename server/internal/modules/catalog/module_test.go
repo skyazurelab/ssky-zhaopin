@@ -81,6 +81,7 @@ func newEnv(t *testing.T) *testEnv {
 	seedCatalogFixtures(t, db)
 	// 后台权限中间件 fail closed，必须先预置 admin_user/admin_role。
 	testkit.SeedAdminPermission(t, db)
+	dbtest.SyncIdentity(t, db)
 
 	tenantrepo.SetDBProvider(func() gdb.DB { return db })
 	t.Cleanup(func() { tenantrepo.SetDBProvider(nil) })

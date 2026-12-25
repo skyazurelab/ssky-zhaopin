@@ -10,9 +10,9 @@ import (
 
 	"github.com/gogf/gf/v2/database/gdb"
 
+	"recruit/server/internal/dialect"
 	"recruit/server/internal/model"
 	tenantrepo "recruit/server/internal/repository/tenant"
-	"recruit/server/internal/dialect"
 	tenantctx "recruit/server/internal/tenant"
 )
 
@@ -42,13 +42,14 @@ func ListUsers(ctx context.Context, f UserFilter) ([]model.AdminUser, int, error
 		return m
 	}
 	if f.RoleID > 0 {
+		d := dialect.ForDB(tenantrepo.DB())
 		linked, err := userIDsForRole(ctx, f.RoleID)
 		if err != nil {
 			return nil, 0, err
 		}
 		if len(linked) > 0 {
 			placeholders, args := placeholdersFor(linked)
-			clause := "(role_id = ? OR id IN (" + placeholders + "))"
+			clause := "(" + d.Quote("role_id") + " = ? OR " + d.Quote("id") + " IN (" + placeholders + "))"
 			inner := query
 			query = func() *gdb.Model {
 				all := append([]any{f.RoleID}, args...)
@@ -92,9 +93,11 @@ func GetUser(ctx context.Context, id int64) (*model.AdminUser, error) {
 	return &row, nil
 }
 
-// UsernameExists 判断登录名是否已被占用。
+// UsernameExists 判断登录名是否已被占用（按小写比较，对齐 MySQL 不区分大小写语义）。
 func UsernameExists(ctx context.Context, username string, excludeID int64) (bool, error) {
-	m := tenantrepo.Model(ctx, "admin_user").Unscoped().Where("username", username)
+	d := dialect.ForDB(tenantrepo.DB())
+	m := tenantrepo.Model(ctx, "admin_user").Unscoped().
+		Where("LOWER("+d.Quote("username")+") = ?", strings.ToLower(strings.TrimSpace(username)))
 	if excludeID > 0 {
 		m = m.WhereNot("id", excludeID)
 	}
@@ -127,7 +130,7 @@ func RolesForUsers(ctx context.Context, ids []int64) (map[int64][]model.AdminRol
 		return result, nil
 	}
 	links, err := tenantrepo.Model(ctx, "admin_user_role").Unscoped().
-		Fields("admin_user_id, role_id").WhereIn("admin_user_id", ids).OrderAsc("id").All()
+		Fields("admin_user_id", "role_id").WhereIn("admin_user_id", ids).OrderAsc("id").All()
 	if err != nil && !missingTable(err) {
 		return nil, err
 	}
@@ -151,7 +154,7 @@ func RolesForUsers(ctx context.Context, ids []int64) (map[int64][]model.AdminRol
 	}
 	if len(needPrimary) > 0 {
 		rows, err := tenantrepo.Model(ctx, "admin_user").Unscoped().
-			Fields("id, role_id").WhereIn("id", needPrimary).All()
+			Fields("id", "role_id").WhereIn("id", needPrimary).All()
 		if err != nil && !isNotFound(err) {
 			return nil, err
 		}
@@ -284,7 +287,8 @@ func UpdateRole(ctx context.Context, id int64, data map[string]any) error {
 
 // RoleUserCount 统计仍绑定该角色的账号数（主角色 role_id 或关联表任一命中）。
 func RoleUserCount(ctx context.Context, roleID int64) (int, error) {
-	clause := "(role_id = ? OR id IN (SELECT admin_user_id FROM admin_user_role WHERE role_id = ?))"
+	d := dialect.ForDB(tenantrepo.DB())
+	clause := "(" + d.Quote("role_id") + " = ? OR " + d.Quote("id") + " IN (SELECT " + d.Quote("admin_user_id") + " FROM " + d.Quote("admin_user_role") + " WHERE " + d.Quote("role_id") + " = ?))"
 	count, err := tenantrepo.Model(ctx, "admin_user").Unscoped().Where(clause, roleID, roleID).Count()
 	if err != nil {
 		if missingTable(err) || missingColumn(err) {
@@ -316,7 +320,7 @@ func RoleUserCounts(ctx context.Context, roleIDs []int64) (map[int64]int, error)
 		return counts, nil
 	}
 	links, err := tenantrepo.Model(ctx, "admin_user_role").Unscoped().
-		Fields("admin_user_id, role_id").All()
+		Fields("admin_user_id", "role_id").All()
 	if err != nil && !missingTable(err) {
 		return nil, err
 	}
@@ -335,7 +339,7 @@ func RoleUserCounts(ctx context.Context, roleIDs []int64) (map[int64]int, error)
 		}
 	}
 	rows, err := tenantrepo.Model(ctx, "admin_user").Unscoped().
-		Fields("id, role_id").WhereIn("role_id", roleIDs).All()
+		Fields("id", "role_id").WhereIn("role_id", roleIDs).All()
 	if err != nil && !isNotFound(err) {
 		return nil, err
 	}
@@ -377,7 +381,8 @@ func ActiveSystemAdminCount(ctx context.Context) (int, error) {
 		return 0, nil
 	}
 	placeholders, args := placeholdersFor(ids)
-	clause := "(role_id IN (" + placeholders + ") OR id IN (SELECT admin_user_id FROM admin_user_role WHERE role_id IN (" + placeholders + ")))"
+	d := dialect.ForDB(tenantrepo.DB())
+	clause := "(" + d.Quote("role_id") + " IN (" + placeholders + ") OR " + d.Quote("id") + " IN (SELECT " + d.Quote("admin_user_id") + " FROM " + d.Quote("admin_user_role") + " WHERE " + d.Quote("role_id") + " IN (" + placeholders + ")))"
 	all := append(append([]any{}, args...), args...)
 	count, err := tenantrepo.Model(ctx, "admin_user").Unscoped().
 		Where("status", "active").Where(clause, all...).Count()

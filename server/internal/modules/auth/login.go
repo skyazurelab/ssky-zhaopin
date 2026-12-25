@@ -102,7 +102,7 @@ func (h *handler) apiLogin(r *ghttp.Request) {
 	}
 
 	h.throttle.Reset(ctx, "app", account)
-	if err = authrepo.UpdateUser(ctx, user.ID, g.Map{"last_login_at": time.Now(), "updated_at": time.Now()}); err != nil {
+	if err = authrepo.UpdateUser(ctx, user.ID, g.Map{"last_login_at": time.Now().UTC(), "updated_at": time.Now().UTC()}); err != nil {
 		g.Log().Warningf(ctx, "touch user login: %v", err)
 	}
 
@@ -264,7 +264,7 @@ func (h *handler) wechatLogin(r *ghttp.Request) {
 			if existing.WechatOpenID == "" {
 				if updateErr := authrepo.UpdateUser(ctx, existing.ID, g.Map{
 					"wechat_openid": openid,
-					"updated_at":    time.Now(),
+					"updated_at":    time.Now().UTC(),
 				}); updateErr != nil {
 					g.Log().Errorf(ctx, "bind wechat openid: %v", updateErr)
 					resp.Fail(r, consts.CodeInternal, "login failed")
@@ -299,7 +299,7 @@ func (h *handler) wechatLogin(r *ghttp.Request) {
 		failUnauthorized(r, "账号已停用")
 		return
 	}
-	_ = authrepo.UpdateUser(ctx, user.ID, g.Map{"last_login_at": time.Now(), "updated_at": time.Now()})
+	_ = authrepo.UpdateUser(ctx, user.ID, g.Map{"last_login_at": time.Now().UTC(), "updated_at": time.Now().UTC()})
 
 	ver, err := h.tokens.Version(ctx, consts.ScopeApp, user.ID)
 	if err != nil {
@@ -372,7 +372,7 @@ func (h *handler) resetPassword(r *ghttp.Request) {
 	}
 	if err = authrepo.UpdateUser(ctx, user.ID, g.Map{
 		"password_hash": hash,
-		"updated_at":    time.Now(),
+		"updated_at":    time.Now().UTC(),
 	}); err != nil {
 		g.Log().Errorf(ctx, "update password: %v", err)
 		resp.Fail(r, consts.CodeInternal, "reset password failed")

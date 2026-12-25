@@ -28,4 +28,10 @@ func (pgsqlDialect) TruncateSQL(table string) string {
 	return "TRUNCATE TABLE " + pgsqlDialect{}.Quote(table) + " RESTART IDENTITY CASCADE"
 }
 
+func (pgsqlDialect) DateOf(column string) string { return "DATE(" + column + ")" }
+
+func (pgsqlDialect) DateOfOffset(column string, offsetHours int) string {
+	return fmt.Sprintf("DATE(%s + interval '%d hour')", column, offsetHours)
+}
+
 func init() { Register(pgsqlDialect{}) }

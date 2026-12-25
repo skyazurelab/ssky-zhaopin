@@ -40,7 +40,7 @@ func (h *handler) listMine(r *ghttp.Request) {
 }
 
 func (h *handler) create(r *ghttp.Request) {
-	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	key := strings.ToLower(strings.TrimSpace(r.Header.Get("Idempotency-Key")))
 	if err := ValidateIdempotencyKey(key); err != nil {
 		r.SetError(err)
 		return

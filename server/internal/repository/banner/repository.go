@@ -63,11 +63,12 @@ func List(ctx context.Context, f Filter) ([]model.Banner, int, error) {
 
 // ListPublic 返回某个位置当前生效的素材，最多 20 条。
 func ListPublic(ctx context.Context, position string, clients []string, now string) ([]model.Banner, error) {
+	d := dialect.ForDB(tenantrepo.DB())
 	m := tenantrepo.Model(ctx, "banner").
 		Where("position", position).
 		Where("status", "enabled").
-		Where("(start_at IS NULL OR start_at <= ?)", now).
-		Where("(end_at IS NULL OR end_at >= ?)", now)
+		Where("("+d.Quote("start_at")+" IS NULL OR "+d.Quote("start_at")+" <= ?)", now).
+		Where("("+d.Quote("end_at")+" IS NULL OR "+d.Quote("end_at")+" >= ?)", now)
 	if len(clients) > 0 {
 		m = m.WhereIn("client", clients)
 	}
@@ -128,9 +129,10 @@ func filtered(ctx context.Context, f Filter) *gdb.Model {
 	}
 	if f.ActiveOnly {
 		now := time.Now().UTC().Format("2006-01-02 15:04:05")
+		d := dialect.ForDB(tenantrepo.DB())
 		m = m.Where("status", "enabled").
-			Where("(start_at IS NULL OR start_at <= ?)", now).
-			Where("(end_at IS NULL OR end_at >= ?)", now)
+			Where("("+d.Quote("start_at")+" IS NULL OR "+d.Quote("start_at")+" <= ?)", now).
+			Where("("+d.Quote("end_at")+" IS NULL OR "+d.Quote("end_at")+" >= ?)", now)
 	}
 	if f.Keyword != "" {
 		like := "%" + strings.TrimSpace(f.Keyword) + "%"

@@ -62,10 +62,10 @@ func ListTasks(ctx context.Context, f TaskFilter) ([]model.ModerationTask, int, 
 			m = m.Where("reviewer_id", f.ReviewerID)
 		}
 		if f.CreatedFrom != "" {
-			m = m.Where("created_at >= ?", f.CreatedFrom)
+			m = m.WhereGTE("created_at", f.CreatedFrom)
 		}
 		if f.CreatedTo != "" {
-			m = m.Where("created_at <= ?", f.CreatedTo)
+			m = m.WhereLTE("created_at", f.CreatedTo)
 		}
 		return m
 	}
@@ -79,7 +79,7 @@ func ListTasks(ctx context.Context, f TaskFilter) ([]model.ModerationTask, int, 
 	}
 	var rows []model.ModerationTask
 	err = query().
-		Order("CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END").
+		Order("CASE "+dialect.ForDB(tenantrepo.DB()).Quote("priority")+" WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END").
 		OrderAsc("created_at").OrderAsc("id").
 		Page(f.Page, f.PageSize).Scan(&rows)
 	if err != nil {
@@ -143,7 +143,7 @@ func AdminBriefs(ctx context.Context, ids []int64) (map[int64]Brief, error) {
 		return result, nil
 	}
 	rows, err := tenantrepo.Model(ctx, "admin_user").Unscoped().
-		Fields("id, name, phone").WhereIn("id", ids).All()
+		Fields("id", "name", "phone").WhereIn("id", ids).All()
 	if err != nil {
 		if isNotFound(err) {
 			return result, nil
@@ -229,10 +229,12 @@ func GetWord(ctx context.Context, id int64) (*model.SensitiveWord, error) {
 	return &row, nil
 }
 
-// FindWord 按 keyword 取敏感词，用于唯一性校验。
+// FindWord 按 keyword 取敏感词（大小写不敏感），用于唯一性校验。
 func FindWord(ctx context.Context, keyword string) (*model.SensitiveWord, error) {
 	var row model.SensitiveWord
-	err := tenantrepo.Model(ctx, "sensitive_word").Unscoped().Where("keyword", keyword).Scan(&row)
+	d := dialect.ForDB(tenantrepo.DB())
+	err := tenantrepo.Model(ctx, "sensitive_word").Unscoped().
+		Where("LOWER("+d.Quote("keyword")+") = ?", strings.ToLower(strings.TrimSpace(keyword))).Scan(&row)
 	if err != nil {
 		if isNotFound(err) {
 			return nil, nil

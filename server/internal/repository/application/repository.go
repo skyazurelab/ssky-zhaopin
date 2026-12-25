@@ -18,8 +18,8 @@ import (
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 
-	tenantrepo "recruit/server/internal/repository/tenant"
 	"recruit/server/internal/dialect"
+	tenantrepo "recruit/server/internal/repository/tenant"
 	tenantctx "recruit/server/internal/tenant"
 )
 
@@ -152,7 +152,7 @@ func GetStatusForCompany(ctx context.Context, id, companyID int64) (string, bool
 		Status string `orm:"status"`
 	}
 	err := scoped(ctx).
-		Fields("id, status").
+		Fields("id", "status").
 		Where("id", id).
 		Where("company_id", companyID).
 		Scan(&row)
@@ -194,7 +194,7 @@ func LatestStatusByJobUser(ctx context.Context, jobID, userID int64) (string, bo
 		Status string `orm:"status"`
 	}
 	err := scoped(ctx).
-		Fields("id, status").
+		Fields("id", "status").
 		Where("job_id", jobID).
 		Where("user_id", userID).
 		Order("created_at DESC, id DESC").
@@ -268,21 +268,21 @@ func ListForCompany(ctx context.Context, f CompanyFilter) ([]Record, int, error)
 		like := "%" + keyword + "%"
 		d := dialect.ForDB(tenantrepo.DB())
 		base = base.Where(
-			"user_id IN (SELECT user_id FROM resume WHERE tenant_id = ? AND ("+d.Like("name")+" OR "+d.Like("mobile")+"))",
+			d.Quote("user_id")+" IN (SELECT "+d.Quote("user_id")+" FROM "+d.Quote("resume")+" WHERE "+d.Quote("tenant_id")+" = ? AND ("+d.Like("name")+" OR "+d.Like("mobile")+"))",
 			tenantctx.ID(ctx), like, like,
 		)
 	}
 	if f.AppliedFrom != "" {
-		base = base.Where("created_at >= ?", f.AppliedFrom)
+		base = base.WhereGTE("created_at", f.AppliedFrom)
 	}
 	if f.AppliedTo != "" {
-		base = base.Where("created_at < ?", f.AppliedTo)
+		base = base.WhereLT("created_at", f.AppliedTo)
 	}
 	total, err := base.Count()
 	if err != nil {
 		return nil, 0, err
 	}
-	rows, err := base.Order(orderBy(f.SortField, f.SortDir)).Page(f.Page, f.PageSize).All()
+	rows, err := base.Order(orderBy(dialect.ForDB(tenantrepo.DB()), f.SortField, f.SortDir)).Page(f.Page, f.PageSize).All()
 	if err != nil {
 		return nil, 0, err
 	}
@@ -323,10 +323,11 @@ func ListForAdmin(ctx context.Context, f AdminFilter) ([]Record, int, error) {
 		like := "%" + keyword + "%"
 		tenantID := tenantctx.ID(ctx)
 		d := dialect.ForDB(tenantrepo.DB())
+		q := d.Quote
 		base = base.Where(
-			"(job_id IN (SELECT id FROM job WHERE tenant_id = ? AND "+d.Like("title")+") "+
-				"OR company_id IN (SELECT id FROM company WHERE tenant_id = ? AND ("+d.Like("name")+" OR "+d.Like("short_name")+")) "+
-				"OR user_id IN (SELECT id FROM user WHERE tenant_id = ? AND "+d.Like("nickname")+"))",
+			"("+q("job_id")+" IN (SELECT "+q("id")+" FROM "+q("job")+" WHERE "+q("tenant_id")+" = ? AND "+d.Like("title")+") "+
+				"OR "+q("company_id")+" IN (SELECT "+q("id")+" FROM "+q("company")+" WHERE "+q("tenant_id")+" = ? AND ("+d.Like("name")+" OR "+d.Like("short_name")+")) "+
+				"OR "+q("user_id")+" IN (SELECT "+q("id")+" FROM "+q("user")+" WHERE "+q("tenant_id")+" = ? AND "+d.Like("nickname")+"))",
 			tenantID, like, tenantID, like, like, tenantID, like,
 		)
 	}
@@ -349,16 +350,16 @@ func ListForAdmin(ctx context.Context, f AdminFilter) ([]Record, int, error) {
 	return records, total, nil
 }
 
-func orderBy(field, dir string) string {
+func orderBy(d dialect.Dialect, field, dir string) string {
 	direction := "DESC"
 	if strings.EqualFold(dir, "ASC") {
 		direction = "ASC"
 	}
 	switch field {
 	case "last_action_at":
-		return "last_action_at " + direction + ", id " + direction
+		return d.Quote("last_action_at") + " " + direction + ", " + d.Quote("id") + " " + direction
 	default:
-		return "created_at " + direction + ", id " + direction
+		return d.Quote("created_at") + " " + direction + ", " + d.Quote("id") + " " + direction
 	}
 }
 
@@ -368,8 +369,9 @@ func StatsForCompany(ctx context.Context, companyID int64) (map[string]int, erro
 		"submitted": 0, "viewed": 0, "communicating": 0,
 		"interviewing": 0, "offered": 0, "rejected": 0,
 	}
+	d := dialect.ForDB(tenantrepo.DB())
 	rows, err := scoped(ctx).
-		Fields("status, COUNT(*) AS total").
+		Fields("status", "COUNT(*) AS "+d.Quote("total")).
 		Where("company_id", companyID).
 		WhereIn("status", []string{"submitted", "viewed", "communicating", "interviewing", "offered", "rejected"}).
 		Group("status").
@@ -489,7 +491,7 @@ func loadJobs(ctx context.Context, ids []int64) (map[int64]jobBrief, error) {
 	}
 	var rows []jobBrief
 	if err := tenantrepo.Model(ctx, "job").Unscoped().
-		Fields("id, title, status").WhereIn("id", ids).Scan(&rows); err != nil {
+		Fields("id", "title", "status").WhereIn("id", ids).Scan(&rows); err != nil {
 		return nil, err
 	}
 	for _, row := range rows {
@@ -511,7 +513,7 @@ func loadCompanies(ctx context.Context, ids []int64) (map[int64]companyBrief, er
 	}
 	var rows []companyBrief
 	if err := tenantrepo.Model(ctx, "company").Unscoped().
-		Fields("id, name, short_name").WhereIn("id", ids).Scan(&rows); err != nil {
+		Fields("id", "name", "short_name").WhereIn("id", ids).Scan(&rows); err != nil {
 		return nil, err
 	}
 	for _, row := range rows {
@@ -539,7 +541,7 @@ func loadResumes(ctx context.Context, ids []int64) (map[int64]resumeBrief, error
 	}
 	var rows []resumeBrief
 	if err := tenantrepo.Model(ctx, "resume").Unscoped().
-		Fields("id, user_id, title, name, gender, birth_date, education_level, work_years, mobile").
+		Fields("id", "user_id", "title", "name", "gender", "birth_date", "education_level", "work_years", "mobile").
 		WhereIn("id", ids).Scan(&rows); err != nil {
 		return nil, err
 	}
@@ -562,7 +564,7 @@ func loadUsers(ctx context.Context, ids []int64) (map[int64]userBrief, error) {
 	}
 	var rows []userBrief
 	if err := tenantrepo.Model(ctx, "user").Unscoped().
-		Fields("id, nickname, avatar").WhereIn("id", ids).Scan(&rows); err != nil {
+		Fields("id", "nickname", "avatar").WhereIn("id", ids).Scan(&rows); err != nil {
 		return nil, err
 	}
 	for _, row := range rows {

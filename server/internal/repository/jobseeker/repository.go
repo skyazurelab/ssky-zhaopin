@@ -20,6 +20,10 @@ import (
 
 const timeLayout = "2006-01-02 15:04:05"
 
+// userTable 是账号表名。user 在 PostgreSQL 是保留字，所有拼接进 SQL 的引用
+// 都必须按方言加引号（MySQL `user`、PG "user"），否则 PG 直接语法错误。
+const userTable = "user"
+
 // Filter 是求职者列表查询条件。
 type Filter struct {
 	Keyword   string
@@ -73,36 +77,41 @@ func escapeLike(s string) string {
 // tenantID > 0 时在内层 WHERE 追加 tenant_id 过滤，使优化器能下推条件，
 // 避免跨租户全表 GROUP BY。
 func defaultResumeSQL(tenantID int64) string {
-	base := `(SELECT r.user_id, r.id AS resume_id, r.title AS resume_title,
-	r.education_level, r.work_years, r.job_status, r.expect_city_code,
-	r.status AS resume_status, r.updated_at AS resume_updated_at
-	FROM resume r
-	INNER JOIN (
-		SELECT user_id, MIN(id) AS min_id FROM resume
-		WHERE is_default = 1 AND status = 'active'`
+	d := dialect.ForDB(tenantrepo.DB())
+	q := d.Quote
+	base := "(SELECT " + q("r") + "." + q("user_id") + ", " + q("r") + "." + q("id") + " AS " + q("resume_id") + ", " +
+		q("r") + "." + q("title") + " AS " + q("resume_title") + ", " +
+		q("r") + "." + q("education_level") + ", " + q("r") + "." + q("work_years") + ", " +
+		q("r") + "." + q("job_status") + ", " + q("r") + "." + q("expect_city_code") + ", " +
+		q("r") + "." + q("status") + " AS " + q("resume_status") + ", " +
+		q("r") + "." + q("updated_at") + " AS " + q("resume_updated_at") +
+		" FROM " + q("resume") + " " + q("r") +
+		" INNER JOIN (SELECT " + q("user_id") + ", MIN(" + q("id") + ") AS " + q("min_id") +
+		" FROM " + q("resume") + " WHERE " + q("is_default") + " = 1 AND " + q("status") + " = 'active'"
 	if tenantID > 0 {
-		base += ` AND tenant_id = ` + strconv.FormatInt(tenantID, 10)
+		base += " AND " + q("tenant_id") + " = " + strconv.FormatInt(tenantID, 10)
 	}
-	base += `
-		GROUP BY user_id
-	) latest ON latest.min_id = r.id)`
+	base += " GROUP BY " + q("user_id") + ") " + q("latest") + " ON " + q("latest") + "." + q("min_id") + " = " + q("r") + "." + q("id") + ")"
 	return base
 }
 
 func applyFilters(m *gdb.Model, f Filter) *gdb.Model {
+	d := dialect.ForDB(tenantrepo.DB())
+	quoted := d.Quote(userTable)
 	if f.Keyword != "" {
 		keyword := "%" + escapeLike(f.Keyword) + "%"
-		d := dialect.ForDB(tenantrepo.DB())
-		m = m.Where("("+d.Like("user.mobile")+" OR "+d.Like("user.nickname")+" OR "+d.Like("user.email")+")", keyword, keyword, keyword)
+		m = m.Where("("+d.Like(quoted+".mobile")+" OR "+d.Like(quoted+".nickname")+" OR "+d.Like(quoted+".email")+")", keyword, keyword, keyword)
 	}
 	if f.Status != "" {
-		m = m.Where("user.status", f.Status)
+		// user 是 PG 保留字，显式限定并引用，避免依赖 gdb 自动加前缀。
+		m = m.Where(quoted+"."+d.Quote("status")+" = ?", f.Status)
 	}
 	if f.HasResume != nil {
+		resumeID := d.Quote("lr") + "." + d.Quote("resume_id")
 		if *f.HasResume {
-			m = m.WhereNotNull("lr.resume_id")
+			m = m.Where(resumeID + " IS NOT NULL")
 		} else {
-			m = m.WhereNull("lr.resume_id")
+			m = m.Where(resumeID + " IS NULL")
 		}
 	}
 	return m
@@ -110,21 +119,27 @@ func applyFilters(m *gdb.Model, f Filter) *gdb.Model {
 
 // baseQuery 返回带 SELECT 字段的查询（用于 Scan）。
 func baseQuery(ctx context.Context, f Filter) *gdb.Model {
-	m := tenantrepo.Model(ctx, "user").Unscoped().
-		LeftJoin(defaultResumeSQL(f.TenantID)+" lr", "lr.user_id = user.id").
+	d := dialect.ForDB(tenantrepo.DB())
+	m := tenantrepo.Model(ctx, userTable).Unscoped().
+		LeftJoin(defaultResumeSQL(f.TenantID)+" "+d.Quote("lr"), d.Quote("lr")+"."+d.Quote("user_id")+" = "+d.Quote(userTable)+"."+d.Quote("id")).
+		FieldsPrefix(userTable,
+			"id", "mobile", "nickname", "avatar", "gender",
+			"status", "email", "last_login_at", "created_at",
+		).
 		Fields(
-			"user.id", "user.mobile", "user.nickname", "user.avatar", "user.gender",
-			"user.status", "user.email", "user.last_login_at", "user.created_at",
-			"lr.resume_id", "lr.resume_title", "lr.education_level", "lr.work_years",
-			"lr.job_status", "lr.expect_city_code", "lr.resume_status", "lr.resume_updated_at",
+			d.Quote("lr")+"."+d.Quote("resume_id"), d.Quote("lr")+"."+d.Quote("resume_title"),
+			d.Quote("lr")+"."+d.Quote("education_level"), d.Quote("lr")+"."+d.Quote("work_years"),
+			d.Quote("lr")+"."+d.Quote("job_status"), d.Quote("lr")+"."+d.Quote("expect_city_code"),
+			d.Quote("lr")+"."+d.Quote("resume_status"), d.Quote("lr")+"."+d.Quote("resume_updated_at"),
 		)
 	return applyFilters(m, f)
 }
 
 // countQuery 返回不带 SELECT 字段的查询（用于 Count）。
 func countQuery(ctx context.Context, f Filter) *gdb.Model {
-	m := tenantrepo.Model(ctx, "user").Unscoped().
-		LeftJoin(defaultResumeSQL(f.TenantID)+" lr", "lr.user_id = user.id")
+	d := dialect.ForDB(tenantrepo.DB())
+	m := tenantrepo.Model(ctx, userTable).Unscoped().
+		LeftJoin(defaultResumeSQL(f.TenantID)+" "+d.Quote("lr"), d.Quote("lr")+"."+d.Quote("user_id")+" = "+d.Quote(userTable)+"."+d.Quote("id"))
 	return applyFilters(m, f)
 }
 
@@ -137,8 +152,9 @@ func List(ctx context.Context, f Filter) ([]Row, int, Counts, error) {
 
 	rows := make([]Row, 0)
 	if total > 0 {
+		d := dialect.ForDB(tenantrepo.DB())
 		if err = baseQuery(ctx, f).
-			OrderDesc("user.id").
+			OrderDesc(d.Quote(userTable)+"."+d.Quote("id")).
 			Page(f.Page, f.PageSize).
 			Scan(&rows); err != nil {
 			return nil, 0, Counts{}, err
@@ -156,9 +172,12 @@ func List(ctx context.Context, f Filter) ([]Row, int, Counts, error) {
 // 口径与列表筛选保持一致，顶部卡片不会出现 total 与 counts.total 打架。
 func counts(ctx context.Context, f Filter) (Counts, error) {
 	var out Counts
-	col := countQuery(ctx, f).Fields("COUNT(*) AS total",
-		"SUM(user.status = 'active') AS active",
-		"SUM(user.status = 'disabled') AS disabled")
+	// SUM(condition) 只有 MySQL 认；PG 的布尔值不能 SUM，统一用 CASE 表达式。
+	d := dialect.ForDB(tenantrepo.DB())
+	quoted := d.Quote(userTable)
+	col := countQuery(ctx, f).Fields("COUNT(*) AS "+d.Quote("total"),
+		"SUM(CASE WHEN "+quoted+"."+d.Quote("status")+" = 'active' THEN 1 ELSE 0 END) AS "+d.Quote("active"),
+		"SUM(CASE WHEN "+quoted+"."+d.Quote("status")+" = 'disabled' THEN 1 ELSE 0 END) AS "+d.Quote("disabled"))
 	one, err := col.One()
 	if err != nil {
 		return out, err
@@ -192,15 +211,20 @@ func counts(ctx context.Context, f Filter) (Counts, error) {
 // Get 返回单个求职者（账号 + 默认简历）。
 func Get(ctx context.Context, id int64) (*Row, error) {
 	var row Row
-	err := tenantrepo.Model(ctx, "user").Unscoped().
-		LeftJoin(defaultResumeSQL(0)+" lr", "lr.user_id = user.id").
-		Fields(
-			"user.id", "user.mobile", "user.nickname", "user.avatar", "user.gender",
-			"user.status", "user.email", "user.last_login_at", "user.created_at",
-			"lr.resume_id", "lr.resume_title", "lr.education_level", "lr.work_years",
-			"lr.job_status", "lr.expect_city_code", "lr.resume_status", "lr.resume_updated_at",
+	d := dialect.ForDB(tenantrepo.DB())
+	err := tenantrepo.Model(ctx, userTable).Unscoped().
+		LeftJoin(defaultResumeSQL(0)+" "+d.Quote("lr"), d.Quote("lr")+"."+d.Quote("user_id")+" = "+d.Quote(userTable)+"."+d.Quote("id")).
+		FieldsPrefix(userTable,
+			"id", "mobile", "nickname", "avatar", "gender",
+			"status", "email", "last_login_at", "created_at",
 		).
-		Where("user.id", id).
+		Fields(
+			d.Quote("lr")+"."+d.Quote("resume_id"), d.Quote("lr")+"."+d.Quote("resume_title"),
+			d.Quote("lr")+"."+d.Quote("education_level"), d.Quote("lr")+"."+d.Quote("work_years"),
+			d.Quote("lr")+"."+d.Quote("job_status"), d.Quote("lr")+"."+d.Quote("expect_city_code"),
+			d.Quote("lr")+"."+d.Quote("resume_status"), d.Quote("lr")+"."+d.Quote("resume_updated_at"),
+		).
+		Where(d.Quote(userTable)+"."+d.Quote("id")+" = ?", id).
 		Scan(&row)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

@@ -15,6 +15,7 @@ import (
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 
+	"recruit/server/internal/dialect"
 	"recruit/server/internal/metrics"
 	tenantrepo "recruit/server/internal/repository/tenant"
 	tenantctx "recruit/server/internal/tenant"
@@ -124,11 +125,14 @@ func Check(ctx context.Context, companyID int64, kind Kind) (Decision, error) {
 		return Decision{}, err
 	}
 	var row orderRow
+	d := dialect.ForDB(tenantrepo.DB())
+	fields := []any{"id", d.Quote(cols.Limit) + " AS " + d.Quote("limit_value"), d.Quote(cols.Used) + " AS " + d.Quote("used_value")}
+	endAt := d.Quote("end_at")
 	err = tenantrepo.Model(ctx, table).Unscoped().
-		Fields("id", cols.Limit+" AS limit_value", cols.Used+" AS used_value").
+		Fields(fields...).
 		Where("company_id", companyID).
 		Where("status", "active").
-		Where("(end_at IS NULL OR end_at > ?)", nowString()).
+		Where("("+endAt+" IS NULL OR "+endAt+" > ?)", nowString()).
 		OrderDesc("id").
 		Limit(1).
 		Scan(&row)
@@ -167,11 +171,14 @@ func consume(ctx context.Context, tx gdb.TX, companyID int64, kind Kind) (Decisi
 		update = update.TX(tx)
 	}
 	var row orderRow
+	d := dialect.ForDB(tenantrepo.DB())
+	fields := []any{"id", d.Quote(cols.Limit) + " AS " + d.Quote("limit_value"), d.Quote(cols.Used) + " AS " + d.Quote("used_value")}
+	endAt := d.Quote("end_at")
 	err = read.
-		Fields("id", cols.Limit+" AS limit_value", cols.Used+" AS used_value").
+		Fields(fields...).
 		Where("company_id", companyID).
 		Where("status", "active").
-		Where("(end_at IS NULL OR end_at > ?)", nowString()).
+		Where("("+endAt+" IS NULL OR "+endAt+" > ?)", nowString()).
 		OrderDesc("id").
 		Limit(1).
 		Scan(&row)
@@ -187,13 +194,15 @@ func consume(ctx context.Context, tx gdb.TX, companyID int64, kind Kind) (Decisi
 		observeUsage(ctx, kind, current)
 		return current, nil
 	}
-	limitCondition := cols.Used + " < " + cols.Limit
+	usedCol := d.Quote(cols.Used)
+	limitCol := d.Quote(cols.Limit)
+	limitCondition := usedCol + " < " + limitCol
 	if cols.ZeroUnlimited {
-		limitCondition = "(" + cols.Limit + " = 0 OR " + limitCondition + ")"
+		limitCondition = "(" + limitCol + " = 0 OR " + limitCondition + ")"
 	}
 	result, err := update.
 		Data(g.Map{
-			cols.Used:    gdb.Raw(cols.Used + " + 1"),
+			cols.Used:    gdb.Raw(usedCol + " + 1"),
 			"updated_at": nowString(),
 		}).
 		Where("id", row.ID).

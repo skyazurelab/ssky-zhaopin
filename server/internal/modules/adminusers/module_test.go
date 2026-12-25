@@ -71,6 +71,7 @@ func newEnv(t *testing.T) *testEnv {
 	db := dbtest.Open(t)
 	testkit.SeedAdminPermission(t, db)
 	seedFixtures(t, db)
+	dbtest.SyncIdentity(t, db)
 
 	tenantrepo.SetDBProvider(func() gdb.DB { return db })
 	t.Cleanup(func() { tenantrepo.SetDBProvider(nil) })

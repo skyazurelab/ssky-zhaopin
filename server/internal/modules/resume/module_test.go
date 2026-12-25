@@ -77,6 +77,7 @@ func newEnv(t *testing.T) *testEnv {
 	db := dbtest.Open(t)
 	seedSchema(t, db)
 	testkit.SeedAdminPermission(t, db)
+	dbtest.SyncIdentity(t, db)
 
 	tenantrepo.SetDBProvider(func() gdb.DB { return db })
 	t.Cleanup(func() { tenantrepo.SetDBProvider(nil) })
@@ -292,6 +293,7 @@ func seedSchema(t *testing.T, db gdb.DB) {
 			t.Fatalf("seed user: %v", err)
 		}
 	}
+	dbtest.SyncIdentity(t, db)
 }
 
 // ---------------------------------------------------------------------------
@@ -409,7 +411,7 @@ func (e *testEnv) count(table, where string, args ...any) int {
 	e.t.Helper()
 	model := e.db.Model(table).Unscoped().Ctx(context.Background())
 	if where != "" {
-		model = model.Where(where, args...)
+		model = model.Where(dbtest.QuoteCondition(e.db, where), args...)
 	}
 	count, err := model.Count()
 	if err != nil {
@@ -421,7 +423,7 @@ func (e *testEnv) count(table, where string, args ...any) int {
 func (e *testEnv) update(table string, data g.Map, where string, args ...any) {
 	e.t.Helper()
 	if _, err := e.db.Model(table).Unscoped().Ctx(context.Background()).
-		Data(data).Where(where, args...).Update(); err != nil {
+		Data(data).Where(dbtest.QuoteCondition(e.db, where), args...).Update(); err != nil {
 		e.t.Fatalf("update %s: %v", table, err)
 	}
 }

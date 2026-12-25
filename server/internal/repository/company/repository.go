@@ -17,11 +17,12 @@ import (
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 
+	"recruit/server/internal/biztime"
+	"recruit/server/internal/dialect"
 	"recruit/server/internal/metrics"
 	"recruit/server/internal/model"
 	regionrepo "recruit/server/internal/repository/region"
 	tenantrepo "recruit/server/internal/repository/tenant"
-	"recruit/server/internal/dialect"
 	tenantctx "recruit/server/internal/tenant"
 )
 
@@ -66,11 +67,13 @@ func jobHasDeletedAt(ctx context.Context) bool {
 }
 
 func publishedJobWhere(ctx context.Context, alias string) string {
-	column := alias + ".deleted_at"
+	d := dialect.ForDB(tenantrepo.DB())
+	prefix := d.Quote(alias) + "."
+	status := prefix + d.Quote("status")
 	if !jobHasDeletedAt(ctx) {
-		return alias + ".status = 'published'"
+		return status + " = 'published'"
 	}
-	return alias + ".status = 'published' AND " + column + " IS NULL"
+	return status + " = 'published' AND " + prefix + d.Quote("deleted_at") + " IS NULL"
 }
 
 // ---------------------------------------------------------------------------
@@ -134,8 +137,15 @@ func applyFilter(m *gdb.Model, ctx context.Context, f ListFilter) *gdb.Model {
 	if f.CityCode != "" {
 		m = m.Where("city_code", f.CityCode)
 	}
+	d := dialect.ForDB(tenantrepo.DB())
+	q := d.Quote
 	if f.Verified != nil {
-		sub := "SELECT 1 FROM company_auth ca WHERE ca.tenant_id = company.tenant_id AND ca.company_id = company.id AND ca.status = 'approved'"
+		companyID := q("company") + "." + q("id")
+		companyTenant := q("company") + "." + q("tenant_id")
+		sub := "SELECT 1 FROM " + q("company_auth") + " " + q("ca") +
+			" WHERE " + q("ca") + "." + q("tenant_id") + " = " + companyTenant +
+			" AND " + q("ca") + "." + q("company_id") + " = " + companyID +
+			" AND " + q("ca") + "." + q("status") + " = 'approved'"
 		if *f.Verified {
 			m = m.Where("EXISTS (" + sub + ")")
 		} else {
@@ -143,19 +153,28 @@ func applyFilter(m *gdb.Model, ctx context.Context, f ListFilter) *gdb.Model {
 		}
 	}
 	if f.HasJobs {
-		m = m.Where("EXISTS (SELECT 1 FROM job j WHERE j.tenant_id = company.tenant_id AND j.company_id = company.id AND " + publishedJobWhere(ctx, "j") + ")")
+		sub := "SELECT 1 FROM " + q("job") + " " + q("j") +
+			" WHERE " + q("j") + "." + q("tenant_id") + " = " + q("company") + "." + q("tenant_id") +
+			" AND " + q("j") + "." + q("company_id") + " = " + q("company") + "." + q("id") +
+			" AND " + publishedJobWhere(ctx, "j")
+		m = m.Where("EXISTS (" + sub + ")")
 	}
 	return m
 }
 
 // orderClause 把契约里的 "-field,field" 排序串映射为白名单 SQL。
 func orderClause(ctx context.Context, f ListFilter) string {
-	jobCount := "(SELECT COUNT(*) FROM job j WHERE j.tenant_id = company.tenant_id AND j.company_id = company.id AND " + publishedJobWhere(ctx, "j") + ")"
+	d := dialect.ForDB(tenantrepo.DB())
+	q := d.Quote
+	jobCount := "(SELECT COUNT(*) FROM " + q("job") + " " + q("j") +
+		" WHERE " + q("j") + "." + q("tenant_id") + " = " + q("company") + "." + q("tenant_id") +
+		" AND " + q("j") + "." + q("company_id") + " = " + q("company") + "." + q("id") +
+		" AND " + publishedJobWhere(ctx, "j") + ")"
 	columns := map[string]string{
-		"id":         "id",
-		"name":       "name",
-		"created_at": "created_at",
-		"status":     "status",
+		"id":         q("id"),
+		"name":       q("name"),
+		"created_at": q("created_at"),
+		"status":     q("status"),
 		"job_count":  jobCount,
 	}
 	if sort := strings.TrimSpace(f.Sort); sort != "" {
@@ -181,8 +200,11 @@ func orderClause(ctx context.Context, f ListFilter) string {
 		}
 	}
 	// 默认：认证企业优先，其次在招职位多的靠前，最后按 id 稳定排序。
-	verified := "CASE WHEN EXISTS (SELECT 1 FROM company_auth ca WHERE ca.tenant_id = company.tenant_id AND ca.company_id = company.id AND ca.status = 'approved') THEN 0 ELSE 1 END"
-	return verified + " ASC, " + jobCount + " DESC, id ASC"
+	verified := "CASE WHEN EXISTS (SELECT 1 FROM " + q("company_auth") + " " + q("ca") +
+		" WHERE " + q("ca") + "." + q("tenant_id") + " = " + q("company") + "." + q("tenant_id") +
+		" AND " + q("ca") + "." + q("company_id") + " = " + q("company") + "." + q("id") +
+		" AND " + q("ca") + "." + q("status") + " = 'approved') THEN 0 ELSE 1 END"
+	return verified + " ASC, " + jobCount + " DESC, " + q("id") + " ASC"
 }
 
 func escapeLike(value string) string {
@@ -376,9 +398,11 @@ func GetOwnerOfCompanyIDs(ctx context.Context, ids []int64) (map[int64]model.Com
 	return result, nil
 }
 
-// CountUsername 判断账号在本租户内是否已被占用。
+// CountUsername 判断账号在本租户内是否已被占用（大小写不敏感）。
 func CountUsername(ctx context.Context, username string) (int, error) {
-	return scopedModel(ctx, "company_user").Where("username", username).Count()
+	d := dialect.ForDB(tenantrepo.DB())
+	return scopedModel(ctx, "company_user").
+		Where("LOWER("+d.Quote("username")+") = ?", strings.ToLower(strings.TrimSpace(username))).Count()
 }
 
 // CountMobile 判断手机号在本租户内是否已被占用。
@@ -417,11 +441,13 @@ func memberSeatUsage(ctx context.Context, tx gdb.TX, companyID int64) (managed b
 		ID        int64 `orm:"id"`
 		PackageID int64 `orm:"package_id"`
 	}
+	d := dialect.ForDB(tenantrepo.DB())
+	endAt := d.Quote("end_at")
 	query := scopedModel(ctx, "company_package_order").TX(tx).
 		Fields("id", "package_id").
 		Where("company_id", companyID).
 		Where("status", "active").
-		Where("(end_at IS NULL OR end_at > ?)", NowString())
+		Where("("+endAt+" IS NULL OR "+endAt+" > ?)", NowString())
 	if mysqlDialect() {
 		query = query.LockUpdate()
 	}
@@ -601,8 +627,9 @@ func JobCounts(ctx context.Context, ids []int64) (map[int64]int, error) {
 		CompanyID int64 `orm:"company_id"`
 		Total     int   `orm:"total"`
 	}
+	d := dialect.ForDB(tenantrepo.DB())
 	err := scopedModel(ctx, "job").
-		Fields("company_id", "COUNT(*) AS total").
+		Fields("company_id", "COUNT(*) AS "+d.Quote("total")).
 		WhereIn("company_id", ids).
 		Where("status", "published").
 		Group("company_id").
@@ -627,10 +654,11 @@ func JobStatsByCompanyIDs(ctx context.Context, ids []int64) (map[int64]JobStats,
 		Status    string `orm:"status"`
 		Total     int    `orm:"total"`
 	}
+	d := dialect.ForDB(tenantrepo.DB())
 	err := scopedModel(ctx, "job").
-		Fields("company_id", "status", "COUNT(*) AS total").
+		Fields("company_id", "status", "COUNT(*) AS "+d.Quote("total")).
 		WhereIn("company_id", ids).
-		Group("company_id, status").
+		Group("company_id", "status").
 		Scan(&rows)
 	if err != nil {
 		return nil, err
@@ -662,10 +690,11 @@ func CompanyJobStats(ctx context.Context, companyID int64) (JobStats, error) {
 
 // ApplicationCounts 返回今日投递数与待处理投递数。
 func ApplicationCounts(ctx context.Context, companyID int64) (today, pending int, err error) {
-	todayStart := time.Now().In(time.FixedZone("CST", 8*3600)).Format("2006-01-02") + " 00:00:00"
+	// created_at 存 UTC，业务「今日」按 CST 自然日：把 CST 零点换算成 UTC 存储值再比较。
+	todayStart := biztime.DayStartUTC(time.Now()).Format(dbTimeLayout)
 	if today, err = scopedModel(ctx, "job_apply").
 		Where("company_id", companyID).
-		Where("created_at >= ?", todayStart).
+		WhereGTE("created_at", todayStart).
 		Count(); err != nil {
 		return 0, 0, err
 	}
@@ -689,8 +718,9 @@ func UnreadMessageCount(ctx context.Context, companyID int64) (int, error) {
 	var row struct {
 		Total int `orm:"total"`
 	}
+	d := dialect.ForDB(tenantrepo.DB())
 	err := scopedModel(ctx, "chat_conversation").
-		Fields("COALESCE(SUM(company_unread), 0) AS total").
+		Fields("COALESCE(SUM("+d.Quote("company_unread")+"), 0) AS "+d.Quote("total")).
 		Where("company_id", companyID).
 		Scan(&row)
 	if err != nil {
@@ -709,13 +739,15 @@ func UnreadMessageCount(ctx context.Context, companyID int64) (int, error) {
 // ActivePackage 读取企业当前有效套餐；无有效套餐返回 (nil, nil)。
 func ActivePackage(ctx context.Context, companyID int64) (*model.CompanyPackage, error) {
 	var row model.CompanyPackage
+	d := dialect.ForDB(tenantrepo.DB())
+	endAt := d.Quote("end_at")
 	err := scopedModel(ctx, "company_package_order").
-		Fields("id AS order_id", "package_id", "start_at", "end_at",
+		Fields(d.Quote("id")+" AS "+d.Quote("order_id"), "package_id", "start_at", "end_at",
 			"job_post_limit", "job_post_used", "job_refresh_limit", "job_refresh_used",
 			"resume_view_limit", "resume_view_used", "boost_limit", "boost_used").
 		Where("company_id", companyID).
 		Where("status", "active").
-		Where("(end_at IS NULL OR end_at > ?)", NowString()).
+		Where("("+endAt+" IS NULL OR "+endAt+" > ?)", NowString()).
 		OrderDesc("id").
 		Limit(1).
 		Scan(&row)

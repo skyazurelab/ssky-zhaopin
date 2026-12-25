@@ -15,9 +15,9 @@ import (
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 
+	"recruit/server/internal/dialect"
 	quotarepo "recruit/server/internal/repository/quota"
 	tenantrepo "recruit/server/internal/repository/tenant"
-	"recruit/server/internal/dialect"
 	tenantctx "recruit/server/internal/tenant"
 )
 
@@ -202,8 +202,9 @@ func ListByUser(ctx context.Context, userID int64, keyword string, page, pageSiz
 		return nil, 0, err
 	}
 	now := NowString()
+	d := dialect.ForDB(tenantrepo.DB())
 	rows, err := base.
-		Order("is_default DESC, CASE WHEN top_expire_at IS NOT NULL AND top_expire_at > '"+now+"' THEN 1 ELSE 0 END DESC, updated_at DESC").
+		Order(d.Quote("is_default")+" DESC, CASE WHEN "+d.Quote("top_expire_at")+" IS NOT NULL AND "+d.Quote("top_expire_at")+" > '"+now+"' THEN 1 ELSE 0 END DESC, "+d.Quote("updated_at")+" DESC").
 		Page(page, pageSize).
 		All()
 	if err != nil {
@@ -289,7 +290,8 @@ func ListTalents(ctx context.Context, f TalentFilter) ([]Resume, int, error) {
 		base = base.Where(d.Like("title")+" OR "+d.Like("name")+" OR "+d.Like("self_intro"), like, like, like)
 	}
 	if f.CityCode != "" {
-		base = base.Where("(current_city_code = ? OR expect_city_code = ?)", f.CityCode, f.CityCode)
+		d := dialect.ForDB(tenantrepo.DB())
+		base = base.Where("("+d.Quote("current_city_code")+" = ? OR "+d.Quote("expect_city_code")+" = ?)", f.CityCode, f.CityCode)
 	}
 	if f.EducationLevel != "" {
 		if rank, ok := educationRank[f.EducationLevel]; ok {
@@ -305,7 +307,7 @@ func ListTalents(ctx context.Context, f TalentFilter) ([]Resume, int, error) {
 		}
 	}
 	if f.WorkYearsMin > 0 {
-		base = base.Where("work_years >= ?", f.WorkYearsMin)
+		base = base.WhereGTE("work_years", f.WorkYearsMin)
 	}
 	if f.Gender != "" {
 		base = base.Where("gender", f.Gender)
@@ -340,19 +342,25 @@ func activeAccountOnly(ctx context.Context, m *gdb.Model) *gdb.Model {
 	if tenantID <= 0 {
 		return m
 	}
-	return m.Where("user_id NOT IN (SELECT id FROM `user` WHERE tenant_id = ? AND status <> ?)", tenantID, "active")
+	// user 在 PostgreSQL 是保留字，标识符引号必须按方言生成（MySQL `user`、PG "user"）。
+	d := dialect.ForDB(tenantrepo.DB())
+	q := d.Quote
+	return m.Where(q("user_id")+" NOT IN (SELECT "+q("id")+" FROM "+q("user")+" WHERE "+q("tenant_id")+" = ? AND "+q("status")+" <> ?)", tenantID, "active")
 }
 
 // talentOrderClause 把契约 sort 参数限制在白名单内，杜绝 SQL 注入。
 func talentOrderClause(sort, now string) string {
+	d := dialect.ForDB(tenantrepo.DB())
+	q := d.Quote
+	fallback := "CASE WHEN " + q("top_expire_at") + " IS NOT NULL AND " + q("top_expire_at") + " > '" + now + "' THEN 1 ELSE 0 END DESC, " + q("updated_at") + " DESC"
 	if strings.TrimSpace(sort) == "" {
-		return "CASE WHEN top_expire_at IS NOT NULL AND top_expire_at > '" + now + "' THEN 1 ELSE 0 END DESC, updated_at DESC"
+		return fallback
 	}
 	allowed := map[string]string{
-		"id":         "id",
-		"updated_at": "updated_at",
-		"work_years": "work_years",
-		"education_level": "CASE education_level " +
+		"id":         q("id"),
+		"updated_at": q("updated_at"),
+		"work_years": q("work_years"),
+		"education_level": "CASE " + q("education_level") + " " +
 			"WHEN 'doctor' THEN 5 WHEN 'master' THEN 4 WHEN 'bachelor' THEN 3 " +
 			"WHEN 'associate' THEN 2 WHEN 'high_school' THEN 1 ELSE 0 END",
 	}
@@ -375,7 +383,7 @@ func talentOrderClause(sort, now string) string {
 		parts = append(parts, column+" "+direction)
 	}
 	if len(parts) == 0 {
-		return "CASE WHEN top_expire_at IS NOT NULL AND top_expire_at > '" + now + "' THEN 1 ELSE 0 END DESC, updated_at DESC"
+		return fallback
 	}
 	return strings.Join(parts, ", ")
 }
@@ -443,7 +451,7 @@ func Create(ctx context.Context, data g.Map) (int64, error) {
 
 // Update 局部更新简历。
 func Update(ctx context.Context, id int64, data g.Map) (int64, error) {
-	return tenantrepo.Update(ctx, table, data, "id = ?", id)
+	return tenantrepo.Update(ctx, table, data, "id", id)
 }
 
 // ReplaceChildren 在事务内全删重建教育、工作、项目三张子表。
@@ -520,7 +528,7 @@ func HasActiveApplication(ctx context.Context, resumeID int64) (bool, error) {
 	record, err := tenantrepo.Model(ctx, "job_apply").
 		Fields("id").
 		Where("resume_id", resumeID).
-		Where("status NOT IN (?, ?)", "rejected", "withdrawn").
+		WhereNotIn("status", []string{"rejected", "withdrawn"}).
 		Limit(1).
 		One()
 	if err != nil {
@@ -658,5 +666,12 @@ func CreateAttachment(ctx context.Context, data g.Map) (int64, error) {
 
 // DeleteAttachment 删除指定简历下的附件，返回影响行数。
 func DeleteAttachment(ctx context.Context, resumeID, attachmentID int64) (int64, error) {
-	return tenantrepo.Delete(ctx, "resume_attachment", "id = ? AND resume_id = ?", attachmentID, resumeID)
+	result, err := tenantrepo.Model(ctx, "resume_attachment").Ctx(ctx).
+		Where("id", attachmentID).
+		Where("resume_id", resumeID).
+		Delete()
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	apimod "recruit/server/api/v1/moderation"
 	"recruit/server/internal/authn"
@@ -298,7 +299,7 @@ func (s *Service) ListWords(ctx context.Context, keyword, category, level, enabl
 func (s *Service) CreateWord(ctx context.Context, req apimod.SensitiveWordCreateRequest) (*apimod.SensitiveWord, error) {
 	keyword := ""
 	if req.Keyword != nil {
-		keyword = strings.TrimSpace(*req.Keyword)
+		keyword = normalizeKeyword(*req.Keyword)
 	}
 	category := ""
 	if req.Category != nil {
@@ -366,14 +367,14 @@ func (s *Service) UpdateWord(ctx context.Context, id int64, req apimod.Sensitive
 	data := map[string]any{}
 	var fields []apimod.FieldError
 	if req.Keyword != nil {
-		keyword := strings.TrimSpace(*req.Keyword)
+		keyword := normalizeKeyword(*req.Keyword)
 		fields = append(fields, validateKeyword(keyword)...)
 		if len(fields) == 0 && keyword != row.Keyword {
 			existing, err := repo.FindWord(ctx, keyword)
 			if err != nil {
 				return nil, resp.NewError(consts.CodeInternal, "敏感词查询失败")
 			}
-			if existing != nil {
+			if existing != nil && existing.ID != row.ID {
 				return nil, resp.NewError(consts.CodeConflict, "该敏感词已存在")
 			}
 			data["keyword"] = keyword
@@ -470,7 +471,7 @@ func (s *Service) ImportWords(ctx context.Context, req apimod.SensitiveWordImpor
 
 	if req.Text != nil {
 		for _, line := range strings.Split(*req.Text, "\n") {
-			line = strings.TrimSpace(line)
+			line = normalizeKeyword(line)
 			if line == "" {
 				continue
 			}
@@ -484,7 +485,7 @@ func (s *Service) ImportWords(ctx context.Context, req apimod.SensitiveWordImpor
 	for _, item := range req.Items {
 		keyword := ""
 		if item.Keyword != nil {
-			keyword = strings.TrimSpace(*item.Keyword)
+			keyword = normalizeKeyword(*item.Keyword)
 		}
 		category := defCategory
 		if item.Category != nil && strings.TrimSpace(*item.Category) != "" {
@@ -707,6 +708,11 @@ func adminID(ctx context.Context) (int64, error) {
 	return id, nil
 }
 
+// normalizeKeyword 统一敏感词的大小写与首尾空白，保证唯一约束与命中匹配跨库一致。
+func normalizeKeyword(keyword string) string {
+	return strings.ToLower(strings.TrimSpace(keyword))
+}
+
 func validateKeyword(keyword string) []apimod.FieldError {
 	if n := len([]rune(keyword)); n < 1 || n > 50 {
 		return []apimod.FieldError{{Field: "keyword", Code: "out_of_range", Message: "keyword 需在 1 到 50 字之间"}}
@@ -735,7 +741,7 @@ func locate(text, word []rune) []int {
 	for i := 0; i+len(word) <= len(text); i++ {
 		matched := true
 		for j := range word {
-			if text[i+j] != word[j] {
+			if unicode.ToLower(text[i+j]) != unicode.ToLower(word[j]) {
 				matched = false
 				break
 			}

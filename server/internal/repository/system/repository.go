@@ -10,6 +10,7 @@ import (
 
 	"github.com/gogf/gf/v2/database/gdb"
 
+	"recruit/server/internal/biztime"
 	"recruit/server/internal/dialect"
 	"recruit/server/internal/model"
 	tenantrepo "recruit/server/internal/repository/tenant"
@@ -115,10 +116,10 @@ func operationQuery(ctx context.Context, f OperationLogFilter) *gdb.Model {
 		m = m.Where("admin_id", f.OperatorID)
 	}
 	if f.CreatedFrom != "" {
-		m = m.Where("created_at >= ?", f.CreatedFrom+" 00:00:00")
+		m = m.WhereGTE("created_at", f.CreatedFrom+" 00:00:00")
 	}
 	if f.CreatedTo != "" {
-		m = m.Where("created_at <= ?", f.CreatedTo+" 23:59:59")
+		m = m.WhereLTE("created_at", f.CreatedTo+" 23:59:59")
 	}
 	return m
 }
@@ -134,10 +135,13 @@ func Count(ctx context.Context, table, where string, args ...any) (int, error) {
 
 // Trend 返回 since 之后按天聚合的计数。
 func Trend(ctx context.Context, table, since string) (map[string]int, error) {
+	d := dialect.ForDB(tenantrepo.DB())
+	// since 是 UTC 存储时间的下界；分桶按业务时区 CST 自然日，避免 UTC 日期错位。
+	dateExpr := d.DateOfOffset(d.Quote("created_at"), biztime.CSTOffsetHours)
 	rows, err := tenantrepo.Model(ctx, table).Unscoped().
-		Fields("DATE(created_at) AS d, COUNT(*) AS c").
-		Where("created_at >= ?", since).
-		Group("d").All()
+		Fields(dateExpr+" AS "+d.Quote("d"), "COUNT(*) AS "+d.Quote("c")).
+		WhereGTE("created_at", since).
+		Group(dateExpr).All()
 	if err != nil {
 		if isNotFound(err) {
 			return map[string]int{}, nil

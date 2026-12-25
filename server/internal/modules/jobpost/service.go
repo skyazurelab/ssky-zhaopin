@@ -647,6 +647,7 @@ func (s *Service) Refresh(ctx context.Context, id, companyID int64, idempotencyK
 		return nil, errNotFound()
 	}
 
+	idempotencyKey = strings.ToLower(strings.TrimSpace(idempotencyKey))
 	cacheKey := ""
 	if idempotencyKey != "" {
 		cacheKey = tenantctx.Key(ctx, fmt.Sprintf("jobpost:refresh:%d:%s", id, idempotencyKey))

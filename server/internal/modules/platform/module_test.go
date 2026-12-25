@@ -275,6 +275,7 @@ func newEnv(t *testing.T) *testEnv {
 	seedFixtures(t, db)
 	testkit.SeedAdminPermission(t, db)
 	seedPlatformAdmin(t, db)
+	dbtest.SyncIdentity(t, db)
 
 	tenantrepo.SetDBProvider(func() gdb.DB { return db })
 	t.Cleanup(func() { tenantrepo.SetDBProvider(nil) })

@@ -89,7 +89,7 @@ func dueModel(ctx context.Context, db gdb.DB, now string) *gdb.Model {
 	return db.Model(tableName).Unscoped().Ctx(ctx).
 		Where("status", statusActive).
 		WhereNotNull("end_at").
-		Where("end_at <= ?", now)
+		WhereLTE("end_at", now)
 }
 
 func countDue(ctx context.Context, db gdb.DB, now string) (int, error) {

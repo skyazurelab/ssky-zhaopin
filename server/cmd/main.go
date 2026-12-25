@@ -12,6 +12,7 @@ import (
 
 	"recruit/server/internal/bootstrap"
 	"recruit/server/internal/consts"
+	_ "recruit/server/internal/dbcfg/dmdriver"
 	"recruit/server/internal/jobs"
 	"recruit/server/internal/middleware"
 	resp "recruit/server/internal/response"

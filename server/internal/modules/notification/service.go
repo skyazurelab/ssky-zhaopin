@@ -813,7 +813,7 @@ func (s *Service) AdminTemplates(ctx context.Context, code, channel string, enab
 		})
 	}
 	records, err := repo.ListTemplates(ctx, repo.TemplateFilter{
-		Code:    strings.TrimSpace(code),
+		Code:    strings.ToLower(strings.TrimSpace(code)),
 		Channel: channel,
 		Enabled: enabled,
 	})
@@ -832,7 +832,8 @@ func (s *Service) SaveTemplate(ctx context.Context, code string, req notificatio
 	if err := requireAdmin(ctx); err != nil {
 		return nil, err
 	}
-	code = strings.TrimSpace(code)
+	// 模板 code 统一小写查询，避免 MySQL 不区分大小写而 PG/DM 精确比较导致行为分叉。
+	code = strings.ToLower(strings.TrimSpace(code))
 	if code == "" || utf8.RuneCountInString(code) > 60 {
 		return nil, errValidation([]notifications.FieldError{
 			fieldError("code", "invalid", "code 长度必须为 1-60 个字符"),

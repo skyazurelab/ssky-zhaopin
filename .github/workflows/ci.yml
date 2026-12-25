@@ -7,6 +7,30 @@ on:
     branches: [main]
 
 jobs:
+  check-ddl:
+    name: DDL consistency
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pglast
+        run: pip install pglast
+      - name: Test DDL tooling
+        run: python -m unittest discover -s tools/db -t tools/db -p "test_*.py" -v
+      # MySQL DDL 是唯一事实源：PG / DM DDL 必须与生成器输出完全一致
+      - name: Regenerate PG DDL
+        run: python tools/db/gen_ddl.py --target pgsql --out docs/db/ddl/pg
+      - name: Verify PG DDL is up to date
+        run: git diff --exit-code docs/db/ddl/pg
+      - name: Regenerate DM DDL
+        run: python tools/db/gen_ddl.py --target dm --out docs/db/ddl/dm
+      - name: Verify DM DDL is up to date
+        run: git diff --exit-code docs/db/ddl/dm
+      - name: Check DDL consistency and PG syntax
+        run: python tools/db/check_ddl_consistency.py
+
   test-sqlite:
     name: Test (SQLite)
     runs-on: ubuntu-latest
@@ -45,13 +69,67 @@ jobs:
         working-directory: server
     env:
       RECRUIT_TEST_DRIVER: mysql
-      RECRUIT_TEST_DSN: "mysql:recruit:recruit@tcp(127.0.0.1:3306)/recruit_test?charset=utf8mb4&parseTime=true"
+      RECRUIT_TEST_DSN: "mysql:recruit:recruit@tcp(127.0.0.1:3306)/recruit_test?charset=utf8mb4&parseTime=true&loc=UTC&time_zone=%27%2B00%3A00%27"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: server/go.mod
           cache: true
+      # dbtest 会为每个测试包 DROP/CREATE 独立 database，服务镜像只给 MYSQL_USER
+      # 授了 MYSQL_DATABASE 上的权限，这里补一次全局授权。
+      - name: Grant schema privileges
+        run: |
+          docker exec ${{ job.services.mysql.id }} mysql -uroot -proot \
+            -e "GRANT ALL PRIVILEGES ON *.* TO 'recruit'@'%'; FLUSH PRIVILEGES;"
+      - name: Run tests
+        run: go test ./...
+
+  test-dm:
+    name: Test (Dameng DM8)
+    runs-on: ubuntu-latest
+    # 达梦启动需要先 dminit（约 20-30s），且 dbtest 每个包都要重建 schema / 重置序列，测试明显慢于其它驱动。
+    timeout-minutes: 45
+    services:
+      dm:
+        # Docker Hub 公共镜像（固定 tag，amd64/arm64 多架构清单，由官方 dm8_20260427 安装包构建）。
+        # 旧镜像 loads/dm:v8.1.2.128_ent_x86_64_ctm_pack4 的内置默认 license 于 2027-01-04 过期，
+        # 此镜像实测 V$LICENSE.EXPIRED_DATE = 2027-04-14。
+        # 入口脚本按 dminit 环境变量初始化实例：CASE_SENSITIVE=1、PAGE_SIZE=8、
+        # CHARSET=0（GB18030，对应旧镜像 UNICODE_FLAG=0）；LENGTH_IN_CHAR 未暴露环境变量，
+        # 保持 dminit 默认 0，带引号小写标识符的 DDL 行为与旧镜像一致。
+        image: liuys36/dameng:8-slim
+        env:
+          # 仅用于 CI 临时容器的测试密码：镜像启动脚本用 SYSDBA_PWD 执行 dminit，
+          # 健康检查和 dbtest 的 DSN 使用同一个值。
+          SYSDBA_PWD: RecruitTest123
+          SYSAUDITOR_PWD: RecruitTest123
+          PAGE_SIZE: "8"
+          CASE_SENSITIVE: "1"
+          CHARSET: "0"
+        ports:
+          - 5236:5236
+        options: >-
+          --health-cmd="bash -c 'cd /opt/dmdbms/bin && echo SELECT 1 FROM DUAL | ./disql SYSDBA/$SYSDBA_PWD@127.0.0.1:5236'"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+          --health-start-period=60s
+    defaults:
+      run:
+        working-directory: server
+    env:
+      RECRUIT_TEST_DRIVER: dm
+      # gdb link 格式；库名段指向 SYSDBA schema，dbtest 会在此基础上按测试包
+      # 创建/删除 recruit_t_<hash> schema 并加载 docs/db/ddl/dm。
+      RECRUIT_TEST_DSN: "dm:SYSDBA:RecruitTest123@tcp(127.0.0.1:5236)/SYSDBA?charset=utf8&timezone=UTC"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache: true
+      # services 的 health-cmd 已通过 disql 执行 SELECT 1，GHA 会等到容器 healthy 再跑测试。
       - name: Run tests
         run: go test ./...
 
@@ -77,7 +155,8 @@ jobs:
         working-directory: server
     env:
       RECRUIT_TEST_DRIVER: pgsql
-      RECRUIT_TEST_DSN: "pgsql:host=127.0.0.1 port=5432 user=recruit password=recruit dbname=recruit_test sslmode=disable"
+      # libpq 关键字式：dbcfg.NormalizeLink 会转成 gdb 的 link 格式，两种写法都支持。
+      RECRUIT_TEST_DSN: "pgsql:host=127.0.0.1 port=5432 user=recruit password=recruit dbname=recruit_test sslmode=disable timezone=UTC"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

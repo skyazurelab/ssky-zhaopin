@@ -4,7 +4,7 @@
 --   2. totp_secret 为空表示未绑定，totp_enabled = 1 且密钥非空时登录必须校验；
 --   3. totp_last_step 记录最近一次通过的时间步，用条件更新拒绝同周期重放。
 
-ALTER TABLE admin_user
+ALTER TABLE "admin_user"
   ADD COLUMN totp_secret varchar(64) NOT NULL DEFAULT '' ,
-  ADD COLUMN totp_enabled smallint(1) NOT NULL DEFAULT 0 ,
+  ADD COLUMN totp_enabled smallint NOT NULL DEFAULT 0 ,
   ADD COLUMN totp_last_step bigint NOT NULL DEFAULT 0 ;

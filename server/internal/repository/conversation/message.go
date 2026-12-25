@@ -6,6 +6,7 @@ import (
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 
+	"recruit/server/internal/dialect"
 	tenantrepo "recruit/server/internal/repository/tenant"
 )
 
@@ -78,7 +79,7 @@ func ListMessages(ctx context.Context, conversationID, cursor int64, limit int) 
 	model := scoped(ctx, tableMessage).
 		Where("conversation_id", conversationID)
 	if cursor > 0 {
-		model = model.Where("id < ?", cursor)
+		model = model.WhereLT("id", cursor)
 	}
 	rows, err := model.Order("id DESC").Page(1, limit+1).All()
 	if err != nil {
@@ -152,10 +153,11 @@ func CreateMessage(ctx context.Context, in SendInput) (*Message, bool, error) {
 			"last_sender_type": in.SenderType,
 			"updated_at":       in.Now,
 		}
+		d := dialect.ForDB(tenantrepo.DB())
 		if in.IncrementCompanyUnread {
-			data["company_unread"] = gdb.Raw("company_unread + 1")
+			data["company_unread"] = gdb.Raw(d.Quote("company_unread") + " + 1")
 		} else {
-			data["user_unread"] = gdb.Raw("user_unread + 1")
+			data["user_unread"] = gdb.Raw(d.Quote("user_unread") + " + 1")
 		}
 		if in.SenderType == "company" && in.AssigneeID > 0 {
 			data["company_user_id"] = in.AssigneeID
@@ -196,9 +198,9 @@ func markRead(ctx context.Context, conversationID, through int64, peerType, unre
 			Data(g.Map{"read_at": now, "updated_at": now}).
 			Where("conversation_id", conversationID).
 			Where("sender_type", peerType).
-			Where("read_at IS NULL")
+			WhereNull("read_at")
 		if through > 0 {
-			update = update.Where("id <= ?", through)
+			update = update.WhereLTE("id", through)
 		}
 		if _, err := update.Update(); err != nil {
 			return err
@@ -207,7 +209,7 @@ func markRead(ctx context.Context, conversationID, through int64, peerType, unre
 		remaining, err := tenantrepo.Model(ctx, tableMessage).TX(tx).
 			Where("conversation_id", conversationID).
 			Where("sender_type", peerType).
-			Where("read_at IS NULL").
+			WhereNull("read_at").
 			Count()
 		if err != nil {
 			return err
@@ -296,7 +298,7 @@ func loadFiles(ctx context.Context, ids []int64) (map[int64]File, error) {
 		return result, nil
 	}
 	var rows []File
-	if err := scoped(ctx, "file").Fields("id, url, name, size_bytes").WhereIn("id", ids).Scan(&rows); err != nil {
+	if err := scoped(ctx, "file").Fields("id", "url", "name", "size_bytes").WhereIn("id", ids).Scan(&rows); err != nil {
 		return nil, err
 	}
 	for _, row := range rows {

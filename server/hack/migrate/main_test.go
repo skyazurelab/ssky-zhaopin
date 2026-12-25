@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
@@ -91,7 +93,7 @@ func TestApplyWritesLedgerAndSkipsOnSecondRun(t *testing.T) {
 	dir := t.TempDir()
 	writeMigration(t, dir, "001_a.sql", "CREATE TABLE a (id INTEGER PRIMARY KEY);")
 	writeMigration(t, dir, "002_b.sql", "CREATE TABLE b (id INTEGER PRIMARY KEY);")
-	plan, err := buildPlan(dir, "")
+	plan, err := buildPlan(dir, "", "sqlite")
 	if err != nil {
 		t.Fatalf("buildPlan: %v", err)
 	}
@@ -101,10 +103,10 @@ func TestApplyWritesLedgerAndSkipsOnSecondRun(t *testing.T) {
 
 	db := setupMigrationDB(t)
 	ctx := context.Background()
-	if err = ensureLedger(ctx, db); err != nil {
+	if err = ensureLedger(ctx, db, "sqlite"); err != nil {
 		t.Fatalf("ensureLedger: %v", err)
 	}
-	records, err := loadRecords(ctx, db)
+	records, err := loadRecords(ctx, db, "sqlite")
 	if err != nil {
 		t.Fatalf("loadRecords: %v", err)
 	}
@@ -113,12 +115,12 @@ func TestApplyWritesLedgerAndSkipsOnSecondRun(t *testing.T) {
 		t.Fatalf("initial state = %+v", state)
 	}
 	for _, item := range state.Pending {
-		if err = apply(ctx, db, item); err != nil {
+		if err = apply(ctx, db, "sqlite", item); err != nil {
 			t.Fatalf("apply %s: %v", item.Version, err)
 		}
 	}
 
-	records, err = loadRecords(ctx, db)
+	records, err = loadRecords(ctx, db, "sqlite")
 	if err != nil {
 		t.Fatalf("loadRecords after apply: %v", err)
 	}
@@ -137,26 +139,26 @@ func TestApplyWritesLedgerAndSkipsOnSecondRun(t *testing.T) {
 func TestChecksumDriftIsDetected(t *testing.T) {
 	dir := t.TempDir()
 	writeMigration(t, dir, "001_a.sql", "CREATE TABLE a (id INTEGER PRIMARY KEY);")
-	plan, err := buildPlan(dir, "")
+	plan, err := buildPlan(dir, "", "sqlite")
 	if err != nil {
 		t.Fatalf("buildPlan: %v", err)
 	}
 
 	db := setupMigrationDB(t)
 	ctx := context.Background()
-	if err = ensureLedger(ctx, db); err != nil {
+	if err = ensureLedger(ctx, db, "sqlite"); err != nil {
 		t.Fatalf("ensureLedger: %v", err)
 	}
-	if err = apply(ctx, db, plan[0]); err != nil {
+	if err = apply(ctx, db, "sqlite", plan[0]); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
 
 	writeMigration(t, dir, "001_a.sql", "CREATE TABLE a (id INTEGER PRIMARY KEY, name TEXT);")
-	changed, err := buildPlan(dir, "")
+	changed, err := buildPlan(dir, "", "sqlite")
 	if err != nil {
 		t.Fatalf("buildPlan changed: %v", err)
 	}
-	records, err := loadRecords(ctx, db)
+	records, err := loadRecords(ctx, db, "sqlite")
 	if err != nil {
 		t.Fatalf("loadRecords: %v", err)
 	}
@@ -169,27 +171,167 @@ func TestChecksumDriftIsDetected(t *testing.T) {
 func TestBaselineRecordsWithoutExecutingSQL(t *testing.T) {
 	dir := t.TempDir()
 	writeMigration(t, dir, "001_a.sql", "CREATE TABLE a (id INTEGER PRIMARY KEY);")
-	plan, err := buildPlan(dir, "")
+	plan, err := buildPlan(dir, "", "sqlite")
 	if err != nil {
 		t.Fatalf("buildPlan: %v", err)
 	}
 
 	db := setupMigrationDB(t)
 	ctx := context.Background()
-	if err = ensureLedger(ctx, db); err != nil {
+	if err = ensureLedger(ctx, db, "sqlite"); err != nil {
 		t.Fatalf("ensureLedger: %v", err)
 	}
-	if err = baselineAll(ctx, db, plan); err != nil {
+	if err = baselineAll(ctx, db, "sqlite", plan); err != nil {
 		t.Fatalf("baselineAll: %v", err)
 	}
 	if _, err = db.GetOne(ctx, "SELECT id FROM a"); err == nil {
 		t.Fatal("baseline must not execute migration SQL")
 	}
-	records, err := loadRecords(ctx, db)
+	records, err := loadRecords(ctx, db, "sqlite")
 	if err != nil {
 		t.Fatalf("loadRecords: %v", err)
 	}
 	if len(records) != 1 || records["001_a.sql"] != plan[0].Checksum {
 		t.Fatalf("records = %+v", records)
+	}
+}
+
+func TestDriverFromDSN(t *testing.T) {
+	cases := map[string]string{
+		"mysql:root:pw@tcp(127.0.0.1:3306)/recruit":                       "mysql",
+		"pgsql:host=127.0.0.1 port=5432 user=r password=p dbname=recruit": "pgsql",
+		"postgres:host=x":                  "pgsql",
+		"kingbase:host=x":                  "pgsql",
+		"opengauss:host=x":                 "pgsql",
+		"sqlite::@file(./data/recruit.db)": "sqlite",
+		"dm:SYSDBA:pw@tcp(127.0.0.1:5236)/SCHEMA?charset=utf8": "dm",
+		"dameng:SYSDBA:pw@tcp(127.0.0.1:5236)/SCHEMA":          "dm",
+		"DM8:SYSDBA:pw@tcp(127.0.0.1:5236)/SCHEMA":             "dm",
+		"tidb:root:pw@tcp(h:4000)/db":                          "mysql",
+		"unrecognized:whatever":                                "unrecognized",
+		"":                                                     "mysql",
+	}
+	for dsn, want := range cases {
+		if got := driverFromDSN(dsn); got != want {
+			t.Errorf("driverFromDSN(%q) = %q, want %q", dsn, got, want)
+		}
+	}
+}
+
+func TestLedgerDDLByDriver(t *testing.T) {
+	if ddl := ledgerDDL("pgsql"); !strings.Contains(ddl, "TIMESTAMP") || strings.Contains(ddl, "DATETIME") {
+		t.Fatalf("pgsql ledger DDL should use TIMESTAMP, got:\n%s", ddl)
+	}
+	for _, driver := range []string{"mysql", "sqlite"} {
+		if ddl := ledgerDDL(driver); !strings.Contains(ddl, "DATETIME") {
+			t.Fatalf("%s ledger DDL should use DATETIME, got:\n%s", driver, ddl)
+		}
+	}
+	dmDDL := ledgerDDL("dm")
+	if !strings.Contains(dmDDL, "TIMESTAMP") || strings.Contains(dmDDL, "DATETIME") {
+		t.Fatalf("dm ledger DDL should use TIMESTAMP, got:\n%s", dmDDL)
+	}
+	for _, quoted := range []string{`"schema_migration"`, `"version"`, `"checksum"`, `"applied_at"`, `"execution_ms"`} {
+		if !strings.Contains(dmDDL, quoted) {
+			t.Fatalf("dm ledger DDL should quote %s, got:\n%s", quoted, dmDDL)
+		}
+	}
+}
+
+func TestNormalizeDriver(t *testing.T) {
+	cases := map[string]string{
+		"": "mysql", "MySQL": "mysql", "tidb": "mysql", "oceanbase": "mysql",
+		"pgsql": "pgsql", "postgresql": "pgsql", "kingbasees": "pgsql", "gaussdb": "pgsql",
+		"sqlite3": "sqlite",
+		"dm":      "dm", "DM": "dm", "dameng": "dm", "Dameng": "dm", "dm8": "dm", "DM8": "dm",
+	}
+	for in, want := range cases {
+		if got := normalizeDriver(in); got != want {
+			t.Errorf("normalizeDriver(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// 非 MySQL 方言在未传 --dsn 时不能回落到 manifest 的默认连接，
+// 否则会把 PG / SQLite / DM 的 DDL 打进默认 MySQL 库。
+func TestOpenDBRejectsNonMySQLWithoutDSN(t *testing.T) {
+	for _, driver := range []string{"pgsql", "postgres", "kingbase", "sqlite", "dm", "dameng", "dm8"} {
+		t.Run(driver, func(t *testing.T) {
+			if _, err := openDB("", driver); !errors.Is(err, errDSNRequired) {
+				t.Fatalf("openDB(%q) error = %v, want errDSNRequired", driver, err)
+			}
+		})
+	}
+}
+
+func TestConnectionTarget(t *testing.T) {
+	if got := connectionTarget("", "mysql"); got != "manifest database.default" {
+		t.Fatalf("empty dsn target = %q", got)
+	}
+	target := connectionTarget(
+		"pgsql:host=127.0.0.1 port=5432 user=recruit password=secret dbname=recruit_test sslmode=disable",
+		"pgsql",
+	)
+	if strings.Contains(target, "secret") {
+		t.Fatalf("target leaks password: %q", target)
+	}
+	for _, want := range []string{"127.0.0.1:5432", "recruit_test", "sslmode=disable", "***"} {
+		if !strings.Contains(target, want) {
+			t.Fatalf("target = %q, want to contain %q", target, want)
+		}
+	}
+	dmTarget := connectionTarget(
+		"dm:SYSDBA:secret@tcp(127.0.0.1:5236)/SCHEMA?charset=utf8",
+		"dm",
+	)
+	if strings.Contains(dmTarget, "secret") {
+		t.Fatalf("dm target leaks password: %q", dmTarget)
+	}
+	for _, want := range []string{"127.0.0.1:5236", "SCHEMA", "charset=utf8", "***"} {
+		if !strings.Contains(dmTarget, want) {
+			t.Fatalf("dm target = %q, want to contain %q", dmTarget, want)
+		}
+	}
+}
+
+func TestMaskLinkPassword(t *testing.T) {
+	cases := map[string]string{
+		"pgsql:recruit:secret@tcp(127.0.0.1:5432)/recruit_test?sslmode=disable": "pgsql:recruit:***@tcp(127.0.0.1:5432)/recruit_test?sslmode=disable",
+		"dm:SYSDBA:secret@tcp(127.0.0.1:5236)/SCHEMA?charset=utf8":              "dm:SYSDBA:***@tcp(127.0.0.1:5236)/SCHEMA?charset=utf8",
+		"pgsql:garbage": "pgsql:garbage",
+		"":              "",
+	}
+	for in, want := range cases {
+		if got := maskLinkPassword(in); got != want {
+			t.Errorf("maskLinkPassword(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestDDLSubdir(t *testing.T) {
+	cases := map[string]string{
+		"mysql":  "ddl",
+		"sqlite": "ddl",
+		"pgsql":  filepath.Join("ddl", "pg"),
+		"dm":     filepath.Join("ddl", "dm"),
+		"DM8":    filepath.Join("ddl", "dm"),
+	}
+	for driver, want := range cases {
+		if got := ddlSubdir(driver); got != want {
+			t.Errorf("ddlSubdir(%q) = %q, want %q", driver, got, want)
+		}
+	}
+}
+
+func TestAdaptSeedStatement(t *testing.T) {
+	stmt := "INSERT INTO `region` (`code`,`name`) VALUES ('110000','北京市')"
+	wantDM := `INSERT INTO "region" ("code","name") VALUES ('110000','北京市')`
+	if got := adaptSeedStatement("dm", stmt); got != wantDM {
+		t.Fatalf("adaptSeedStatement(dm) = %q, want %q", got, wantDM)
+	}
+	for _, driver := range []string{"mysql", "sqlite", "pgsql"} {
+		if got := adaptSeedStatement(driver, stmt); got != stmt {
+			t.Fatalf("adaptSeedStatement(%s) = %q, want unchanged", driver, got)
+		}
 	}
 }

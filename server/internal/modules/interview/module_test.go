@@ -345,7 +345,7 @@ func (e *testEnv) count(table, where string, args ...any) int {
 	e.t.Helper()
 	model := e.db.Model(table).Unscoped().Ctx(context.Background())
 	if where != "" {
-		model = model.Where(where, args...)
+		model = model.Where(dbtest.QuoteCondition(e.db, where), args...)
 	}
 	count, err := model.Count()
 	if err != nil {
@@ -451,7 +451,7 @@ func (e *testEnv) noticeRows(where string, args ...any) []noticeRow {
 	e.t.Helper()
 	model := e.db.Model("user_notice").Unscoped().Ctx(context.Background())
 	if where != "" {
-		model = model.Where(where, args...)
+		model = model.Where(dbtest.QuoteCondition(e.db, where), args...)
 	}
 	var rows []noticeRow
 	if err := model.Order("id ASC").Scan(&rows); err != nil {
@@ -802,8 +802,15 @@ func TestInterviewCompleteRequiresFeedback(t *testing.T) {
 	if action := decode[api.InterviewAction](t, body); action.Status != "completed" {
 		t.Fatalf("complete action = %+v", action)
 	}
-	if count := env.count("interview", "id = ? AND status = ? AND feedback = ?", created.ID, "completed", "表现不错"); count != 1 {
-		t.Fatal("feedback not written")
+	// DM 的 TEXT/CLOB 列不能与绑定参数直接做 `=` 比较（Error -6105），
+	// 因此读回记录后在测试内断言 status 与 feedback。
+	record, err := env.db.Model("interview").Unscoped().Ctx(context.Background()).
+		Fields("status", "feedback").Where("id", created.ID).One()
+	if err != nil {
+		t.Fatalf("query interview: %v", err)
+	}
+	if record["status"].String() != "completed" || record["feedback"].String() != "表现不错" {
+		t.Fatalf("interview status=%q feedback=%q", record["status"].String(), record["feedback"].String())
 	}
 	// 完成面试不改变投递状态。
 	if count := env.count("job_apply", "id = ? AND status = ?", appID, "interviewing"); count != 1 {

@@ -5,13 +5,14 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 
+	"recruit/server/internal/dialect"
 	"recruit/server/internal/model"
 	tenantstore "recruit/server/internal/repository/tenant"
-	"recruit/server/internal/dialect"
 )
 
 // TenantFilter 是平台租户列表条件。
@@ -60,6 +61,20 @@ type AuditFilter struct {
 func isNotFound(err error) bool {
 	return errors.Is(err, sql.ErrNoRows)
 }
+
+// injectUpdatedAt 为数据映射补 updated_at：若未显式给出，则写入当前 UTC 时间。
+// 仅处理 map[string]any / gdb.Map 类型；string 等原始数据不做解析。
+func injectUpdatedAt(data any) {
+	// gdb.Map 即 map[string]any 的别名，一次类型断言即可覆盖两种写法。
+	if d, ok := data.(map[string]any); ok {
+		v, exists := d["updated_at"]
+		if !exists || v == nil {
+			d["updated_at"] = time.Now().UTC().Format(dbTimeLayout)
+		}
+	}
+}
+
+const dbTimeLayout = "2006-01-02 15:04:05"
 
 // ---------- 租户 ----------
 
@@ -148,6 +163,7 @@ func CreateTenant(ctx context.Context, data g.Map) (int64, error) {
 
 // UpdateTenant 更新租户资料。
 func UpdateTenant(ctx context.Context, id int64, data g.Map) (int64, error) {
+	injectUpdatedAt(data)
 	result, err := tenantstore.ModelWithoutScope(ctx, "tenant").Data(data).Where("id", id).Update()
 	if err != nil {
 		return 0, err
@@ -161,8 +177,9 @@ func CountTenantsByPackage(ctx context.Context, packageIDs []int64) (map[int64]i
 	if len(packageIDs) == 0 {
 		return result, nil
 	}
+	d := dialect.ForDB(tenantstore.DB())
 	rows, err := tenantstore.ModelWithoutScope(ctx, "tenant_subscription").
-		Fields("package_id, COUNT(DISTINCT tenant_id) AS total").
+		Fields("package_id", "COUNT(DISTINCT "+d.Quote("tenant_id")+") AS "+d.Quote("total")).
 		WhereIn("package_id", packageIDs).
 		WhereIn("status", []string{"trial", "active", "grace"}).
 		Group("package_id").
@@ -204,8 +221,9 @@ func CountByTenant(ctx context.Context, table string, tenantIDs []int64) (map[in
 	if len(tenantIDs) == 0 {
 		return result, nil
 	}
+	d := dialect.ForDB(tenantstore.DB())
 	rows, err := tenantstore.ModelWithoutScope(ctx, table).
-		Fields("tenant_id, COUNT(*) AS total").
+		Fields("tenant_id", "COUNT(*) AS "+d.Quote("total")).
 		WhereIn("tenant_id", tenantIDs).
 		Group("tenant_id").
 		All()
@@ -277,6 +295,7 @@ func CreateDomain(ctx context.Context, data g.Map) (int64, error) {
 
 // UpdateDomain 更新域名。
 func UpdateDomain(ctx context.Context, id int64, data g.Map) (int64, error) {
+	injectUpdatedAt(data)
 	result, err := tenantstore.ModelWithoutScope(ctx, "tenant_domain").Data(data).Where("id", id).Update()
 	if err != nil {
 		return 0, err
@@ -292,8 +311,10 @@ func DeleteDomain(ctx context.Context, id int64) error {
 
 // ClearPrimaryDomain 取消租户其它域名的主域名标记。
 func ClearPrimaryDomain(ctx context.Context, tenantID, exceptID int64) error {
+	data := g.Map{"is_primary": 0}
+	injectUpdatedAt(data)
 	m := tenantstore.ModelWithoutScope(ctx, "tenant_domain").
-		Data(g.Map{"is_primary": 0}).
+		Data(data).
 		Where("tenant_id", tenantID)
 	if exceptID > 0 {
 		m = m.WhereNot("id", exceptID)
@@ -304,8 +325,10 @@ func ClearPrimaryDomain(ctx context.Context, tenantID, exceptID int64) error {
 
 // MarkPrimaryDomain 把指定域名设为主域名。
 func MarkPrimaryDomain(ctx context.Context, id int64) error {
+	data := g.Map{"is_primary": 1}
+	injectUpdatedAt(data)
 	_, err := tenantstore.ModelWithoutScope(ctx, "tenant_domain").
-		Data(g.Map{"is_primary": 1}).
+		Data(data).
 		Where("id", id).
 		Update()
 	return err
@@ -375,6 +398,7 @@ func CreatePackage(ctx context.Context, data g.Map) (int64, error) {
 
 // UpdatePackage 更新套餐模板。
 func UpdatePackage(ctx context.Context, id int64, data g.Map) (int64, error) {
+	injectUpdatedAt(data)
 	result, err := tenantstore.DB().Model("package").Ctx(ctx).Data(data).Where("id", id).Update()
 	if err != nil {
 		return 0, err
@@ -450,6 +474,7 @@ func CreateQuota(ctx context.Context, data g.Map) (int64, error) {
 
 // UpdateQuota 更新配额行。
 func UpdateQuota(ctx context.Context, id int64, data g.Map) error {
+	injectUpdatedAt(data)
 	_, err := tenantstore.ModelWithoutScope(ctx, "tenant_quota").Data(data).Where("id", id).Update()
 	return err
 }
@@ -458,8 +483,10 @@ func UpdateQuota(ctx context.Context, id int64, data g.Map) error {
 //
 // 供持有实时用量的业务域（如文件存储）回写平台台账，避免平台侧长期显示 0。
 func SetQuotaUsed(ctx context.Context, tenantID int64, resource string, used int64) error {
+	data := g.Map{"used_value": used}
+	injectUpdatedAt(data)
 	_, err := tenantstore.ModelWithoutScope(ctx, "tenant_quota").Unscoped().
-		Data(g.Map{"used_value": used}).
+		Data(data).
 		Where("tenant_id", tenantID).
 		Where("resource", resource).
 		Update()
@@ -516,6 +543,7 @@ func CreateSubscription(ctx context.Context, data g.Map) (int64, error) {
 
 // UpdateSubscription 更新订阅。
 func UpdateSubscription(ctx context.Context, id int64, data g.Map) error {
+	injectUpdatedAt(data)
 	_, err := tenantstore.ModelWithoutScope(ctx, "tenant_subscription").Data(data).Where("id", id).Update()
 	return err
 }
@@ -593,6 +621,7 @@ func UpsertWechat(ctx context.Context, tenantID int64, channel string, data g.Ma
 		_, err = tenantstore.ModelWithoutScope(ctx, "tenant_wechat").Data(data).Insert()
 		return err
 	}
+	injectUpdatedAt(data)
 	_, err = tenantstore.ModelWithoutScope(ctx, "tenant_wechat").Data(data).Where("id", row.ID).Update()
 	return err
 }
@@ -626,11 +655,12 @@ func FindAdmin(ctx context.Context, tenantID, id int64) (*AdminRow, error) {
 	return &row, nil
 }
 
-// AdminPhoneExists 判断租户内登录名是否已存在。
+// AdminPhoneExists 判断租户内登录名是否已存在（大小写不敏感）。
 func AdminPhoneExists(ctx context.Context, tenantID int64, username string) (bool, error) {
+	d := dialect.ForDB(tenantstore.DB())
 	count, err := tenantstore.ModelWithoutScope(ctx, "admin_user").
 		Where("tenant_id", tenantID).
-		Where("username", username).
+		Where("LOWER("+d.Quote("username")+") = ?", strings.ToLower(strings.TrimSpace(username))).
 		Count()
 	if err != nil {
 		return false, err
@@ -738,16 +768,19 @@ func ListImpersonations(ctx context.Context, f ImpersonationFilter) ([]model.Imp
 
 // UpdateImpersonation 更新代登录状态。
 func UpdateImpersonation(ctx context.Context, id string, data g.Map) error {
+	injectUpdatedAt(data)
 	_, err := tenantstore.ModelWithoutScope(ctx, "platform_impersonation_log").Data(data).Where("id", id).Update()
 	return err
 }
 
 // ExpireImpersonations 把过期未使用的票据标记为 expired。
 func ExpireImpersonations(ctx context.Context, now string) error {
+	data := g.Map{"status": "expired"}
+	injectUpdatedAt(data)
 	_, err := tenantstore.ModelWithoutScope(ctx, "platform_impersonation_log").
-		Data(g.Map{"status": "expired"}).
+		Data(data).
 		Where("status", "issued").
-		Where("expires_at <= ?", now).
+		WhereLTE("expires_at", now).
 		Update()
 	return err
 }
@@ -775,10 +808,10 @@ func auditQuery(ctx context.Context, f AuditFilter) *gdb.Model {
 		m = m.Where("operator_id", f.OperatorID)
 	}
 	if from := strings.TrimSpace(f.CreatedFrom); from != "" {
-		m = m.Where("created_at >= ?", from)
+		m = m.WhereGTE("created_at", from)
 	}
 	if to := strings.TrimSpace(f.CreatedTo); to != "" {
-		m = m.Where("created_at <= ?", to)
+		m = m.WhereLTE("created_at", to)
 	}
 	return m
 }
@@ -880,6 +913,7 @@ func GrantSubscriptionBundle(ctx context.Context, sub g.Map, tenantID int64, ten
 		subscriptionID = id
 
 		if len(tenantData) > 0 {
+			injectUpdatedAt(tenantData)
 			if _, err = tx.Model("tenant").Ctx(ctx).Data(tenantData).Where("id", tenantID).Update(); err != nil {
 				return err
 			}
@@ -902,8 +936,10 @@ func GrantSubscriptionBundle(ctx context.Context, sub g.Map, tenantID int64, ten
 				return err
 			}
 			if row.ID > 0 {
+				quotaData := g.Map{"limit_value": limit}
+				injectUpdatedAt(quotaData)
 				if _, err = tx.Model("tenant_quota").Ctx(ctx).
-					Data(g.Map{"limit_value": limit}).
+					Data(quotaData).
 					Where("id", row.ID).
 					Update(); err != nil {
 					return err

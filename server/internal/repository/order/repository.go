@@ -128,15 +128,16 @@ func ListOrders(ctx context.Context, f OrderFilter) ([]model.PaymentOrder, int, 
 			m = m.WhereIn("status", f.Statuses)
 		}
 		if f.CreatedFrom != "" {
-			m = m.Where("created_at >= ?", f.CreatedFrom)
+			m = m.WhereGTE("created_at", f.CreatedFrom)
 		}
 		if f.CreatedTo != "" {
-			m = m.Where("created_at <= ?", f.CreatedTo)
+			m = m.WhereLTE("created_at", f.CreatedTo)
 		}
 		if f.Keyword != "" {
 			kw := "%" + f.Keyword + "%"
 			d := dialect.ForDB(tenantrepo.DB())
-			m = m.Where("("+d.Like("order_no")+" OR buyer_id IN (SELECT id FROM company WHERE tenant_id = ? AND "+d.Like("name")+"))", kw, tid, kw)
+			q := d.Quote
+			m = m.Where("("+d.Like("order_no")+" OR "+q("buyer_id")+" IN (SELECT "+q("id")+" FROM "+q("company")+" WHERE "+q("tenant_id")+" = ? AND "+d.Like("name")+"))", kw, tid, kw)
 		}
 		return m
 	}
@@ -197,7 +198,9 @@ func GetOrderByKey(ctx context.Context, key string) (*model.PaymentOrder, error)
 		return nil, nil
 	}
 	var row model.PaymentOrder
-	err := tenantrepo.Model(ctx, "payment_order").Unscoped().Where("idempotency_key", key).Scan(&row)
+	d := dialect.ForDB(tenantrepo.DB())
+	err := tenantrepo.Model(ctx, "payment_order").Unscoped().
+		Where("LOWER("+d.Quote("idempotency_key")+") = ?", strings.ToLower(strings.TrimSpace(key))).Scan(&row)
 	if err != nil {
 		if isNotFound(err) {
 			return nil, nil
@@ -229,8 +232,8 @@ func UpdateOrder(ctx context.Context, id int64, data g.Map) error {
 func ExpireDue(ctx context.Context, now string) (int64, error) {
 	result, err := tenantrepo.Model(ctx, "payment_order").Unscoped().
 		Where("status", "pending_payment").
-		Where("expires_at IS NOT NULL").
-		Where("expires_at <= ?", now).
+		WhereNotNull("expires_at").
+		WhereLTE("expires_at", now).
 		Data(g.Map{"status": "expired", "updated_at": now}).
 		Update()
 	if err != nil {
@@ -245,7 +248,7 @@ func GetActiveSubscription(ctx context.Context, companyID int64) (*model.Company
 	err := tenantrepo.Model(ctx, "company_package_order").Unscoped().
 		Where("company_id", companyID).
 		Where("status", "active").
-		Where("(end_at IS NULL OR end_at > ?)", time.Now().UTC().Format(timeLayout)).
+		Where("("+dialect.ForDB(tenantrepo.DB()).Quote("end_at")+" IS NULL OR "+dialect.ForDB(tenantrepo.DB()).Quote("end_at")+" > ?)", time.Now().UTC().Format(timeLayout)).
 		OrderDesc("id").
 		Limit(1).
 		Scan(&row)
@@ -266,7 +269,7 @@ func CountActiveBoost(ctx context.Context, companyID int64, now string) (int, er
 	return tenantrepo.Model(ctx, "job_top_order").Unscoped().
 		Where("company_id", companyID).
 		Where("status", "active").
-		Where("end_at > ?", now).
+		WhereGT("end_at", now).
 		Count()
 }
 
@@ -291,7 +294,7 @@ func CountActiveMembersByCompanies(ctx context.Context, companyIDs []int64) (map
 	}
 	rows := make([]row, 0, len(companyIDs))
 	err := tenantrepo.Model(ctx, "company_user").Unscoped().
-		Fields("company_id", "COUNT(*) AS cnt").
+		Fields("company_id", "COUNT(*) AS "+dialect.ForDB(tenantrepo.DB()).Quote("cnt")).
 		WhereIn("company_id", companyIDs).
 		Where("is_owner", 0).
 		Where("status", "active").
@@ -315,12 +318,14 @@ func ListSubscriptions(ctx context.Context, f SubscriptionFilter) ([]model.Compa
 	if f.Status != "" {
 		// 过期状态由 expiry 任务落库；任务未开启或刚到期时这里仍按 end_at 兜底，
 		// 筛选口径与配额判定保持一致。
+		d := dialect.ForDB(tenantrepo.DB())
+		endAt := d.Quote("end_at")
 		switch f.Status {
 		case "active":
-			m = m.Where("status", "active").Where("(end_at IS NULL OR end_at > ?)", time.Now().UTC().Format(timeLayout))
+			m = m.Where("status", "active").Where("("+endAt+" IS NULL OR "+endAt+" > ?)", time.Now().UTC().Format(timeLayout))
 		case "expired":
 			now := time.Now().UTC().Format(timeLayout)
-			m = m.Where("(status = ? OR (status = ? AND end_at IS NOT NULL AND end_at <= ?))", "expired", "active", now)
+			m = m.Where("("+d.Quote("status")+" = ? OR ("+d.Quote("status")+" = ? AND "+endAt+" IS NOT NULL AND "+endAt+" <= ?))", "expired", "active", now)
 		default:
 			m = m.Where("status", f.Status)
 		}
@@ -380,7 +385,7 @@ func ListActiveSubscriptionUsage(ctx context.Context, now string) ([]Subscriptio
 	rows := make([]model.CompanyPackageOrder, 0)
 	err := tenantrepo.Model(ctx, "company_package_order").Unscoped().
 		Where("status", "active").
-		Where("(end_at IS NULL OR end_at > ?)", now).
+		Where("("+dialect.ForDB(tenantrepo.DB()).Quote("end_at")+" IS NULL OR "+dialect.ForDB(tenantrepo.DB()).Quote("end_at")+" > ?)", now).
 		OrderDesc("company_id").
 		OrderDesc("id").
 		Scan(&rows)
@@ -471,7 +476,7 @@ func CancelSubscription(ctx context.Context, id int64, now string) (int64, error
 		Data(g.Map{"status": "cancelled"}).
 		Where("id", id).
 		Where("status", "active").
-		Where("(end_at IS NULL OR end_at > ?)", now).
+		Where("("+dialect.ForDB(tenantrepo.DB()).Quote("end_at")+" IS NULL OR "+dialect.ForDB(tenantrepo.DB()).Quote("end_at")+" > ?)", now).
 		Update()
 	if err != nil {
 		return 0, err
@@ -490,11 +495,12 @@ type ExpiringSubscription struct {
 // ListSubscriptionsEndingOn 返回 end_at 落在指定日期（UTC）的生效中订阅。
 // end_at 为空的订阅不参与到期提醒。
 func ListSubscriptionsEndingOn(ctx context.Context, day string) ([]ExpiringSubscription, error) {
+	d := dialect.ForDB(tenantrepo.DB())
 	rows, err := tenantrepo.Model(ctx, "company_package_order").Unscoped().
 		Fields("id", "company_id", "package_id", "end_at").
 		Where("status", "active").
-		Where("end_at IS NOT NULL").
-		Where("DATE(end_at) = ?", day).
+		WhereNotNull("end_at").
+		Where(d.DateOf(d.Quote("end_at"))+" = ?", day).
 		Order("id ASC").
 		All()
 	if err != nil {
@@ -521,7 +527,7 @@ func GetJob(ctx context.Context, jobID int64) (*JobRow, error) {
 	err := tenantrepo.Model(ctx, "job").Unscoped().
 		Fields("id", "title", "company_id", "status", "topped_until").
 		Where("id", jobID).
-		Where("deleted_at IS NULL").
+		WhereNull("deleted_at").
 		Scan(&row)
 	if err != nil {
 		if isNotFound(err) {
@@ -620,7 +626,7 @@ func GrantPackage(ctx context.Context, order *model.PaymentOrder, now string) (b
 		result, err := tenantrepo.Model(ctx, "payment_order").TX(tx).
 			Data(g.Map{"biz_synced_at": now}).
 			Where("id", order.ID).
-			Where("biz_synced_at IS NULL").
+			WhereNull("biz_synced_at").
 			Update()
 		if err != nil {
 			return err
@@ -790,7 +796,7 @@ func GrantBoost(ctx context.Context, order *model.PaymentOrder, now string) (boo
 		result, err := tenantrepo.Model(ctx, "payment_order").TX(tx).
 			Data(g.Map{"biz_synced_at": now}).
 			Where("id", order.ID).
-			Where("biz_synced_at IS NULL").
+			WhereNull("biz_synced_at").
 			Update()
 		if err != nil {
 			return err
@@ -852,7 +858,9 @@ func GetRefundByKey(ctx context.Context, key string) (*model.PaymentRefund, erro
 		return nil, nil
 	}
 	var row model.PaymentRefund
-	err := tenantrepo.Model(ctx, "payment_refund").Unscoped().Where("idempotency_key", key).Scan(&row)
+	d := dialect.ForDB(tenantrepo.DB())
+	err := tenantrepo.Model(ctx, "payment_refund").Unscoped().
+		Where("LOWER("+d.Quote("idempotency_key")+") = ?", strings.ToLower(strings.TrimSpace(key))).Scan(&row)
 	if err != nil {
 		if isNotFound(err) {
 			return nil, nil
@@ -1131,7 +1139,9 @@ func GetInvoiceByKey(ctx context.Context, key string) (*model.InvoiceRequest, er
 		return nil, nil
 	}
 	var row model.InvoiceRequest
-	err := tenantrepo.Model(ctx, "invoice_request").Unscoped().Where("idempotency_key", key).Scan(&row)
+	d := dialect.ForDB(tenantrepo.DB())
+	err := tenantrepo.Model(ctx, "invoice_request").Unscoped().
+		Where("LOWER("+d.Quote("idempotency_key")+") = ?", strings.ToLower(strings.TrimSpace(key))).Scan(&row)
 	if err != nil {
 		if isNotFound(err) {
 			return nil, nil

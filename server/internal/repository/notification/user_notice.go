@@ -5,6 +5,7 @@ import (
 
 	"github.com/gogf/gf/v2/frame/g"
 
+	"recruit/server/internal/dialect"
 	tenantrepo "recruit/server/internal/repository/tenant"
 )
 
@@ -53,7 +54,7 @@ func ListUserNotices(ctx context.Context, f UserNoticeFilter) ([]UserNotice, int
 		base = base.Where("is_read", 0)
 	}
 	if f.Since != "" {
-		base = base.Where("created_at >= ?", f.Since)
+		base = base.WhereGTE("created_at", f.Since)
 	}
 	total, err := base.Count()
 	if err != nil {
@@ -99,8 +100,9 @@ func UnreadCount(ctx context.Context, receiverType string, receiverID int64) (in
 	if err != nil {
 		return 0, nil, err
 	}
+	d := dialect.ForDB(tenantrepo.DB())
 	rows, err := scoped(ctx, userNoticeTable).
-		Fields("biz_type, COUNT(*) AS total").
+		Fields(d.Quote("biz_type"), "COUNT(*) AS "+d.Quote("total")).
 		Where("receiver_type", receiverType).
 		Where("receiver_id", receiverID).
 		Where("is_read", 0).

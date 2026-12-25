@@ -9,6 +9,7 @@ import (
 
 	authapi "recruit/server/api/v1/auth"
 	permissionrepo "recruit/server/internal/repository/permission"
+	"recruit/server/internal/testkit/dbtest"
 )
 
 // TestAdminPermissionChangeRevokesOldToken 覆盖权限版本吊销：
@@ -53,7 +54,7 @@ func TestAdminPermissionChangeRevokesOldToken(t *testing.T) {
 	}
 
 	if _, err = db.Exec(ctx,
-		`UPDATE admin_role SET permission_json = ? WHERE id = ?`,
+		"UPDATE "+dbtest.Quote(db, "admin_role")+" SET "+dbtest.Quote(db, "permission_json")+" = ? WHERE "+dbtest.Quote(db, "id")+" = ?",
 		`["job_post.read","job_post.audit"]`, roleID); err != nil {
 		t.Fatalf("update role: %v", err)
 	}

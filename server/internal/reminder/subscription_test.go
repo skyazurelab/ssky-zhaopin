@@ -17,8 +17,8 @@ import (
 func newDB(t *testing.T) gdb.DB {
 	t.Helper()
 	db := dbtest.Open(t)
-	// MySQL 模式由 dbtest 按 docs/db/ddl 建好真实表结构，无需重复建表。
-	if dbtest.IsMySQL() {
+	// MySQL / PostgreSQL 由 dbtest 按 docs/db/ddl 建好真实表结构，只有 sqlite 需要补建。
+	if !dbtest.NeedsSchema() {
 		return db
 	}
 	ddls := []string{
@@ -114,6 +114,7 @@ func newFixture(t *testing.T) *fixture {
 		"id": 901, "tenant_id": 1, "company_id": 12, "username": "hr", "mobile": "139000000901",
 		"password_hash": "x", "is_owner": 0, "status": "active",
 	})
+	dbtest.SyncIdentity(t, db)
 	return &fixture{t: t, db: db}
 }
 

@@ -7,6 +7,7 @@ import (
 
 	"github.com/gogf/gf/v2/frame/g"
 
+	"recruit/server/internal/dialect"
 	tenantrepo "recruit/server/internal/repository/tenant"
 	tenantctx "recruit/server/internal/tenant"
 )
@@ -55,22 +56,30 @@ func InsertBrowseHistory(ctx context.Context, userID, jobID int64, now string) (
 
 // TouchBrowseHistory 刷新已有浏览记录的时间，实现同职位去重。
 func TouchBrowseHistory(ctx context.Context, id, userID int64, now string) (int64, error) {
-	return tenantrepo.Update(ctx, "browse_history",
-		g.Map{"updated_at": now},
-		"id = ? AND user_id = ?", id, userID,
-	)
+	result, err := tenantrepo.Model(ctx, "browse_history").Ctx(ctx).
+		Where("id", id).
+		Where("user_id", userID).
+		Data(g.Map{"updated_at": now}).
+		Update()
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 // ListBrowseHistory 读取当前用户在时间窗口内的全部职位浏览记录，按 updated_at 倒序。
 // 去重在 service 层完成（表无唯一键），这里不做 DISTINCT，便于保留稳定顺序。
 func ListBrowseHistory(ctx context.Context, userID int64, cutoff string) ([]BrowseHistoryRow, error) {
 	rows := make([]BrowseHistoryRow, 0)
+	d := dialect.ForDB(tenantrepo.DB())
+	jobSubquery := "SELECT " + d.Quote("id") + " FROM " + d.Quote("job") +
+		" WHERE " + d.Quote("tenant_id") + " = ? AND " + d.Quote("deleted_at") + " IS NULL"
 	err := tenantrepo.Model(ctx, "browse_history").Ctx(ctx).
 		Fields("id", "target_id", "updated_at").
 		Where("user_id", userID).
 		Where("target_type", "job").
-		Where("target_id IN (SELECT id FROM job WHERE tenant_id = ? AND deleted_at IS NULL)", tenantctx.ID(ctx)).
-		Where("updated_at >= ?", cutoff).
+		Where(d.Quote("target_id")+" IN ("+jobSubquery+")", tenantctx.ID(ctx)).
+		WhereGTE("updated_at", cutoff).
 		Order("updated_at DESC, id DESC").
 		Scan(&rows)
 	if err != nil {
@@ -81,7 +90,12 @@ func ListBrowseHistory(ctx context.Context, userID int64, cutoff string) ([]Brow
 
 // ClearBrowseHistory 删除当前用户全部职位浏览记录，返回实际影响行数。
 func ClearBrowseHistory(ctx context.Context, userID int64) (int64, error) {
-	return tenantrepo.Delete(ctx, "browse_history",
-		"user_id = ? AND target_type = ?", userID, "job",
-	)
+	result, err := tenantrepo.Model(ctx, "browse_history").Ctx(ctx).
+		Where("user_id", userID).
+		Where("target_type", "job").
+		Delete()
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 
+	"recruit/server/internal/dialect"
 	tenantrepo "recruit/server/internal/repository/tenant"
 )
 
@@ -163,7 +164,7 @@ func ListForCompany(ctx context.Context, companyID int64, unreadOnly bool, page,
 		Where("company_id", companyID).
 		Where("status", "active")
 	if unreadOnly {
-		base = base.Where("company_unread > ?", 0)
+		base = base.WhereGT("company_unread", 0)
 	}
 	total, err := base.Count()
 	if err != nil {
@@ -195,9 +196,11 @@ func UnreadCountForCompany(ctx context.Context, companyID int64) (int, int, erro
 }
 
 func unreadCount(ctx context.Context, column string, id int64, unreadColumn string) (int, int, error) {
+	d := dialect.ForDB(tenantrepo.DB())
+	unread := d.Quote(unreadColumn)
 	row, err := scoped(ctx, tableConversation).
-		Fields("COALESCE(SUM("+unreadColumn+"),0) AS total, "+
-			"COALESCE(SUM(CASE WHEN "+unreadColumn+" > 0 THEN 1 ELSE 0 END),0) AS conversations").
+		Fields("COALESCE(SUM("+unread+"),0) AS "+d.Quote("total"),
+			"COALESCE(SUM(CASE WHEN "+unread+" > 0 THEN 1 ELSE 0 END),0) AS "+d.Quote("conversations")).
 		Where(column, id).
 		Where("status", "active").
 		One()
@@ -389,7 +392,7 @@ func loadCompanies(ctx context.Context, ids []int64) (map[int64]companyBrief, er
 		return result, nil
 	}
 	var rows []companyBrief
-	if err := scoped(ctx, "company").Fields("id, name, logo").WhereIn("id", ids).Scan(&rows); err != nil {
+	if err := scoped(ctx, "company").Fields("id", "name", "logo").WhereIn("id", ids).Scan(&rows); err != nil {
 		return nil, err
 	}
 	for _, row := range rows {
@@ -410,7 +413,7 @@ func loadUsers(ctx context.Context, ids []int64) (map[int64]userBrief, error) {
 		return result, nil
 	}
 	var rows []userBrief
-	if err := scoped(ctx, "user").Fields("id, nickname, avatar").WhereIn("id", ids).Scan(&rows); err != nil {
+	if err := scoped(ctx, "user").Fields("id", "nickname", "avatar").WhereIn("id", ids).Scan(&rows); err != nil {
 		return nil, err
 	}
 	for _, row := range rows {
@@ -431,7 +434,7 @@ func loadJobs(ctx context.Context, ids []int64) (map[int64]jobBrief, error) {
 		return result, nil
 	}
 	var rows []jobBrief
-	if err := scoped(ctx, "job").Fields("id, title, status").WhereIn("id", ids).Scan(&rows); err != nil {
+	if err := scoped(ctx, "job").Fields("id", "title", "status").WhereIn("id", ids).Scan(&rows); err != nil {
 		return nil, err
 	}
 	for _, row := range rows {
@@ -451,7 +454,7 @@ func loadCompanyUsers(ctx context.Context, ids []int64) (map[int64]companyUserBr
 		return result, nil
 	}
 	var rows []companyUserBrief
-	if err := scoped(ctx, "company_user").Fields("id, realname").WhereIn("id", ids).Scan(&rows); err != nil {
+	if err := scoped(ctx, "company_user").Fields("id", "realname").WhereIn("id", ids).Scan(&rows); err != nil {
 		return nil, err
 	}
 	for _, row := range rows {

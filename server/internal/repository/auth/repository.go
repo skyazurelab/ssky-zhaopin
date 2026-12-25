@@ -8,11 +8,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 
+	"recruit/server/internal/dialect"
 	"recruit/server/internal/model"
 	tenantstore "recruit/server/internal/repository/tenant"
 	tenantctx "recruit/server/internal/tenant"
@@ -124,8 +126,13 @@ func UpdateResume(ctx context.Context, id int64, data g.Map) error {
 }
 
 // FindAdminByUsername 按登录名查租户后台管理员。
+//
+// 登录名按大小写不敏感匹配：MySQL 默认大小写不敏感 collation，而 PG/DM/SQLite
+// 为精确比较；用 LOWER(...) 对齐各库行为（并兼容人工创建的历史混合大小写账号）。
 func FindAdminByUsername(ctx context.Context, username string) (*model.AdminUser, error) {
-	return scanAdmin(ctx, tenantstore.Model(ctx, "admin_user").Where("username", username))
+	d := dialect.ForDB(tenantstore.DB())
+	return scanAdmin(ctx, tenantstore.Model(ctx, "admin_user").
+		Where("LOWER("+d.Quote("username")+") = ?", strings.ToLower(strings.TrimSpace(username))))
 }
 
 // FindAdminByID 按主键查租户后台管理员。
@@ -141,9 +148,10 @@ func FindAdminByID(ctx context.Context, id int64) (*model.AdminUser, error) {
 // schema 中没有独立的 platform_admin 表，平台运营账号按约定存放在 admin_user 且 tenant_id=0。
 // 这是本包唯一使用 ModelWithoutScope 的地方，仅用于读取全局账号。
 func FindPlatformAdminByUsername(ctx context.Context, username string) (*model.AdminUser, error) {
+	d := dialect.ForDB(tenantstore.DB())
 	return scanAdmin(ctx, tenantstore.ModelWithoutScope(ctx, "admin_user").
 		Where("tenant_id", 0).
-		Where("username", username))
+		Where("LOWER("+d.Quote("username")+") = ?", strings.ToLower(strings.TrimSpace(username))))
 }
 
 // FindPlatformAdminByID 按主键查平台级账号（tenant_id=0）。
@@ -190,6 +198,7 @@ func FindAdminRoleByID(ctx context.Context, id int64) (*model.AdminRole, error) 
 
 // TouchAdminLogin 记录管理员登录时间与 IP。
 func TouchAdminLogin(ctx context.Context, id int64, ip string, at time.Time) error {
+	at = at.UTC()
 	data := g.Map{"last_login_at": at, "last_login_ip": ip, "updated_at": at}
 	_, err := tenantstore.Update(ctx, "admin_user", data, "id", id)
 	return err
@@ -197,6 +206,7 @@ func TouchAdminLogin(ctx context.Context, id int64, ip string, at time.Time) err
 
 // TouchPlatformAdminLogin 记录平台级账号（tenant_id=0）的登录时间与 IP。
 func TouchPlatformAdminLogin(ctx context.Context, id int64, ip string, at time.Time) error {
+	at = at.UTC()
 	data := g.Map{"last_login_at": at, "last_login_ip": ip, "updated_at": at}
 	_, err := tenantstore.ModelWithoutScope(ctx, "admin_user").
 		Where("tenant_id", 0).
@@ -216,8 +226,8 @@ func ConsumePlatformTOTPStep(ctx context.Context, adminID, step int64) (bool, er
 		Where("tenant_id", 0).
 		Where("id", adminID).
 		Where("totp_enabled", 1).
-		Where("totp_last_step < ?", step).
-		Data(g.Map{"totp_last_step": step, "updated_at": time.Now()}).
+		WhereLT("totp_last_step", step).
+		Data(g.Map{"totp_last_step": step, "updated_at": time.Now().UTC()}).
 		Update()
 	if err != nil {
 		return false, err
@@ -258,6 +268,7 @@ func scanCompanyUser(m *gdb.Model) (*model.CompanyUser, error) {
 
 // TouchCompanyUserLogin 记录企业账号登录时间。
 func TouchCompanyUserLogin(ctx context.Context, id int64, at time.Time) error {
+	at = at.UTC()
 	_, err := tenantstore.Update(ctx, "company_user",
 		g.Map{"last_login_at": at, "updated_at": at}, "id", id)
 	return err
@@ -299,7 +310,7 @@ func CreateCompanyWithOwner(ctx context.Context, companyData, ownerData g.Map) (
 			return err
 		}
 		_, err = tenantstore.Model(ctx, "company").TX(tx).
-			Data(g.Map{"owner_user_id": ownerID, "updated_at": time.Now()}).
+			Data(g.Map{"owner_user_id": ownerID, "updated_at": time.Now().UTC()}).
 			Where("id", companyID).
 			Update()
 		return err
@@ -334,7 +345,7 @@ func FindCompanyAuthByCompanyID(ctx context.Context, companyID int64) (*model.Co
 //
 // 调用方负责在 pending_review 时拒绝提交（409）。
 func SaveCompanyAuth(ctx context.Context, companyID int64, data g.Map) error {
-	now := time.Now()
+	now := time.Now().UTC()
 	data["status"] = "pending_review"
 	data["audit_remark"] = ""
 	data["audited_by"] = 0
@@ -360,7 +371,7 @@ func SaveCompanyAuth(ctx context.Context, companyID int64, data g.Map) error {
 //
 // T2 不实现 PATCH /company/v1/profile，此函数作为该流程的接入点保留。
 func ResetCompanyAuthForRename(ctx context.Context, companyID int64) error {
-	now := time.Now()
+	now := time.Now().UTC()
 	_, err := tenantstore.Update(ctx, "company_auth", g.Map{
 		"status":       "pending_review",
 		"audit_remark": "",

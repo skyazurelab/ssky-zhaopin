@@ -69,6 +69,7 @@ func newEnv(t *testing.T) *testEnv {
 	seedSchema(t, db)
 	seedFixtures(t, db)
 	testkit.SeedAdminPermission(t, db)
+	dbtest.SyncIdentity(t, db)
 
 	tenantrepo.SetDBProvider(func() gdb.DB { return db })
 	t.Cleanup(func() { tenantrepo.SetDBProvider(nil) })
@@ -204,7 +205,8 @@ func seedFixtures(t *testing.T, db gdb.DB) {
 		}
 	}
 	const old = "2026-11-20 10:00:00"
-	today := time.Now().In(time.FixedZone("CST", 8*3600)).Format("2006-01-02 15:04:05")
+	// created_at 按全库约定存 UTC 墙钟时间；仪表盘「今日」再按 CST 自然日换算边界。
+	today := time.Now().UTC().Format("2006-01-02 15:04:05")
 
 	insert("setting", g.Map{"id": 1, "tenant_id": 1, "group_key": "app", "item_key": "app_name", "item_value": "好工作招聘", "value_type": "string", "is_public": 1, "created_at": old, "updated_at": old})
 	insert("setting", g.Map{"id": 2, "tenant_id": 1, "group_key": "app", "item_key": "wechat_secret", "item_value": "super-secret-value", "value_type": "string", "is_public": 0, "created_at": old, "updated_at": old})

@@ -15,7 +15,7 @@ logger:
 database:
   # 生产：MySQL 8。无数据库时 /healthz 仍可用，/readyz 返回 503。
   default:
-    link: "mysql:root:root_dev_pw@tcp(127.0.0.1:13306)/recruit?charset=utf8mb4&parseTime=True&loc=UTC&timeout=2s&readTimeout=2s&writeTimeout=2s"
+    link: "mysql:root:root_dev_pw@tcp(127.0.0.1:13306)/recruit?charset=utf8mb4&parseTime=True&loc=UTC&time_zone=%27%2B00%3A00%27&timeout=2s&readTimeout=2s&writeTimeout=2s"
     debug: false
     maxIdle: 10
     maxOpen: 100

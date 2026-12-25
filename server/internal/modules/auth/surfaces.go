@@ -54,7 +54,7 @@ func (h *handler) adminLogin(r *ghttp.Request) {
 	}
 
 	h.throttle.Reset(ctx, "admin", account)
-	if err = authrepo.TouchAdminLogin(ctx, admin.ID, r.GetClientIp(), time.Now()); err != nil {
+	if err = authrepo.TouchAdminLogin(ctx, admin.ID, r.GetClientIp(), time.Now().UTC()); err != nil {
 		g.Log().Warningf(ctx, "touch admin login: %v", err)
 	}
 
@@ -123,7 +123,7 @@ func (h *handler) companyLogin(r *ghttp.Request) {
 	}
 
 	h.throttle.Reset(ctx, "company", account)
-	if err = authrepo.TouchCompanyUserLogin(ctx, member.ID, time.Now()); err != nil {
+	if err = authrepo.TouchCompanyUserLogin(ctx, member.ID, time.Now().UTC()); err != nil {
 		g.Log().Warningf(ctx, "touch company login: %v", err)
 	}
 
@@ -272,7 +272,7 @@ func (h *handler) platformLogin(r *ghttp.Request) {
 	}
 
 	h.throttle.Reset(ctx, "platform", account)
-	if err = authrepo.TouchPlatformAdminLogin(ctx, admin.ID, r.GetClientIp(), time.Now()); err != nil {
+	if err = authrepo.TouchPlatformAdminLogin(ctx, admin.ID, r.GetClientIp(), time.Now().UTC()); err != nil {
 		g.Log().Warningf(ctx, "touch platform admin login: %v", err)
 	}
 
