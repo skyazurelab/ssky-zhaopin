@@ -1097,6 +1097,52 @@ DBA 人工执行的事项。本轮在不接触生产环境、不修改任何数�
    经 `docker.1panel.live` 约 10 分钟无任何层下载进度（未完成），未能本地验证。网络可用时仍需验证
    更新的镜像并切换 CI，或挂载正式 `dm.key`；`hack/dbcheck` 的 `dm_license` 检查可提前发现临期。
 
+## 18. 待人工事项继续推进：修正模板实测、连接池复测与 DM 候选镜像复测（2026-12-25）
+
+对应 §17.4 第 2、3、4 项中可在本地环境验证的部分；未接触生产环境，未修改任何业务数据。
+
+### 18.1 历史数据修正模板四库实测
+
+- 在本地临时容器（MySQL 8.4、PostgreSQL 16、OpenGauss 6.0.0、DM8 `flashcatcloud/dm8:20260710`）
+  创建 `tpl_probe`（`id`、`created_at`、`updated_at`、`note`；DM 表/列为带引号小写标识符），插入
+  5 行样本：切换前 2 行（`2026-12-20 10:00:00`、`2026-12-21 23:59:59`）、边界 1 行
+  （`2026-12-22 00:00:00`）、切换后 1 行（`2026-12-23 01:00:00`）、`NULL` 1 行；
+  `<cutover_utc>` 取 `2026-12-22 00:00:00`。
+- 按 `docs/db/deploy-timezone.md` §6.3 模板执行（MySQL `DATE_SUB` 事务 + `ROW_COUNT()`；PG/OpenGauss
+  `- interval '8 hour'`；DM `DATEADD(HOUR, -8, col)`）：四库均只更新 2 行，切换前两列各回退 8 小时
+  （`2026-12-20 02:00:00`、`2026-12-21 15:59:59`），边界行与切换后行不变，`NULL` 保持 `NULL`。
+- §6.2 时间列元数据 SQL 四库均正确返回 `created_at`/`updated_at`（DM `ALL_TAB_COLUMNS` 对带引号
+  小写标识符返回小写 `TABLE_NAME`/`COLUMN_NAME`）。
+- `docs/db/deploy-timezone.md` §6.3 补充「修正前先 `SELECT COUNT(*)` 统计影响行数并抽检边界记录」
+  与上述实测结论。
+
+### 18.2 PgBouncer 连接池复测（本地 PG 16 + PgBouncer 1.26.2）
+
+- 本地启动 PG 16 与 PgBouncer 1.26.2（`pool_mode=transaction`，`edoburu/pgbouncer:latest`），执行
+  `ALTER DATABASE recruit_test SET timezone TO 'Asia/Shanghai'`、`ALTER ROLE recruit SET timezone TO 'Asia/Shanghai'`
+  模拟「库/角色默认非 UTC」。
+- 经 PgBouncer（`16432`）用带 `timezone=UTC` 的应用 DSN 执行 `hack/dbcheck`：`session_timezone=UTC` PASS、
+  `db_clock_utc` 偏差 -1s PASS、`default_timezone` 正确 WARN（读出库/角色均为 `TimeZone=Asia/Shanghai`），
+  与直连 PG（`55434`）结果一致。去掉 `timezone` 参数后：`session_timezone=Asia/Shanghai` FAIL、
+  `db_clock_utc diff=+28799s` FAIL（退出码 1）；带/不带参数的顺序会话未观察到连接复用串时区。
+- 结论：PgBouncer 1.26.2 事务池可透传客户端 `timezone=UTC`；不同版本或 `track_extra_parameters` /
+  `ignore_startup_parameters` 配置仍需以实际连接池执行 `hack/dbcheck` 复核。已写入
+  `docs/db/deploy-timezone.md` §3。
+
+### 18.3 DM 候选镜像复测（`flashcatcloud/dm8:20260710`）
+
+- 本地已有镜像 `docker.1ms.run/flashcatcloud/dm8:20260710`（数据库构建 2026-07-07，镜像创建 2026-08-26；
+  入口环境变量为 `DM_SYSDBA_PWD` / `DM_CHARSET` 等，`DM_CHARSET=0` 为 GB18030）。以 `DM_CHARSET=0`、
+  `DM_PAGE_SIZE=8` 启动后实测 `V$DATABASE.CASE_SENSITIVE=1`、`V$DM_INI.LENGTH_IN_CHAR=0`、
+  `V$LICENSE.EXPIRED_DATE=2027-07-07`；`hack/dbcheck --dsn "dm:SYSDBA:***@tcp(127.0.0.1:55237)/SYSDBA?charset=utf8&timezone=UTC"`
+  四项 PASS（`dm_license` 剩余 193 天）。
+- 以新镜像运行全量 `go test ./... -count=1`：仅 2 个包失败——`internal/modules/feedback`
+  `TestGetMineIsolation`（`Error -524: 超出全局hash join空间,适当增加HJ_BUF_GLOBAL_SIZE`）与
+  `internal/modules/home` `TestHomeDegradesWhenBlockFails`（`jobs=0`）；两个用例单独重跑均通过。
+  复现了 §11.4 记录的「入口脚本下调内存参数，高并发测试触发 -524」问题，属镜像资源配置缺陷而非代码不兼容。
+- 结论：维持 §11.4 不选用该镜像的决定，CI 继续使用 `liuys36/dameng:8-slim`（license 2027-04-14）；
+  后续需拉取并验证带更新默认 license 的公共镜像，或在 CI 挂载正式 `dm.key`。
+
 ---
 
 *Last updated: 2026-12-25*
