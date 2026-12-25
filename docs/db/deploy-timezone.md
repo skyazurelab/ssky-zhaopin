@@ -1,7 +1,7 @@
 # 多库部署与运维：时间约定与会话时区（UTC）
 
 适用数据库：MySQL 8、PostgreSQL 16/18、OpenGauss 6.0、达梦 DM8。配套决策见
-`docs/exec/PLAN-MULTI-DB.md` §12.1、§13.1。
+`docs/exec/PLAN-MULTI-DB.md` §12.1、§13.1；上线自检工具见 §2.1。
 
 ## 1. 时间约定
 
@@ -33,6 +33,34 @@
   非 sqlite 连接设置 `Timezone = "UTC"`；直接使用 `hack/migrate --dsn` 时仍建议在 DSN
   中显式保留 `timezone=UTC`，便于排查与复用。
 
+### 2.1 上线前自检工具 `hack/dbcheck`（只读）
+
+`server/hack/dbcheck` 使用与生产应用**同款的 DSN** 连接目标库，只执行 `SELECT`，不修改
+数据或配置，也不额外注入 `Timezone`，用于暴露真实配置问题：
+
+```bash
+cd server
+go run ./hack/dbcheck --dsn "mysql:recruit:***@tcp(db-host:3306)/recruit?charset=utf8mb4&parseTime=True&loc=UTC&time_zone=%27%2B00%3A00%27"
+go run ./hack/dbcheck --dsn "pgsql:host=db-host port=5432 user=recruit password=*** dbname=recruit sslmode=require timezone=UTC"
+go run ./hack/dbcheck --dsn "opengauss:host=db-host port=5432 user=recruit password=*** dbname=recruit sslmode=require timezone=UTC"
+go run ./hack/dbcheck --dsn "dm:RECRUIT:***@tcp(dm-host:5236)/RECRUIT?charset=utf8&timezone=UTC"
+```
+
+检查项（输出 `[PASS]/[WARN]/[FAIL]/[INFO]`，含 `FAIL` 时退出码为 1，`WARN` 不影响退出码）：
+
+| 检查项 | 含义 | 常见整改 |
+| --- | --- | --- |
+| `session_timezone` | 当前连接的会话时区：MySQL `@@session.time_zone=+00:00`；PG/OpenGauss `SHOW timezone` 为 UTC/UCT/Etc/UTC；DM `SESSIONTIMEZONE=+00:00` | 在 DSN 中补齐时区参数（见 §2） |
+| `default_timezone` | 库/角色级或实例默认时区：MySQL `@@global.time_zone` / `@@system_time_zone`；PG/OpenGauss `pg_db_role_setting`；DM `DBTIMEZONE`（仅提示，不判定） | PG/OpenGauss 执行 `ALTER DATABASE ... SET timezone TO 'UTC'; ALTER ROLE ... SET timezone TO 'UTC';`；MySQL `my.cnf` 设置 `default-time-zone='+00:00'` |
+| `db_clock_utc` | 数据库 `CURRENT_TIMESTAMP` 与当前 UTC 的偏差（默认容差 `--clock-tolerance=2m`） | 整 8 小时偏差通常是会话/实例时区不是 UTC；秒级偏差检查时钟同步 |
+| `privileges` | 当前账号与 schema 的建表权限；OpenGauss 额外检查非 `omm` 账号与 `public` schema 属主；DM 检查当前 schema | 见 §4、§5 |
+| `dm_license` | 仅 DM：`V$LICENSE.EXPIRED_DATE`，30 天内到期 WARN，已过期 FAIL | 更换带更新 license 的镜像或挂载正式 `dm.key` |
+| `history_audit` | 仅传 `--audit-history` 时执行：扫描 `created_at`/`updated_at`/`last_login_at` 是否晚于当前 UTC + 10 分钟（见 §6.1） | 按 §6 抽样核对后决定是否执行数据修正脚本 |
+
+其他参数：`--driver` 显式指定方言（缺省从 DSN 前缀推断）；`--timeout` 检查总超时（默认 60s）。
+`--dsn` 留空时仅允许 mysql（使用 manifest 的 `database.default`），避免误连开发库；输出中的
+目标连接串会把密码打码为 `***`。
+
 ## 3. PostgreSQL 运维配置
 
 应用 DSN 已为每个连接设置 `timezone=UTC`，同时建议把数据库/实例默认时区固定为 UTC，
@@ -57,6 +85,12 @@ SHOW timezone;                                -- 期望 UTC
 SELECT now(), current_setting('TimeZone');    -- 会话时区 UTC
 ```
 
+或用自检工具一次核对会话时区、库/角色默认时区、时钟与 schema 建表权限：
+
+```bash
+go run ./hack/dbcheck --dsn "pgsql:host=db-host port=5432 user=recruit password=*** dbname=recruit sslmode=require timezone=UTC"
+```
+
 注意事项：
 
 - 项目使用无时区的 `timestamp` 列，不依赖 `timestamptz` 的会话换算；但驱动、默认值和
@@ -70,10 +104,33 @@ SELECT now(), current_setting('TimeZone');    -- 会话时区 UTC
   两者 DDL 与方言不同（OpenGauss 不支持 `GENERATED ... AS IDENTITY`、`TRUNCATE ... RESTART IDENTITY`
   与 `DATE(expr)`，自增列使用 `bigserial` 并单独同步序列），`pgsql:` 前缀会选到 PG 方言。
 - `hack/migrate --dsn "opengauss:host=..." --seed` 使用 `docs/db/ddl/opengauss`，迁移结束后自动
-  同步 `bigserial` 序列；应用账号不要使用初始用户 `omm`（OpenGauss 禁止初始用户远程连接），
-  需另建普通用户并授予建表/建 schema 所需权限（测试环境 `recruit` 为 `SYSADMIN` 且为测试库属主）。
-- 会话时区同样要求 UTC：DSN 带 `timezone=UTC`，并建议 `ALTER DATABASE recruit SET timezone TO 'UTC'`
-  与 `ALTER ROLE recruit SET timezone TO 'UTC'`；用 `SHOW timezone` 与当前 UTC 时间复核。
+  同步 `bigserial` 序列。应用 / 迁移账号不要使用初始用户 `omm`（OpenGauss 禁止初始用户远程连接），
+  需另建普通用户。
+- 新建库的 `public` schema 默认属主是初始用户 `omm`，即使 database owner 已改为普通用户，
+  普通账号仍不能在 `public` 建表。初始化时由管理员（`omm` 本地连接）逐条执行：
+
+  ```sql
+  -- 以 omm 在本地 gsql 执行；注意 OpenGauss 的 gsql 传入多个 -c 时只执行最后一个 -c，
+  -- 必须每次调用只写一条 -c（或用脚本文件），否则授权会被静默跳过。
+  -- 在 postgres 库执行：
+  ALTER USER recruit SYSADMIN;                 -- 测试夹具 dbtest 按包建库需要
+  ALTER USER recruit CREATEDB;                 -- 仅创建测试临时库需要
+  ALTER DATABASE recruit OWNER TO recruit;
+  -- 连接到业务库 recruit 后执行（gsql -d recruit ...）：
+  ALTER SCHEMA public OWNER TO recruit;        -- 或改用自有 schema 并设置 search_path
+  ALTER DATABASE recruit SET timezone TO 'UTC';
+  ALTER ROLE recruit SET timezone TO 'UTC';
+  ```
+
+- 会话时区同样要求 UTC：DSN 带 `timezone=UTC`，并建议设置库/角色默认时区（见上）；OpenGauss
+  新建库默认会话时区可能是 `UCT`（与 UTC 等偏移）。用自检工具核对账号、schema 权限与时区：
+
+  ```bash
+  go run ./hack/dbcheck --dsn "opengauss:host=db-host port=5432 user=recruit password=*** dbname=recruit sslmode=require timezone=UTC"
+  ```
+
+  若 `privileges` 报无 CREATE 权限并提示 `public schema 默认属主为初始用户 omm`，按上面的
+  `ALTER SCHEMA public OWNER TO recruit;` 处理。
 
 ## 5. 达梦 DM8 运维配置
 
@@ -85,6 +142,15 @@ SELECT now(), current_setting('TimeZone');    -- 会话时区 UTC
 - 用应用同款 DSN 通过 `disql` 连接后，执行 `SELECT CURRENT_TIMESTAMP, SYSDATE FROM DUAL;`
   并与当前 UTC 时间对比；若与应用写入时间出现固定小时偏移，先检查 DSN 是否带了
   `timezone=UTC` 以及驱动注册（`cmd/main.go` 已引入 `internal/dbcfg/dmdriver`）。
+- DM 的 `DBTIMEZONE` 可能固定显示 `+08:00`，以 `timezone=UTC` 下的 `SESSIONTIMEZONE` 与
+  `CURRENT_TIMESTAMP` 折合 UTC 为准。自检：
+
+  ```bash
+  go run ./hack/dbcheck --dsn "dm:RECRUIT:***@tcp(dm-host:5236)/RECRUIT?charset=utf8&timezone=UTC"
+  ```
+
+  `dbcheck` 同时输出 `dm_license`（`V$LICENSE.EXPIRED_DATE` 剩余天数）；CI 使用的
+  `liuys36/dameng:8-slim` 默认 license 到期日为 2027-04-14，临期前需更换镜像或挂载正式 `dm.key`。
 - DM schema 需提前创建，DSN 库名段指向该 schema；DDL 变更使用
   `hack/migrate --driver dm --dsn ...`，迁移完成后会自动同步 identity 序列。
 
@@ -97,10 +163,79 @@ SELECT now(), current_setting('TimeZone');    -- 会话时区 UTC
   SQL 中使用 `DateOfOffset` / `biztime.DayStartUTC` 处理 CST 日界。
 - 定时任务（`lifecycle`、配额、订阅扫描等）的 cron 触发时间仍按服务器本地时区解释；
   业务日期筛选应继续使用 CST 显式换算，不依赖进程或数据库会话时区。
-- 上线检查清单：
-  - [ ] 各驱动的生产 link 均带对应时区参数（MySQL `loc=UTC` + `time_zone=+00:00`，PG/OpenGauss/DM `timezone=UTC`）
-  - [ ] PG / OpenGauss 用应用账号执行 `SHOW timezone` 为 `UTC`；MySQL 执行 `SELECT @@session.time_zone` 为 `+00:00`；DM 按 §5 核对
-  - [ ] 经实际连接池/网关复测会话时区
-  - [ ] 登录时间、仪表盘「今日」与 CST 日期趋势在切换后验证正常
-  - [ ] 历史非 UTC 数据已完成抽样检查/单独处理
-  - [ ] CI 五矩阵（含 `TestSessionTimezoneUTC`、`TestLoginWritesUTCTimestamps`、日历边界与语义测试）通过
+
+### 6.1 自动初审：`--audit-history`
+
+```bash
+go run ./hack/dbcheck --dsn "<同 §2 的应用 DSN>" --audit-history
+```
+
+- 只读扫描当前 schema 的基表中 `created_at` / `updated_at` / `last_login_at`，统计晚于
+  「当前 UTC + 10 分钟」的行数；命中时输出 `[WARN] history_audit` 与表名/列名/行数（`WARN`
+  不改变退出码，需要人工判断）。
+- 局限：只能发现「明显超前当前 UTC」的记录（例如最近仍在按 CST 墙钟写入的数据）；改造前
+  整体偏移 +8 小时且时间较早的历史行仍落在当前时间之前，**无法靠该检查自动判定**，需结合
+  切换时间点做 §6.2 的抽样核对。
+- 该检查会逐表扫描，大表请在低峰期执行；命令只执行 `SELECT`，不会修改数据。
+
+### 6.2 人工抽样核对
+
+1. 记录切换时间点 `cutover_utc`（开始以 UTC 会话写入 / 发布新代码的时间，按 UTC 记录）。
+2. 选取关键业务表（如登录/订单/投递/消息）与切换前后的若干行，对照应用日志、支付回调时间、
+   外部系统记录，确认切换前写入的时间列是否为 CST 墙钟（比真实 UTC 大 8 小时）。
+3. 需要列出所有待核对时间列时，可按方言查询元数据：
+   - MySQL：`SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = DATABASE() AND data_type IN ('datetime','timestamp') ORDER BY table_name, column_name;`
+   - PostgreSQL / OpenGauss：`SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = current_schema() AND data_type LIKE 'timestamp%' ORDER BY table_name, column_name;`
+   - 达梦 DM8：`SELECT TABLE_NAME, COLUMN_NAME FROM ALL_TAB_COLUMNS WHERE OWNER = USER AND (DATA_TYPE LIKE 'TIMESTAMP%' OR DATA_TYPE = 'DATETIME') ORDER BY TABLE_NAME, COLUMN_NAME;`
+
+### 6.3 数据修正脚本模板（需人工评审与备份，工具不执行）
+
+仅当 §6.1 / §6.2 确认某些列在 `cutover_utc` 之前按 CST 墙钟写入时，才在**备份后、事务中**按表
+执行 `-8 小时` 回退；不要对已按 UTC 写入的数据重复执行。下面为模板（`<table>`、`<cutover_utc>`
+替换为实际表名与 UTC 切换时间，列可按实际增减）：
+
+```sql
+-- MySQL：单表事务内回退 8 小时；先核对影响行数与抽样结果
+START TRANSACTION;
+UPDATE `<table>`
+   SET `created_at` = DATE_SUB(`created_at`, INTERVAL 8 HOUR),
+       `updated_at` = DATE_SUB(`updated_at`, INTERVAL 8 HOUR)
+ WHERE `created_at` < '<cutover_utc>';
+-- SELECT ROW_COUNT(); 并抽检切换边界前后的记录，确认后 COMMIT; 否则 ROLLBACK;
+```
+
+```sql
+-- PostgreSQL / OpenGauss
+BEGIN;
+UPDATE "<table>"
+   SET "created_at" = "created_at" - interval '8 hour',
+       "updated_at" = "updated_at" - interval '8 hour'
+ WHERE "created_at" < TIMESTAMP '<cutover_utc>';
+-- 抽检确认后 COMMIT; 否则 ROLLBACK;
+```
+
+```sql
+-- 达梦 DM8
+UPDATE "<table>"
+   SET "created_at" = DATEADD(HOUR, -8, "created_at"),
+       "updated_at" = DATEADD(HOUR, -8, "updated_at")
+ WHERE "created_at" < TIMESTAMP '<cutover_utc>';
+COMMIT;
+-- 先在备份/预发演练并抽检，确认后再提交
+```
+
+说明：`NULL` 值经 `DATE_SUB` / `- interval` / `DATEADD` 后仍为 `NULL`；`DEFAULT CURRENT_TIMESTAMP`
+列无需改结构。修正前确认 `cutover_utc` 边界、目标列清单（避免把业务时间如 `expires_at` 误改）
+与影响行数，并由人工复核后执行。
+
+### 6.4 上线检查清单
+
+- [ ] 各驱动的生产 link 均带对应时区参数（MySQL `loc=UTC` + `time_zone=+00:00`，PG/OpenGauss/DM `timezone=UTC`）
+- [ ] 用应用同款 DSN 执行 `go run ./hack/dbcheck --dsn "..."`：无 `FAIL`；`session_timezone`、`db_clock_utc`、`privileges` 为 `PASS`；`default_timezone` 不出现 `WARN`（已设库/角色或实例默认 UTC）
+- [ ] MySQL `SELECT @@session.time_zone` 为 `+00:00`；PG / OpenGauss `SHOW timezone` 为 `UTC`（或 UCT）；DM 按 §5 核对
+- [ ] OpenGauss 应用账号不是 `omm`，且业务 schema / `public` 具备 CREATE 权限（`privileges` PASS）
+- [ ] DM `dm_license` 检查未临期（30 天内 WARN，过期 FAIL）
+- [ ] 经实际连接池/网关复测会话时区
+- [ ] 登录时间、仪表盘「今日」与 CST 日期趋势在切换后验证正常
+- [ ] 已执行 `go run ./hack/dbcheck --dsn "..." --audit-history` 并按 §6.2 / §6.3 完成历史非 UTC 数据的抽样核对与（如需）修正脚本评审
+- [ ] CI 六矩阵（含 `TestSessionTimezoneUTC`、`TestLoginWritesUTCTimestamps`、日历边界与语义测试）通过

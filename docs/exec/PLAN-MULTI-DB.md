@@ -996,7 +996,10 @@ OpenGauss 的独立方言 / DDL / 测试夹具适配见 §16（已完成）。
   临时表在 OpenGauss 使用 `BIGSERIAL`；语义测试支持 OpenGauss（`JSONB`、`SHOW timezone`）。
 - **CI**：`check-ddl` 增加 OpenGauss DDL 重新生成校验；新增 `Test (OpenGauss)` job
   （`enmotech/opengauss:6.0.0`，`GS_DB=recruit_test`、`GS_USERNAME=recruit`，通过
-  `docker exec -u omm` 提权 `ALTER USER recruit SYSADMIN CREATEDB; ALTER DATABASE recruit_test OWNER TO recruit;`）。
+  `docker exec -u omm` 以**逐条** gsql 调用提权 `ALTER USER recruit SYSADMIN;`、`ALTER USER recruit CREATEDB;`、
+  `ALTER DATABASE recruit_test OWNER TO recruit;`、`ALTER SCHEMA public OWNER TO recruit;`）。
+  注意：OpenGauss 的 `gsql` 传入多个 `-c` 时只执行最后一个 `-c`，且 `ALTER USER u SYSADMIN CREATEDB;`
+  合并写法不生效（`rolsystemadmin`/`rolcreatedb` 保持 f），必须拆成独立调用。
 
 ### 16.2 运维注意
 
@@ -1004,7 +1007,8 @@ OpenGauss 的独立方言 / DDL / 测试夹具适配见 §16（已完成）。
   直接在 `public` 建表；用 `hack/migrate` 直接迁移到 `public` 前需由管理员执行
   `ALTER SCHEMA public OWNER TO recruit;`（或使用自有 schema 并设置 `search_path`）。
 - 初始用户 `omm` 禁止远程连接；应用 / 迁移 / 测试账号需另建普通用户并授予所需权限（测试账号需
-  `SYSADMIN`、`CREATEDB` 且为测试库属主）。
+  `SYSADMIN`、`CREATEDB` 且为测试库属主）。可用 `hack/dbcheck --dsn "opengauss:..."` 自检账号、
+  schema 权限与时区（见 §17 与 `docs/db/deploy-timezone.md` §4）。
 
 ### 16.3 本地验证
 
@@ -1018,6 +1022,80 @@ OpenGauss 的独立方言 / DDL / 测试夹具适配见 §16（已完成）。
   `python tools/db/check_ddl_consistency.py`（含 pglast 语法解析）：`OK. 69 tables consistent between MySQL, PG and OpenGauss.`
 - 默认 SQLite 驱动下 `internal/dialect`、`internal/dbcfg`、`internal/testkit/dbtest`、
   `internal/repository/tenant`、`hack/migrate` 测试通过；CI 矩阵覆盖 SQLite / MySQL / PG / DM / OpenGauss。
+
+---
+
+## 17. 待人工事项推进：上线自检工具与历史数据方案（2026-12-25）
+
+对应 §12.1 第 4 条、§12.4 第 2 条、§16.2 与 `docs/db/deploy-timezone.md` 上线检查清单中仍需生产/
+DBA 人工执行的事项。本轮在不接触生产环境、不修改任何数据的前提下，把可自动化的核查与迁移模板准备好。
+
+### 17.1 只读上线自检工具 `server/hack/dbcheck`
+
+- 新增 `server/hack/dbcheck`：使用与生产应用同款 DSN，只执行 `SELECT`，不注入 `Timezone`
+  （gdb 会按 link 查询串解析 `timezone=UTC`，与生产 manifest link 行为一致），因此 DSN 缺少时区参数
+  会被真实暴露，而不是被工具兜底掩盖。
+- 检查项：
+  - `session_timezone`：MySQL `@@session.time_zone=+00:00`；PG/OpenGauss `SHOW timezone`（UTC/UCT/Etc/UTC）；
+    DM `SESSIONTIMEZONE=+00:00`。
+  - `default_timezone`：MySQL `@@global.time_zone` / `@@system_time_zone`；PG/OpenGauss `pg_db_role_setting`
+    （库/角色级 `TimeZone=UTC`）；DM `DBTIMEZONE` 仅作提示。
+  - `db_clock_utc`：数据库 `CURRENT_TIMESTAMP` 与当前 UTC 的偏差（`--clock-tolerance` 默认 2m）。
+  - `privileges`：PG/OpenGauss 当前账号、schema 与 CREATE 权限；OpenGauss 额外检查非 `omm` 与
+    `public` schema 属主提示；MySQL 库名；DM 当前 schema（`SYS_CONTEXT('USERENV','CURRENT_SCHEMA')`）。
+  - `dm_license`：DM `V$LICENSE.EXPIRED_DATE`，30 天内到期 WARN，已过期 FAIL。
+  - `history_audit`（`--audit-history`）：只读扫描当前 schema 基表的 `created_at`/`updated_at`/`last_login_at`
+    是否晚于当前 UTC + 10 分钟；命中输出 WARN，不改变退出码。
+- 退出码：存在 FAIL 为 1，否则 0；`--dsn` 留空仅允许 mysql（manifest `database.default`）；输出中的
+  目标连接串会把密码打码为 `***`。
+- 单元测试：`server/hack/dbcheck/main_test.go` 覆盖方言归一化与 DSN 推断、UTC 时区值、`pg_db_role_setting`
+  解析、DM license 日期解析、密码打码与结果统计。
+- CI：`test-mysql` / `test-pgsql` / `test-dm` / `test-opengauss` 四个 job 在 `Run tests` 前增加
+  `Preflight check (hack/dbcheck)`（`go run ./hack/dbcheck --dsn "$RECRUIT_TEST_DSN"`），同时端到端验证
+  应用同款 DSN；OpenGauss 授权步骤补充 `ALTER SCHEMA public OWNER TO recruit;`。
+
+### 17.2 本地实测（2026-12-25，临时容器，未接触生产）
+
+- **PostgreSQL 16**：带 `timezone=UTC` 的 DSN → `session_timezone`、`db_clock_utc`、`privileges` PASS，
+  `default_timezone` WARN（未设库/角色默认）；将库/角色默认时区设为 `Asia/Shanghai` 后，不带
+  `timezone=UTC` 的 DSN 报 `session_timezone=Asia/Shanghai` FAIL 与 `db_clock_utc diff=+28800s` FAIL
+  （退出码 1），带 `timezone=UTC` 的 DSN 仍 PASS 且 `default_timezone` WARN；设回 UTC 后全部 PASS。
+- **MySQL 8.4**：带 `loc=UTC&time_zone=%27%2B00%3A00%27` → 4 项 PASS（`global.time_zone=SYSTEM`、
+  `system_time_zone=UTC`）；去掉 `time_zone` → `session_timezone=SYSTEM` FAIL（退出码 1）。
+- **OpenGauss 6.0.0**：提权前 `privileges` FAIL，提示 `public` schema 默认属主为 omm 及
+  `ALTER SCHEMA public OWNER TO recruit;`；执行 `ALTER USER recruit SYSADMIN;`、`ALTER USER recruit CREATEDB;`、
+  `ALTER DATABASE recruit_test OWNER TO recruit;`、`ALTER SCHEMA public OWNER TO recruit;`（每条独立 gsql
+  调用）后 PASS；不带 `timezone` 时默认显示 `UCT`（UTC 等偏移，PASS）；执行
+  `ALTER DATABASE/ROLE ... SET timezone TO 'UTC'` 后 `default_timezone` 也 PASS。
+- **达梦 DM8**（`liuys36/dameng:8-slim`）：`timezone=UTC` → `SESSIONTIMEZONE=+00:00`、`db_clock_utc`
+  偏差 0s、`dm_license expired_date=2027-04-14 remaining_days=109` PASS；去掉 `timezone=UTC` →
+  `SESSIONTIMEZONE=+08:00` FAIL 与 `db_clock_utc diff=+28799s` FAIL（退出码 1）；`privileges` 返回
+  `schema=SYSDBA` PASS。
+- **历史审计**：四类库各建 `audit_probe`（1 行正常 UTC + 1 行 +8 小时）运行 `--audit-history`，均报告
+  `created_at`/`updated_at` 各 1 行晚于当前 UTC + 10 分钟并输出 WARN（退出码 0）。
+- `cd server && go test ./hack/dbcheck -count=1` 通过；`ci.yml` 通过 PyYAML 解析。
+
+### 17.3 历史非 UTC 数据：自动初审 + 人工抽样/修正模板
+
+- `docs/db/deploy-timezone.md` 更新：§2.1 `hack/dbcheck` 用法与检查项；§3/§4/§5 各库自检命令，
+  §4 补充 OpenGauss 管理员初始化命令（含 gsql 多 `-c` 只执行最后一个、合并 `ALTER USER` 不生效的注意），
+  §5 补充 DM license 说明；§6.1 `--audit-history`；§6.2 抽样核对步骤与各方言时间列清单 SQL；
+  §6.3 数据修正脚本模板（MySQL `DATE_SUB`、PG/OpenGauss `- interval '8 hour'`、DM `DATEADD(HOUR, -8, col)`，
+  按 `<cutover_utc>` 条件在备份后的事务内执行）。
+- 工具与文档均不自动修改数据：历史列是否偏移、切换时间点与目标列清单需人工结合业务日志确认后再评审
+  执行；`--audit-history` 只能发现明显超前当前 UTC 的记录，较早的整体偏移无法自动判定。
+
+### 17.4 仍需人工 / 生产环境完成的事项
+
+1. 在各目标库用应用同款 DSN 执行 `go run ./hack/dbcheck --dsn "..."`（及 `--audit-history`），保存输出并
+   按 FAIL/WARN 整改：PG/OpenGauss 设库/角色默认 UTC；OpenGauss 应用账号非 omm 且 `public`/业务 schema
+   属主与建表权限正确；MySQL 设 `default-time-zone='+00:00'`；DM DSN 带 `timezone=UTC`。
+2. 经实际连接池/网关（如 PgBouncer）复测会话时区与时钟。
+3. 历史数据：确认 `cutover_utc` 与需修正的列，备份后在预发演练 §6.3 模板，再由人工复核执行。
+4. 达梦镜像 license：`liuys36/dameng:8-slim` 默认 license 到期日 2027-04-14。2026-12-25 再次尝试拉取
+   候选 `yhl452493373/dm8:dm8_20260710_x86_rh7_64`：经 `docker.1ms.run` 仍报 `magic number mismatch`；
+   经 `docker.1panel.live` 约 10 分钟无任何层下载进度（未完成），未能本地验证。网络可用时仍需验证
+   更新的镜像并切换 CI，或挂载正式 `dm.key`；`hack/dbcheck` 的 `dm_license` 检查可提前发现临期。
 
 ---
 
