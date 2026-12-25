@@ -8,7 +8,12 @@ CI 的 check-ddl job 会执行同一命令，防止生成器在字符串 / 注�
 
 import unittest
 
-from gen_ddl import _iter_statements, _quotes_open, convert_mysql_file_to_dm
+from gen_ddl import (
+    _iter_statements,
+    _quotes_open,
+    convert_mysql_file_to_dm,
+    convert_mysql_file_to_opengauss,
+)
 
 
 class IterStatementsTest(unittest.TestCase):
@@ -96,6 +101,36 @@ class DmVarcharCharSemanticsTest(unittest.TestCase):
         self.assertIn('"name" varchar(200 CHAR) NOT NULL', out)
         self.assertIn('"note" varchar(100 CHAR)', out)
         self.assertNotIn("varchar(200) ", out)
+
+
+class OpenGaussSerialTest(unittest.TestCase):
+    def test_identity_column_becomes_bigserial(self):
+        raw = (
+            "CREATE TABLE `t` (\n"
+            "  `id` bigint unsigned NOT NULL AUTO_INCREMENT,\n"
+            "  `title` varchar(100) NOT NULL DEFAULT '',\n"
+            "  `payload` json DEFAULT NULL,\n"
+            "  PRIMARY KEY (`id`),\n"
+            "  KEY `idx_title` (`title`)\n"
+            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='测试表';\n"
+        )
+        out = convert_mysql_file_to_opengauss(raw)
+        self.assertIn('"id" bigserial NOT NULL', out)
+        self.assertNotIn("GENERATED", out.upper())
+        self.assertIn('"payload" jsonb', out)
+        self.assertIn('CREATE INDEX "t_idx_title" ON "t" ("title");', out)
+        self.assertIn("COMMENT ON TABLE \"t\" IS '测试表';", out)
+
+    def test_non_bigint_auto_increment_uses_matching_serial(self):
+        raw = (
+            "CREATE TABLE `s` (\n"
+            "  `id` int unsigned NOT NULL AUTO_INCREMENT,\n"
+            "  PRIMARY KEY (`id`)\n"
+            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n"
+        )
+        out = convert_mysql_file_to_opengauss(raw)
+        self.assertIn('"id" serial NOT NULL', out)
+        self.assertNotIn("GENERATED", out.upper())
 
 
 if __name__ == "__main__":

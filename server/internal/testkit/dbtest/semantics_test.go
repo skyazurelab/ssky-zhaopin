@@ -11,7 +11,7 @@ package dbtest_test
 //  3. dialect.Like 的模糊匹配大小写不敏感（含 DM 的 LOWER(col) LIKE LOWER(?)）；
 //  4. JSON 列写入→读回→Unmarshal 结构一致（MySQL JSON / PG JSONB / DM CLOB / SQLite TEXT）。
 //
-// 四种驱动（sqlite 默认 / RECRUIT_TEST_DRIVER=mysql / pgsql / dm）由 CI 矩阵覆盖。
+// 五种驱动（sqlite 默认 / RECRUIT_TEST_DRIVER=mysql / pgsql / opengauss / dm）由 CI 矩阵覆盖。
 
 import (
 	"context"
@@ -210,7 +210,7 @@ func TestJSONWriteReadUnmarshal(t *testing.T) {
 		switch dbtest.DriverName() {
 		case "mysql":
 			payloadType = "JSON"
-		case "pgsql":
+		case "pgsql", "opengauss":
 			payloadType = "JSONB"
 		}
 		stmt := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
@@ -289,7 +289,7 @@ func TestSessionTimezoneUTC(t *testing.T) {
 	switch driver {
 	case "mysql":
 		query = "SELECT @@session.time_zone AS tz"
-	case "pgsql":
+	case "pgsql", "opengauss":
 		query = "SHOW timezone"
 	default:
 		// DM 的会话时区由驱动通过 timeZone 偏移参数设置，连接配置已在上方断言。

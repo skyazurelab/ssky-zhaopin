@@ -202,7 +202,7 @@ func TestDriverFromDSN(t *testing.T) {
 		"pgsql:host=127.0.0.1 port=5432 user=r password=p dbname=recruit": "pgsql",
 		"postgres:host=x":                  "pgsql",
 		"kingbase:host=x":                  "pgsql",
-		"opengauss:host=x":                 "pgsql",
+		"opengauss:host=x":                 "opengauss",
 		"sqlite::@file(./data/recruit.db)": "sqlite",
 		"dm:SYSDBA:pw@tcp(127.0.0.1:5236)/SCHEMA?charset=utf8": "dm",
 		"dameng:SYSDBA:pw@tcp(127.0.0.1:5236)/SCHEMA":          "dm",
@@ -219,8 +219,10 @@ func TestDriverFromDSN(t *testing.T) {
 }
 
 func TestLedgerDDLByDriver(t *testing.T) {
-	if ddl := ledgerDDL("pgsql"); !strings.Contains(ddl, "TIMESTAMP") || strings.Contains(ddl, "DATETIME") {
-		t.Fatalf("pgsql ledger DDL should use TIMESTAMP, got:\n%s", ddl)
+	for _, driver := range []string{"pgsql", "opengauss"} {
+		if ddl := ledgerDDL(driver); !strings.Contains(ddl, "TIMESTAMP") || strings.Contains(ddl, "DATETIME") {
+			t.Fatalf("%s ledger DDL should use TIMESTAMP, got:\n%s", driver, ddl)
+		}
 	}
 	for _, driver := range []string{"mysql", "sqlite"} {
 		if ddl := ledgerDDL(driver); !strings.Contains(ddl, "DATETIME") {
@@ -241,7 +243,8 @@ func TestLedgerDDLByDriver(t *testing.T) {
 func TestNormalizeDriver(t *testing.T) {
 	cases := map[string]string{
 		"": "mysql", "MySQL": "mysql", "tidb": "mysql", "oceanbase": "mysql",
-		"pgsql": "pgsql", "postgresql": "pgsql", "kingbasees": "pgsql", "gaussdb": "pgsql",
+		"pgsql": "pgsql", "postgresql": "pgsql", "kingbasees": "pgsql",
+		"opengauss": "opengauss", "gaussdb": "opengauss",
 		"sqlite3": "sqlite",
 		"dm":      "dm", "DM": "dm", "dameng": "dm", "Dameng": "dm", "dm8": "dm", "DM8": "dm",
 	}
@@ -255,7 +258,7 @@ func TestNormalizeDriver(t *testing.T) {
 // 非 MySQL 方言在未传 --dsn 时不能回落到 manifest 的默认连接，
 // 否则会把 PG / SQLite / DM 的 DDL 打进默认 MySQL 库。
 func TestOpenDBRejectsNonMySQLWithoutDSN(t *testing.T) {
-	for _, driver := range []string{"pgsql", "postgres", "kingbase", "sqlite", "dm", "dameng", "dm8"} {
+	for _, driver := range []string{"pgsql", "postgres", "kingbase", "opengauss", "sqlite", "dm", "dameng", "dm8"} {
 		t.Run(driver, func(t *testing.T) {
 			if _, err := openDB("", driver); !errors.Is(err, errDSNRequired) {
 				t.Fatalf("openDB(%q) error = %v, want errDSNRequired", driver, err)
@@ -310,11 +313,13 @@ func TestMaskLinkPassword(t *testing.T) {
 
 func TestDDLSubdir(t *testing.T) {
 	cases := map[string]string{
-		"mysql":  "ddl",
-		"sqlite": "ddl",
-		"pgsql":  filepath.Join("ddl", "pg"),
-		"dm":     filepath.Join("ddl", "dm"),
-		"DM8":    filepath.Join("ddl", "dm"),
+		"mysql":     "ddl",
+		"sqlite":    "ddl",
+		"pgsql":     filepath.Join("ddl", "pg"),
+		"opengauss": filepath.Join("ddl", "opengauss"),
+		"gaussdb":   filepath.Join("ddl", "opengauss"),
+		"dm":        filepath.Join("ddl", "dm"),
+		"DM8":       filepath.Join("ddl", "dm"),
 	}
 	for driver, want := range cases {
 		if got := ddlSubdir(driver); got != want {

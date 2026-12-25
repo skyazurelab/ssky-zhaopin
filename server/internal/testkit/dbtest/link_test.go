@@ -36,6 +36,19 @@ func TestConfigNodeIsolation(t *testing.T) {
 	if admin := configNode("dm", dmLink, ""); admin.Link != dmLink {
 		t.Fatalf("dm admin connection should keep link, got %q", admin.Link)
 	}
+
+	const ogLink = "opengauss:recruit:recruit@tcp(127.0.0.1:5432)/recruit_test?sslmode=disable"
+	og := configNode("opengauss", ogLink, "recruit_t_abc")
+	if og.Type != "opengauss" {
+		t.Fatalf("opengauss config type = %q", og.Type)
+	}
+	wantOGLink := "opengauss:recruit:recruit@tcp(127.0.0.1:5432)/recruit_t_abc?sslmode=disable"
+	if og.Link != wantOGLink {
+		t.Fatalf("opengauss should switch database, got %q", og.Link)
+	}
+	if og.Namespace != "recruit_t_abc" {
+		t.Fatalf("opengauss should isolate by namespace, got %q", og.Namespace)
+	}
 }
 
 func TestDriverNameAliases(t *testing.T) {
@@ -46,8 +59,8 @@ func TestDriverNameAliases(t *testing.T) {
 		"postgresql": "pgsql",
 		"postgres":   "pgsql",
 		"kingbase":   "pgsql",
-		"opengauss":  "pgsql",
-		"gaussdb":    "pgsql",
+		"opengauss":  "opengauss",
+		"gaussdb":    "opengauss",
 		"dm":         "dm",
 		"dameng":     "dm",
 	}

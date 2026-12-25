@@ -16,6 +16,12 @@ func TestNormalizeLink(t *testing.T) {
 			want:   "pgsql:recruit:recruit@tcp(127.0.0.1:5432)/recruit_test?sslmode=disable",
 		},
 		{
+			name:   "opengauss libpq keywords to gdb link",
+			driver: "opengauss",
+			link:   "opengauss:host=127.0.0.1 port=5432 user=recruit password=recruit dbname=recruit_test sslmode=disable timezone=UTC",
+			want:   "opengauss:recruit:recruit@tcp(127.0.0.1:5432)/recruit_test?sslmode=disable&timezone=UTC",
+		},
+		{
 			name:   "hostaddr and quoted password",
 			driver: "pgsql",
 			link:   "pgsql:hostaddr=10.0.0.5 user=u password='p@ss' dbname=recruit",

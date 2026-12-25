@@ -7,13 +7,14 @@
 //	go run ./hack/migrate --dsn "mysql:root:root@tcp(127.0.0.1:3306)/recruit?charset=utf8mb4&parseTime=True"
 //	go run ./hack/migrate --seed --dsn "..."   # 建表后追加 docs/db/seed/*.sql
 //	go run ./hack/migrate --baseline --dsn "..." # 已有库：只登记台账，不执行 SQL
-//	go run ./hack/migrate --dsn "pgsql:host=... dbname=..."  # PostgreSQL / Kingbase / OpenGauss
+//	go run ./hack/migrate --dsn "pgsql:host=... dbname=..."  # PostgreSQL / Kingbase
+//	go run ./hack/migrate --dsn "opengauss:host=... dbname=..." # OpenGauss
 //	go run ./hack/migrate --dsn "dm:SYSDBA:<pw>@tcp(127.0.0.1:5236)/SCHEMA?charset=utf8" # 达梦 DM8
 //	go run ./hack/migrate --driver pgsql --dsn "..."          # 显式指定方言（DSN 前缀无法识别时）
 //
-// 方言选择：优先 --driver，其次从 DSN 前缀推断（mysql: / pgsql: / sqlite: / dm:）。
-// pgsql 方言使用 docs/db/ddl/pg 下的 DDL；dm 方言使用 docs/db/ddl/dm 下的 DDL；
-// mysql / sqlite 使用 docs/db/ddl。DM 的 schema 需预先创建。
+// 方言选择：优先 --driver，其次从 DSN 前缀推断（mysql: / pgsql: / opengauss: / sqlite: / dm:）。
+// pgsql 方言使用 docs/db/ddl/pg 下的 DDL；opengauss 方言使用 docs/db/ddl/opengauss 下的 DDL；
+// dm 方言使用 docs/db/ddl/dm 下的 DDL；mysql / sqlite 使用 docs/db/ddl。DM 的 schema 需预先创建。
 //
 // 默认执行可重复：已登记且 checksum 未变化的文件跳过；checksum 变化视为漂移并中止，
 // 避免生产库被静默改了定义。--dry-run 不连接数据库；--status 只读台账。
@@ -41,6 +42,7 @@ import (
 
 	"recruit/server/internal/dbcfg"
 	_ "recruit/server/internal/dbcfg/dmdriver"
+	_ "recruit/server/internal/dbcfg/opengaussdriver"
 )
 
 const (
@@ -53,7 +55,7 @@ const (
 // 又要求与 DDL 策略一致的带双引号小写标识符，否则驱动返回的列名无法按小写取值。
 func ledgerDDL(driver string) string {
 	switch normalizeDriver(driver) {
-	case "pgsql":
+	case "pgsql", "opengauss":
 		return `CREATE TABLE IF NOT EXISTS schema_migration (
 	version VARCHAR(191) PRIMARY KEY,
 	checksum VARCHAR(64) NOT NULL,
@@ -97,13 +99,15 @@ func ledgerInsertSQL(driver string) string {
 	)
 }
 
-// normalizeDriver 把各种驱动别名收敛为 mysql / pgsql / sqlite / dm。
+// normalizeDriver 把各种驱动别名收敛为 mysql / pgsql / opengauss / sqlite / dm。
 func normalizeDriver(name string) string {
 	switch strings.ToLower(strings.TrimSpace(name)) {
 	case "", "mysql", "tidb", "oceanbase":
 		return "mysql"
-	case "pgsql", "postgres", "postgresql", "kingbase", "kingbasees", "opengauss", "gaussdb":
+	case "pgsql", "postgres", "postgresql", "kingbase", "kingbasees":
 		return "pgsql"
+	case "opengauss", "gaussdb":
+		return "opengauss"
 	case "sqlite", "sqlite3":
 		return "sqlite"
 	case "dm", "dameng", "dm8":
@@ -127,9 +131,9 @@ type planStatus struct {
 }
 
 func main() {
-	dirFlag := flag.String("dir", "", "DDL 目录，默认按方言自动查找 docs/db/ddl、docs/db/ddl/pg 或 docs/db/ddl/dm")
+	dirFlag := flag.String("dir", "", "DDL 目录，默认按方言自动查找 docs/db/ddl、docs/db/ddl/pg、docs/db/ddl/opengauss 或 docs/db/ddl/dm")
 	dsnFlag := flag.String("dsn", "", "数据库连接串，默认使用 manifest/config 的 database.default")
-	driverFlag := flag.String("driver", "", "数据库方言（mysql/pgsql/sqlite/dm，dm 支持别名 dameng/dm8）；留空则从 DSN 前缀推断")
+	driverFlag := flag.String("driver", "", "数据库方言（mysql/pgsql/opengauss/sqlite/dm，dm 支持别名 dameng/dm8）；留空则从 DSN 前缀推断")
 	dryRun := flag.Bool("dry-run", false, "只打印将执行的文件，不连接数据库")
 	seed := flag.Bool("seed", false, "建表后执行 docs/db/seed/*.sql 种子数据")
 	statusOnly := flag.Bool("status", false, "只查询台账，不执行 SQL")
@@ -218,6 +222,12 @@ func main() {
 	switch normalizeDriver(driver) {
 	case "pgsql":
 		synced, syncErr := dbcfg.SyncIdentity(ctx, db)
+		if syncErr != nil {
+			fatal(syncErr)
+		}
+		fmt.Printf("identity sequences synced: %d\n", synced)
+	case "opengauss":
+		synced, syncErr := dbcfg.SyncOpenGaussIdentity(ctx, db)
 		if syncErr != nil {
 			fatal(syncErr)
 		}
@@ -404,11 +414,13 @@ func fatal(err error) {
 }
 
 // ddlSubdir 返回各驱动对应的 DDL 子目录（相对 docs/db）。
-// PostgreSQL 目录名是 pg，达梦目录名是 dm；mysql / sqlite 直接使用 ddl。
+// PostgreSQL 目录名是 pg，OpenGauss 目录名是 opengauss，达梦目录名是 dm；mysql / sqlite 直接使用 ddl。
 func ddlSubdir(driver string) string {
 	switch normalizeDriver(driver) {
 	case "pgsql":
 		return filepath.Join("ddl", "pg")
+	case "opengauss":
+		return filepath.Join("ddl", "opengauss")
 	case "dm":
 		return filepath.Join("ddl", "dm")
 	default:
