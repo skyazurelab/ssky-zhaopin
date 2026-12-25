@@ -86,6 +86,9 @@ jobs:
         run: |
           docker exec ${{ job.services.mysql.id }} mysql -uroot -proot \
             -e "GRANT ALL PRIVILEGES ON *.* TO 'recruit'@'%'; FLUSH PRIVILEGES;"
+      # dbcheck 以只读查询校验会话时区、库时钟与账号权限，同时端到端验证应用同款 DSN。
+      - name: Preflight check (hack/dbcheck)
+        run: go run ./hack/dbcheck --dsn "$RECRUIT_TEST_DSN"
       - name: Run tests
         run: go test ./...
 
@@ -134,6 +137,9 @@ jobs:
           go-version-file: server/go.mod
           cache: true
       # services 的 health-cmd 已通过 disql 执行 SELECT 1，GHA 会等到容器 healthy 再跑测试。
+      # dbcheck 同时校验 DM 会话时区、DB 时钟与 V$LICENSE 到期日（含剩余天数）。
+      - name: Preflight check (hack/dbcheck)
+        run: go run ./hack/dbcheck --dsn "$RECRUIT_TEST_DSN"
       - name: Run tests
         run: go test ./...
 
@@ -167,6 +173,8 @@ jobs:
         with:
           go-version-file: server/go.mod
           cache: true
+      - name: Preflight check (hack/dbcheck)
+        run: go run ./hack/dbcheck --dsn "$RECRUIT_TEST_DSN"
       - name: Run tests
         run: go test ./...
 
@@ -216,6 +224,10 @@ jobs:
           docker exec -u omm ${{ job.services.opengauss.id }} bash -lc 'set -e
             gsql -d postgres -p 5432 -c "ALTER USER recruit SYSADMIN;"
             gsql -d postgres -p 5432 -c "ALTER USER recruit CREATEDB;"
-            gsql -d postgres -p 5432 -c "ALTER DATABASE recruit_test OWNER TO recruit;"'
+            gsql -d postgres -p 5432 -c "ALTER DATABASE recruit_test OWNER TO recruit;"
+            gsql -d recruit_test -p 5432 -c "ALTER SCHEMA public OWNER TO recruit;"'
+      # dbcheck 校验 OpenGauss 账号非 omm、public schema 属主/建表权限、会话时区与 DB 时钟。
+      - name: Preflight check (hack/dbcheck)
+        run: go run ./hack/dbcheck --dsn "$RECRUIT_TEST_DSN"
       - name: Run tests
         run: go test ./...
