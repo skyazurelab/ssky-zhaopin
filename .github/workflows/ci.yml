@@ -209,9 +209,13 @@ jobs:
         with:
           go-version-file: server/go.mod
           cache: true
+      # OpenGauss 的 gsql 传入多个 -c 时只执行最后一个 -c，必须拆成多次独立调用，
+      # 否则 SYSADMIN / CREATEDB 授权会被跳过；set -e 保证任一调用失败即中止。
       - name: Grant schema privileges
         run: |
-          docker exec -u omm ${{ job.services.opengauss.id }} bash -lc \
-            "gsql -d postgres -p 5432 -c \"ALTER USER recruit SYSADMIN CREATEDB;\" -c \"ALTER DATABASE recruit_test OWNER TO recruit;\""
+          docker exec -u omm ${{ job.services.opengauss.id }} bash -lc 'set -e
+            gsql -d postgres -p 5432 -c "ALTER USER recruit SYSADMIN;"
+            gsql -d postgres -p 5432 -c "ALTER USER recruit CREATEDB;"
+            gsql -d postgres -p 5432 -c "ALTER DATABASE recruit_test OWNER TO recruit;"'
       - name: Run tests
         run: go test ./...
