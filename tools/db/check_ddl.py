@@ -6,6 +6,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 DDL = ROOT / "docs" / "db" / "ddl"
 DECIMAL_ALLOW = {"longitude", "latitude", "commission_rate"}
+# 全库唯一只有 INSERT、没有 UPDATE 的表（见 PLAN-MULTI-DB §10.6.3），不要求 updated_at。
+UPDATED_AT_EXEMPT = {"user_status_log"}
 TENANT_FILE = "003_tenant.sql"
 
 TABLE_RE = re.compile(r"CREATE TABLE `(\w+)` \((.*?)\n\) ENGINE=([^\n]*)", re.S)
@@ -70,7 +72,7 @@ for path in sorted(DDL.glob("*.sql")):
         table_columns[name] = set(columns)
 
         for required in ("created_at", "updated_at"):
-            if required not in columns:
+            if required not in columns and not (required == "updated_at" and name in UPDATED_AT_EXEMPT):
                 fail(name, f"missing audit column {required}")
 
         is_tenant = path.name == TENANT_FILE
