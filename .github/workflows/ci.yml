@@ -34,6 +34,9 @@ jobs:
         run: git diff --exit-code docs/db/ddl/dm
       - name: Check DDL consistency and PG syntax
         run: python tools/db/check_ddl_consistency.py
+      # schema.md 是生成文档（含方言说明），DDL 或生成器变更后必须重新生成并提交。
+      - name: Check schema.md is up to date
+        run: python tools/db/gen_schema_from_ddl.py --check
 
   test-sqlite:
     name: Test (SQLite)

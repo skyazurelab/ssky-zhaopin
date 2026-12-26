@@ -1222,6 +1222,34 @@ DBA 人工执行的事项。本轮在不接触生产环境、不修改任何数�
   - DM 修复前 `hack/reconcile` 报 `Error -2111 ... 无效的列名[STATUS]`，改用类型化 helper 后通过。
   - `go test ./internal/dbcfg/... ./hack/... -count=1` 与默认 SQLite 全量测试通过。
 
+## 22. 交付文档补齐：schema 方言说明、生成器修复与多库验收汇总（2026-12-26）
+
+对应 §3 第 4 项交付物；本轮未接触生产环境、未修改业务数据与运行时代码。
+
+- **问题**：`make contract` / `scripts/check.ps1` 中的 `python tools/db/gen_schema_from_ddl.py --check`
+  在 main 上失败：`docs/db/schema.md` 仍为 68 表 / 980 列 / 312 键，缺少 `008_jobseeker.sql` 新增的
+  `user_status_log`（实际 DDL 为 69 表 / 988 列 / 315 键）；即使重新生成，生成器也只分组渲染
+  003 / 004 / 005+006 的来源表，遗漏 008 增量；约定表仍写「应用侧统一按 `Asia/Shanghai` 写入」，
+  且缺少方言说明章节和 `docs/exec/ACCEPTANCE-MULTI-DB.md`。同时 `python tools/db/check_ddl.py` 也失败：
+  `user_status_log: missing audit column updated_at`——该表按 §10.6.3 是唯一只有 INSERT、无 UPDATE 的表，
+  结构检查却仍统一要求 `updated_at`。
+- **改动**：
+  - `tools/db/gen_schema_from_ddl.py`：租户表新增 `008_jobseeker.sql` 分组（并为未知增量保留兜底分组）；
+    约定表时间项改为 UTC 墙钟时间；新增「方言说明」章节（各引擎驱动/DSN 前缀、DDL 目录、
+    类型映射与运行时差异）；`docs/db/schema.md` 由生成器重新生成（69 表、988 列、315 键，补全
+    `user_status_log`、方言说明与指向 `docs/db/deploy-timezone.md` / `docs/exec/ACCEPTANCE-MULTI-DB.md` 的链接）。
+  - `tools/db/check_ddl.py`：新增 `UPDATED_AT_EXEMPT = {"user_status_log"}`，仅豁免该表的
+    `updated_at` 必填检查（`created_at` 及其它规则不变）。
+  - 新增 `docs/exec/ACCEPTANCE-MULTI-DB.md`：汇总 §3 验收结论（引擎矩阵、DDL/方言、迁移/种子、
+    `hack/dbcheck`、运维命令冒烟、历史数据模板、PgBouncer）、CI 镜像说明与 §17.4 仍需生产人工完成事项。
+  - `.github/workflows/ci.yml` 的 `check-ddl` job 新增 `Check schema.md is up to date`
+    （`python tools/db/gen_schema_from_ddl.py --check`），防止 `schema.md` 再次落后于 DDL。
+- **本地验证**：
+  - `python tools/db/gen_schema_from_ddl.py --check` → `schema.md is up to date`（69 表）。
+  - `python -m unittest discover -s tools/db -t tools/db -p "test_*.py"`、`python tools/db/check_ddl_consistency.py`、
+    `python tools/db/check_ddl.py` 通过。
+  - `.github/workflows/ci.yml` 通过 PyYAML 解析；本轮未改动 Go/运行时逻辑。
+
 ---
 
 *Last updated: 2026-12-26*
