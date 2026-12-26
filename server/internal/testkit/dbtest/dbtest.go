@@ -28,14 +28,10 @@ import (
 	"testing"
 	"time"
 
-	_ "github.com/gogf/gf/contrib/drivers/mysql/v2"
-	_ "github.com/gogf/gf/contrib/drivers/pgsql/v2"
-	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 
 	"recruit/server/internal/dbcfg"
-	_ "recruit/server/internal/dbcfg/dmdriver"
-	_ "recruit/server/internal/dbcfg/opengaussdriver"
+	_ "recruit/server/internal/dbcfg/drivers"
 )
 
 const driverEnv = "RECRUIT_TEST_DRIVER"

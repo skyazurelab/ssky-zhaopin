@@ -4,16 +4,12 @@ import (
 	"context"
 	"net/http"
 
-	_ "github.com/gogf/gf/contrib/drivers/mysql/v2"
-	_ "github.com/gogf/gf/contrib/drivers/pgsql/v2"
-	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/net/ghttp"
 
 	"recruit/server/internal/bootstrap"
 	"recruit/server/internal/consts"
-	_ "recruit/server/internal/dbcfg/dmdriver"
-	_ "recruit/server/internal/dbcfg/opengaussdriver"
+	_ "recruit/server/internal/dbcfg/drivers"
 	"recruit/server/internal/jobs"
 	"recruit/server/internal/middleware"
 	resp "recruit/server/internal/response"

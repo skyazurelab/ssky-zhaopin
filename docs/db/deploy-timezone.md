@@ -35,6 +35,9 @@
 - 本机开发/测试示例（`README.md`、`.env.example`、`docs/exec/ACCEPTANCE-M15.md`）的 MySQL
   DSN 已统一补 `parseTime=True&loc=UTC&time_zone=%27%2B00%3A00%27`；测试连接串统一使用
   `RECRUIT_TEST_DSN`（支持 `mysql:` / `pgsql:` / `opengauss:` / `dm:` 前缀，库名须以 `_test` 结尾）。
+- 运维命令 `hack/migrate`、`hack/dbcheck`、`hack/purge`、`hack/lifecycle`、`hack/admin-totp`、
+  `hack/backfill-dict`、`hack/reconcile` 的 `--dsn` 均支持 `mysql:` / `pgsql:` / `opengauss:` /
+  `dm:` / `sqlite:` 前缀；除 sqlite 外自动固定 UTC 会话时区，libpq 关键字式连接串会先归一化为 gdb link。
 
 ### 2.1 上线前自检工具 `hack/dbcheck`（只读）
 

@@ -4,7 +4,9 @@
 //
 //	go run ./hack/purge --dry-run            # 只统计，不删除
 //	go run ./hack/purge --days 90            # 删除 deleted_at 超过 90 天的职位
-//	go run ./hack/purge --days 90 --dsn "mysql:root:root@tcp(127.0.0.1:3306)/recruit?charset=utf8mb4&parseTime=True"
+//	go run ./hack/purge --days 90 --dsn "mysql:root:root@tcp(127.0.0.1:3306)/recruit?charset=utf8mb4&parseTime=True&loc=UTC&time_zone=%27%2B00%3A00%27"
+//
+// --dsn 支持 mysql: / pgsql: / opengauss: / dm: / sqlite: 前缀；非 sqlite 连接固定使用 UTC 会话时区。
 //
 // 有投递记录（job_apply）的职位不会被删除：投递记录里没有职位快照，
 // 物理删除会让企业端与候选人端的投递列表丢失职位信息。这类职位保留，
@@ -20,11 +22,11 @@ import (
 	"strings"
 	"time"
 
-	_ "github.com/gogf/gf/contrib/drivers/mysql/v2"
-	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 
+	"recruit/server/internal/dbcfg"
+	_ "recruit/server/internal/dbcfg/drivers"
 	"recruit/server/internal/purge"
 )
 
@@ -66,15 +68,8 @@ func fatal(err error) {
 }
 
 func openDB(dsn string) (gdb.DB, error) {
-	if dsn == "" {
+	if strings.TrimSpace(dsn) == "" {
 		return g.DB(), nil
 	}
-	node := gdb.ConfigNode{Link: dsn}
-	switch {
-	case strings.HasPrefix(dsn, "sqlite:"):
-		node.Type = "sqlite"
-	case strings.HasPrefix(dsn, "mysql:"):
-		node.Type = "mysql"
-	}
-	return gdb.New(node)
+	return dbcfg.OpenDSN(dsn)
 }

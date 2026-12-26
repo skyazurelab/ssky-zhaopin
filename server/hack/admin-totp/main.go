@@ -7,6 +7,8 @@
 //	go run ./hack/admin-totp --username ops --disable
 //	go run ./hack/admin-totp --username ops --generate --dsn "mysql:..."
 //
+// --dsn 支持 mysql: / pgsql: / opengauss: / dm: / sqlite: 前缀；非 sqlite 连接固定使用 UTC 会话时区。
+//
 // --generate 会打印一次密钥与 otpauth:// 链接，录入验证器后请妥善销毁终端输出。
 package main
 
@@ -19,11 +21,11 @@ import (
 	"strings"
 	"time"
 
-	_ "github.com/gogf/gf/contrib/drivers/mysql/v2"
-	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 
+	"recruit/server/internal/dbcfg"
+	_ "recruit/server/internal/dbcfg/drivers"
 	"recruit/server/internal/totp"
 )
 
@@ -143,17 +145,10 @@ func run(ctx context.Context, db gdb.DB, opts options, out io.Writer) error {
 }
 
 func openDB(dsn string) (gdb.DB, error) {
-	if dsn == "" {
+	if strings.TrimSpace(dsn) == "" {
 		return g.DB(), nil
 	}
-	node := gdb.ConfigNode{Link: dsn}
-	switch {
-	case strings.HasPrefix(dsn, "sqlite:"):
-		node.Type = "sqlite"
-	case strings.HasPrefix(dsn, "mysql:"):
-		node.Type = "mysql"
-	}
-	return gdb.New(node)
+	return dbcfg.OpenDSN(dsn)
 }
 
 func fatal(err error) {

@@ -6,6 +6,8 @@
 //	go run ./hack/lifecycle --phase subscriptions --dsn "mysql:..."
 //	go run ./hack/lifecycle --phase archive --now 2026-11-22T02:00:00Z
 //
+// --dsn 支持 mysql: / pgsql: / opengauss: / dm: / sqlite: 前缀；非 sqlite 连接固定使用 UTC 会话时区。
+//
 // 进程内定时任务由 lifecycle.enabled 控制；本命令用于运维补跑与演练。
 package main
 
@@ -17,11 +19,11 @@ import (
 	"strings"
 	"time"
 
-	_ "github.com/gogf/gf/contrib/drivers/mysql/v2"
-	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 
+	"recruit/server/internal/dbcfg"
+	_ "recruit/server/internal/dbcfg/drivers"
 	"recruit/server/internal/lifecycle"
 	tenantstore "recruit/server/internal/repository/tenant"
 )
@@ -85,17 +87,10 @@ func printChanges(label string, items []lifecycle.Change) {
 }
 
 func openDB(dsn string) (gdb.DB, error) {
-	if dsn == "" {
+	if strings.TrimSpace(dsn) == "" {
 		return g.DB(), nil
 	}
-	node := gdb.ConfigNode{Link: dsn}
-	switch {
-	case strings.HasPrefix(dsn, "sqlite:"):
-		node.Type = "sqlite"
-	case strings.HasPrefix(dsn, "mysql:"):
-		node.Type = "mysql"
-	}
-	return gdb.New(node)
+	return dbcfg.OpenDSN(dsn)
 }
 
 func fatal(err error) {

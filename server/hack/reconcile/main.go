@@ -4,6 +4,9 @@
 //
 //	go run ./hack/reconcile -hours 24
 //	go run ./hack/reconcile -hours 72 -tenant 2 -channel wechat -fix
+//	go run ./hack/reconcile -hours 24 -dsn "pgsql:host=..."
+//
+// --dsn 支持 mysql: / pgsql: / opengauss: / dm: / sqlite: 前缀；非 sqlite 连接固定使用 UTC 会话时区。
 //
 // -fix 只处理“渠道已支付、本地仍待支付”的订单，调用与回调一致的幂等结算；
 // 其余差异（本地已支付但渠道未支付、金额不符）只报告，等待人工处理。
@@ -17,6 +20,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gogf/gf/v2/database/gdb"
+	"github.com/gogf/gf/v2/frame/g"
+
+	"recruit/server/internal/dbcfg"
+	_ "recruit/server/internal/dbcfg/drivers"
 	"recruit/server/internal/model"
 	"recruit/server/internal/modules/order"
 	"recruit/server/internal/payment"
@@ -32,9 +40,20 @@ func main() {
 	channel := flag.String("channel", "", "只对账指定渠道前缀，如 wechat / alipay")
 	limit := flag.Int("limit", 500, "单次最多处理订单数")
 	fix := flag.Bool("fix", false, "自动结算渠道已支付但本地待支付的订单")
+	dsn := flag.String("dsn", "", "数据库连接串，默认使用 manifest/config 的 database.default")
 	flag.Parse()
 
 	ctx := context.Background()
+	db, err := openDB(*dsn)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "open db: %v\n", err)
+		os.Exit(2)
+	}
+	if strings.TrimSpace(*dsn) != "" {
+		defer func() { _ = db.Close(ctx) }()
+	}
+	tenantstore.SetDBProvider(func() gdb.DB { return db })
+
 	registry := payment.NewRegistry()
 	service := order.NewServiceWithRegistry(registry)
 
@@ -42,8 +61,8 @@ func main() {
 
 	since := time.Now().UTC().Add(-time.Duration(*hours) * time.Hour).Format(dbLayout)
 	m := tenantstore.ModelWithoutScope(ctx, "payment_order").
-		Where("status IN (?)", []string{"pending_payment", "paid"}).
-		Where("created_at >= ?", since).
+		WhereIn("status", []string{"pending_payment", "paid"}).
+		WhereGTE("created_at", since).
 		OrderAsc("id").
 		Limit(*limit)
 	if *tenantID > 0 {
@@ -117,6 +136,13 @@ func main() {
 	if mismatches > 0 || failures > 0 {
 		os.Exit(1)
 	}
+}
+
+func openDB(dsn string) (gdb.DB, error) {
+	if strings.TrimSpace(dsn) == "" {
+		return g.DB(), nil
+	}
+	return dbcfg.OpenDSN(dsn)
 }
 
 func report(status string, row model.PaymentOrder, detail string) {
