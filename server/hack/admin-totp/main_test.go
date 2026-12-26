@@ -3,12 +3,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gogf/gf/v2/frame/g"
 
+	"recruit/server/internal/dialect"
 	"recruit/server/internal/testkit/dbtest"
 	"recruit/server/internal/totp"
 )
@@ -91,4 +93,64 @@ func TestRunRejectsMissingAdmin(t *testing.T) {
 	if err := run(context.Background(), db, options{Username: "nobody"}, &bytes.Buffer{}); err == nil {
 		t.Fatal("missing admin should fail")
 	}
+}
+
+func TestRunWritesUTCUpdatedAt(t *testing.T) {
+	db := dbtest.Open(t)
+	dbtest.ApplySchema(t, db, adminDDL)
+	ctx := context.Background()
+	if _, err := db.Model("admin_user").Ctx(ctx).Data(g.Map{
+		"tenant_id":     0,
+		"username":      "ops",
+		"password_hash": "x",
+		"name":          "平台运营",
+		"status":        "active",
+	}).Insert(); err != nil {
+		t.Fatalf("seed admin: %v", err)
+	}
+
+	origLocal := time.Local
+	time.Local = time.FixedZone("CST", 8*3600)
+	t.Cleanup(func() { time.Local = origLocal })
+
+	before := time.Now().UTC()
+	if err := run(ctx, db, options{Username: "ops", Issuer: "测试", Generate: true}, &bytes.Buffer{}); err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	d := dialect.ForDB(db)
+	query := fmt.Sprintf("SELECT %s FROM %s WHERE %s = ?",
+		d.Quote("updated_at"), d.Quote("admin_user"), d.Quote("username"))
+	rows, err := db.GetAll(ctx, query, "ops")
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("read updated_at: rows=%d err=%v", len(rows), err)
+	}
+	value := rows[0]["updated_at"]
+	if value.IsNil() || value.IsEmpty() {
+		t.Fatal("updated_at not written")
+	}
+	raw := strings.TrimSpace(value.String())
+	stored, ok := value.Val().(time.Time)
+	if !ok {
+		stored = parseStoredTimestamp(raw)
+	}
+	if stored.IsZero() {
+		t.Fatalf("updated_at cannot parse stored value %q", raw)
+	}
+	if diff := before.Sub(stored.UTC()); diff < -2*time.Minute || diff > 2*time.Minute {
+		t.Fatalf("updated_at stored %s, UTC now %s (diff %s)", stored.UTC(), before, diff)
+	}
+}
+
+func parseStoredTimestamp(raw string) time.Time {
+	for _, layout := range []string{
+		time.RFC3339Nano,
+		"2006-01-02 15:04:05.999999999-07:00",
+		"2006-01-02 15:04:05-07:00",
+		"2006-01-02 15:04:05",
+	} {
+		if parsed, err := time.ParseInLocation(layout, raw, time.UTC); err == nil {
+			return parsed
+		}
+	}
+	return time.Time{}
 }

@@ -1268,6 +1268,22 @@ DBA 人工执行的事项。本轮在不接触生产环境、不修改任何数�
   - OpenGauss 本地临时容器启动失败（`gs_ctl` 启动阶段退出），本轮未完成本地实测，由 CI
     `Test (OpenGauss)` 全量测试覆盖该路径。
 
+## 24. 运维命令 admin-totp 写入 UTC（2026-12-26）
+
+- **问题**：`hack/admin-totp --generate/--disable` 更新 `admin_user.updated_at` 时传入
+  `time.Now()`（进程本地时区的 `time.Time`）。按 §12.4 实测，PG 的 `timestamp` 列按值自身时区的
+  墙钟保存，非 UTC 进程会写入本地墙钟（例如 +8 小时）；SQLite / MySQL 等同样依赖显式 UTC 约定，
+  不符合 §13.1「写库时间统一 UTC」。
+- **改动**：
+  - `server/hack/admin-totp/main.go`：两处 `updated_at` 改为 `time.Now().UTC()`。
+  - `server/hack/admin-totp/main_test.go`：新增 `TestRunWritesUTCUpdatedAt`，将进程 `time.Local`
+    设为 UTC+8 后执行 `--generate`，读取 `updated_at` 断言与当前 UTC 偏差不超过 2 分钟。
+- **本地验证**：
+  - 修复前 `go test ./hack/admin-totp -run TestRunWritesUTCUpdatedAt -count=1` 失败
+    （SQLite 上读到 `updated_at` 比当前 UTC 晚约 8 小时），修复后通过；
+    `go test ./hack/admin-totp -count=1 -v` 三个用例全部通过。
+  - 新用例随默认 SQLite 与 CI 四个真实库 job 的全量测试执行。
+
 ---
 
 *Last updated: 2026-12-26*

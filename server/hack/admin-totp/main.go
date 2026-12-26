@@ -108,7 +108,7 @@ func run(ctx context.Context, db gdb.DB, opts options, out io.Writer) error {
 				"totp_secret":    secret,
 				"totp_enabled":   1,
 				"totp_last_step": 0,
-				"updated_at":     time.Now(),
+				"updated_at":     time.Now().UTC(),
 			}).Update(); err != nil {
 			return fmt.Errorf("enable totp: %w", err)
 		}
@@ -124,7 +124,7 @@ func run(ctx context.Context, db gdb.DB, opts options, out io.Writer) error {
 				"totp_secret":    "",
 				"totp_enabled":   0,
 				"totp_last_step": 0,
-				"updated_at":     time.Now(),
+				"updated_at":     time.Now().UTC(),
 			}).Update(); err != nil {
 			return fmt.Errorf("disable totp: %w", err)
 		}
