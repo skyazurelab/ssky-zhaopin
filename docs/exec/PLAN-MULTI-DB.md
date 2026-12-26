@@ -1250,6 +1250,24 @@ DBA 人工执行的事项。本轮在不接触生产环境、不修改任何数�
     `python tools/db/check_ddl.py` 通过。
   - `.github/workflows/ci.yml` 通过 PyYAML 解析；本轮未改动 Go/运行时逻辑。
 
+## 23. 套餐子账号席位分配行锁覆盖全部非 SQLite 方言（2026-12-26）
+
+- **问题**：`repository/company` 的 `memberSeatUsage` 仅在 `mysqlDialect()`（配置 type 精确等于
+  `mysql`）时调用 `LockUpdate()` 锁定生效套餐订单行，其余方言只依赖进程内互斥锁。多库部署到
+  PostgreSQL / OpenGauss / 达梦 / 金仓后，多实例并发创建或启用子账号可能在实例之间同时通过席位
+  上限校验造成超卖；而这些方言均支持 `SELECT ... FOR UPDATE`。
+- **改动**（`server/internal/repository/company/repository.go`）：
+  - 删除 `mysqlDialect()` 精确类型判断，改为基于 `dialect.ForDB(tenantrepo.DB()).Name() != "sqlite"`
+    在 MySQL / PostgreSQL / OpenGauss / 达梦 / 金仓均启用 `LockUpdate()`；SQLite 仍仅依赖进程内互斥。
+  - 同步修订 `memberSeatLocks`、`CreateMemberWithQuota`、`EnableMemberWithQuota` 注释。
+- **本地验证**（临时容器，未接触生产环境）：
+  - 默认 SQLite：`go test ./internal/repository/company -count=1` 通过；`go build ./...` 通过。
+  - MySQL 8.4、PostgreSQL 16、DM8（`flashcatcloud/dm8:20260710`）分别执行
+    `RECRUIT_TEST_DRIVER=... go test ./internal/repository/company -count=1 -v`，三个用例（含
+    `TestCreateMemberWithQuotaSerializesSeats`）全部通过；确认带 `FOR UPDATE` 的席位查询在 DM8 下可用。
+  - OpenGauss 本地临时容器启动失败（`gs_ctl` 启动阶段退出），本轮未完成本地实测，由 CI
+    `Test (OpenGauss)` 全量测试覆盖该路径。
+
 ---
 
 *Last updated: 2026-12-26*

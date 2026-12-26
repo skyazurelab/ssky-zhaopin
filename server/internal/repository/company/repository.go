@@ -415,8 +415,9 @@ var ErrMemberLimit = errors.New("member limit reached")
 
 // memberSeatLocks 串行化同一实例内的席位分配。
 //
-// MySQL 下还会通过 SELECT ... FOR UPDATE 锁定套餐订单行，覆盖多实例并发；
-// SQLite 没有行锁语法，只能依赖这里的进程内互斥，测试与单实例部署同样安全。
+// 非 SQLite 方言（MySQL / PostgreSQL / OpenGauss / 达梦 / 金仓）还会通过
+// SELECT ... FOR UPDATE 锁定套餐订单行，覆盖多实例并发；SQLite 没有行锁语法，
+// 只能依赖这里的进程内互斥，测试与单实例部署同样安全。
 var memberSeatLocks [64]sync.Mutex
 
 func lockMemberSeat(companyID int64) func() {
@@ -427,11 +428,6 @@ func lockMemberSeat(companyID int64) func() {
 	mu := &memberSeatLocks[index]
 	mu.Lock()
 	return mu.Unlock
-}
-
-func mysqlDialect() bool {
-	config := tenantrepo.DB().GetConfig()
-	return config != nil && strings.EqualFold(strings.TrimSpace(config.Type), "mysql")
 }
 
 // memberSeatUsage 在事务内锁住生效套餐并统计活跃非主账号席位。
@@ -448,7 +444,7 @@ func memberSeatUsage(ctx context.Context, tx gdb.TX, companyID int64) (managed b
 		Where("company_id", companyID).
 		Where("status", "active").
 		Where("("+endAt+" IS NULL OR "+endAt+" > ?)", NowString())
-	if mysqlDialect() {
+	if d.Name() != "sqlite" {
 		query = query.LockUpdate()
 	}
 	err = query.OrderDesc("id").Limit(1).Scan(&order)
@@ -495,7 +491,7 @@ func reportMemberQuota(ctx context.Context, managed bool, err error, used, limit
 // CreateMemberWithQuota 在事务内校验套餐子账号上限并创建子账号。
 //
 // 没有有效套餐或 member_limit=0 时不限制；席位按活跃非主账号统计。
-// 并发创建时先串行化，再在 MySQL 上锁住套餐订单行，避免多个请求同时
+// 并发创建时先串行化，再在非 SQLite 方言上锁住套餐订单行，避免多个请求同时
 // 通过上限校验造成超卖。
 func CreateMemberWithQuota(ctx context.Context, companyID int64, data g.Map) (int64, error) {
 	unlock := lockMemberSeat(companyID)
@@ -549,7 +545,7 @@ func UpdateMember(ctx context.Context, companyID, id int64, data g.Map) (int64, 
 // EnableMemberWithQuota 在事务内校验席位后重新启用子账号。
 //
 // 仅在目标状态为 active 且当前不是 active 时校验，避免改姓名等更新误触上限；
-// 并发路径与创建一致：实例内串行化 + MySQL 订单行锁。
+// 并发路径与创建一致：实例内串行化 + 非 SQLite 订单行锁。
 func EnableMemberWithQuota(ctx context.Context, companyID, id int64, data g.Map) (int64, error) {
 	unlock := lockMemberSeat(companyID)
 	defer unlock()
