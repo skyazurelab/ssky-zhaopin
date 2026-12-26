@@ -100,22 +100,7 @@ func ledgerInsertSQL(driver string) string {
 }
 
 // normalizeDriver 把各种驱动别名收敛为 mysql / pgsql / opengauss / sqlite / dm。
-func normalizeDriver(name string) string {
-	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "", "mysql", "tidb", "oceanbase":
-		return "mysql"
-	case "pgsql", "postgres", "postgresql", "kingbase", "kingbasees":
-		return "pgsql"
-	case "opengauss", "gaussdb":
-		return "opengauss"
-	case "sqlite", "sqlite3":
-		return "sqlite"
-	case "dm", "dameng", "dm8":
-		return "dm"
-	default:
-		return name
-	}
-}
+func normalizeDriver(name string) string { return dbcfg.NormalizeDriver(name) }
 
 type migration struct {
 	Version    string
@@ -553,14 +538,7 @@ func maskLinkPassword(link string) string {
 // driverFromDSN 从连接串前缀推断方言，例如 "pgsql:host=..." / "mysql:..." /
 // "sqlite::@file(...)" / "dm:SYSDBA:...@tcp(...)/SCHEMA?charset=utf8"。
 // 无法识别时回退 mysql（与既有默认一致）。
-func driverFromDSN(dsn string) string {
-	dsn = strings.TrimSpace(dsn)
-	idx := strings.Index(dsn, ":")
-	if idx <= 0 {
-		return "mysql"
-	}
-	return normalizeDriver(dsn[:idx])
-}
+func driverFromDSN(dsn string) string { return dbcfg.DriverFromDSN(dsn) }
 
 // splitStatements 按分号拆分 SQL，跳过字符串与注释中的分号。
 func splitStatements(script string) []string {

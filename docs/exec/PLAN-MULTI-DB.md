@@ -1189,8 +1189,41 @@ DBA 人工执行的事项。本轮在不接触生产环境、不修改任何数�
   `go test ./internal/testkit/dbtest -run TestSessionTimezoneUTC -count=1` 通过；去掉 `time_zone`
   可复现 `SYSTEM` 失败。
 
+## 21. 运维命令多库连接补齐（2026-12-26）
+
+- **问题**：多库改造后仅 `hack/migrate`、`hack/dbcheck` 注册了 pgsql / dm / opengauss 驱动；
+  `hack/purge`、`hack/lifecycle`、`hack/admin-totp`、`hack/backfill-dict` 仅空导入 mysql/sqlite，
+  `hack/reconcile` 未注册任何驱动；且 `openDB` 只按 `mysql:` / `sqlite:` 前缀设置驱动类型、未固定
+  `Timezone=UTC`，`backfill-dict` / `reconcile` 也没有 `--dsn`。在 PG / OpenGauss / DM 部署上这些
+  运维命令无法连接或会选错驱动；另外 `reconcile` 的 `Where("status IN (?)")` / `Where("created_at >= ?")`
+  与 `backfill-dict` 的 `Order("dict_key ASC, ...")` 为 raw 片段，DM 下未加引号标识符会折叠大写报
+  `无效的列名[STATUS]`。
+- **改动**：
+  - 新增 `server/internal/dbcfg/open.go`：`NormalizeDriver`、`DriverFromDSN`、`DSNConfigNode`、
+    `OpenDSN`，统一按 DSN 前缀选择驱动、归一化 libpq 关键字式 link，并为非 sqlite 连接设置
+    `Timezone = "UTC"`；新增 `open_test.go` 覆盖别名、前缀、link 归一化、时区与 sqlite 查询。
+  - 新增 `server/internal/dbcfg/drivers`：集中空导入 mysql / pgsql / sqlite / dmdriver /
+    opengaussdriver；`cmd/main.go`、`dbtest` 与各 hack 命令统一引用，避免新增方言漏注册。
+  - `hack/admin-totp`、`hack/lifecycle`、`hack/purge` 的 `openDB` 改用 `dbcfg.OpenDSN`；
+    `hack/backfill-dict`、`hack/reconcile` 新增 `--dsn` 并通过 `tenantstore.SetDBProvider` 注入连接；
+    `hack/migrate` 的 `normalizeDriver` / `driverFromDSN` 委托给 `dbcfg`，消除重复实现。
+  - `hack/reconcile` 改用 `WhereIn` / `WhereGTE` 类型化 helper，`hack/backfill-dict` 改用
+    `OrderAsc(...)`，避免 raw SQL 中的未引号标识符在 DM 下失效。
+  - CI 的 MySQL / PostgreSQL / OpenGauss / DM 四个 job 在 `Run tests` 后新增 `Smoke hack tools`：
+    依次执行 `hack/migrate --seed`、`hack/purge --dry-run`、`hack/lifecycle --dry-run`、
+    `hack/backfill-dict --dry-run`、`hack/reconcile --limit 1`。
+  - `docs/db/deploy-timezone.md` §2 补充运维命令 `--dsn` 前缀与自动 UTC 说明。
+- **本地验证**（临时容器 MySQL 8.4、PostgreSQL 16、OpenGauss 6.0.0、DM8 `flashcatcloud/dm8:20260710`）：
+  - 四库执行 `hack/migrate --dsn "$DSN" --seed` 均 `applied=9 skipped=0 drift=0`（PG / OpenGauss /
+    DM 另输出 `identity sequences synced: 67`）。
+  - 四库 `hack/purge --dry-run`、`hack/lifecycle --dry-run`、`hack/reconcile --limit 1` 均正常退出；
+    `hack/backfill-dict --dsn ...` 对各有 1 个租户的库插入 57 条系统字典，二次 `--dry-run` 输出
+    `已有 57 条系统字典，无需回填`（查询、排序与插入在四种方言下均使用正确引用）。
+  - DM 修复前 `hack/reconcile` 报 `Error -2111 ... 无效的列名[STATUS]`，改用类型化 helper 后通过。
+  - `go test ./internal/dbcfg/... ./hack/... -count=1` 与默认 SQLite 全量测试通过。
+
 ---
 
-*Last updated: 2026-12-25*
+*Last updated: 2026-12-26*
 
 

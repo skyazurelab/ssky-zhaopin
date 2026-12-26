@@ -92,6 +92,15 @@ jobs:
       - name: Run tests
         run: go test ./...
 
+      # 运维命令共用 dbcfg.OpenDSN：按 DSN 前缀选择驱动、归一化 libpq link 并固定 UTC 会话时区。
+      - name: Smoke hack tools
+        run: |
+          go run ./hack/migrate --dsn "$RECRUIT_TEST_DSN" --seed
+          go run ./hack/purge --dsn "$RECRUIT_TEST_DSN" --dry-run
+          go run ./hack/lifecycle --dsn "$RECRUIT_TEST_DSN" --dry-run
+          go run ./hack/backfill-dict --dsn "$RECRUIT_TEST_DSN" --dry-run
+          go run ./hack/reconcile --dsn "$RECRUIT_TEST_DSN" --limit 1
+
   test-dm:
     name: Test (Dameng DM8)
     runs-on: ubuntu-latest
@@ -157,6 +166,15 @@ jobs:
       - name: Run tests
         run: go test ./...
 
+      # 运维命令共用 dbcfg.OpenDSN：按 DSN 前缀选择驱动、归一化 libpq link 并固定 UTC 会话时区。
+      - name: Smoke hack tools
+        run: |
+          go run ./hack/migrate --dsn "$RECRUIT_TEST_DSN" --seed
+          go run ./hack/purge --dsn "$RECRUIT_TEST_DSN" --dry-run
+          go run ./hack/lifecycle --dsn "$RECRUIT_TEST_DSN" --dry-run
+          go run ./hack/backfill-dict --dsn "$RECRUIT_TEST_DSN" --dry-run
+          go run ./hack/reconcile --dsn "$RECRUIT_TEST_DSN" --limit 1
+
   test-pgsql:
     name: Test (PostgreSQL)
     runs-on: ubuntu-latest
@@ -191,6 +209,15 @@ jobs:
         run: go run ./hack/dbcheck --dsn "$RECRUIT_TEST_DSN"
       - name: Run tests
         run: go test ./...
+
+      # 运维命令共用 dbcfg.OpenDSN：按 DSN 前缀选择驱动、归一化 libpq link 并固定 UTC 会话时区。
+      - name: Smoke hack tools
+        run: |
+          go run ./hack/migrate --dsn "$RECRUIT_TEST_DSN" --seed
+          go run ./hack/purge --dsn "$RECRUIT_TEST_DSN" --dry-run
+          go run ./hack/lifecycle --dsn "$RECRUIT_TEST_DSN" --dry-run
+          go run ./hack/backfill-dict --dsn "$RECRUIT_TEST_DSN" --dry-run
+          go run ./hack/reconcile --dsn "$RECRUIT_TEST_DSN" --limit 1
 
   test-opengauss:
     name: Test (OpenGauss)
@@ -245,3 +272,12 @@ jobs:
         run: go run ./hack/dbcheck --dsn "$RECRUIT_TEST_DSN"
       - name: Run tests
         run: go test ./...
+
+      # 运维命令共用 dbcfg.OpenDSN：按 DSN 前缀选择驱动、归一化 libpq link 并固定 UTC 会话时区。
+      - name: Smoke hack tools
+        run: |
+          go run ./hack/migrate --dsn "$RECRUIT_TEST_DSN" --seed
+          go run ./hack/purge --dsn "$RECRUIT_TEST_DSN" --dry-run
+          go run ./hack/lifecycle --dsn "$RECRUIT_TEST_DSN" --dry-run
+          go run ./hack/backfill-dict --dsn "$RECRUIT_TEST_DSN" --dry-run
+          go run ./hack/reconcile --dsn "$RECRUIT_TEST_DSN" --limit 1

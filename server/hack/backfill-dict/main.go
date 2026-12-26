@@ -7,6 +7,9 @@
 //	go run ./hack/backfill-dict -tenant 1 -dry-run
 //	go run ./hack/backfill-dict -tenant 1 -prune-custom -dry-run
 //	go run ./hack/backfill-dict -tenant 1 -prune-custom -force
+//	go run ./hack/backfill-dict -tenant 1 -dsn "pgsql:host=..." -dry-run
+//
+// -dsn 支持 mysql: / pgsql: / opengauss: / dm: / sqlite: 前缀；非 sqlite 连接固定使用 UTC 会话时区。
 //
 // 幂等：已存在的 (tenant_id, dict_key, code) 组合会被跳过，不会重复插入。
 //
@@ -27,11 +30,12 @@ import (
 	"strings"
 	"time"
 
-	_ "github.com/gogf/gf/contrib/drivers/mysql/v2"
-	_ "github.com/gogf/gf/contrib/drivers/sqlite/v2"
 	"github.com/gogf/gf/v2/container/gvar"
 	"github.com/gogf/gf/v2/database/gdb"
+	"github.com/gogf/gf/v2/frame/g"
 
+	"recruit/server/internal/dbcfg"
+	_ "recruit/server/internal/dbcfg/drivers"
 	"recruit/server/internal/modules/platform"
 	tenantstore "recruit/server/internal/repository/tenant"
 )
@@ -62,6 +66,7 @@ func main() {
 	pruneCustom := flag.Bool("prune-custom", false, "删除 is_system=0 的自定义字典项，只保留系统字典")
 	force := flag.Bool("force", false, "与 -prune-custom 搭配，确认执行删除")
 	backup := flag.String("backup", "", "自定义字典备份文件路径，默认当前目录下自动命名")
+	dsn := flag.String("dsn", "", "数据库连接串，默认使用 manifest/config 的 database.default")
 	flag.Parse()
 
 	if *pruneCustom {
@@ -74,6 +79,15 @@ func main() {
 	}
 
 	ctx := context.Background()
+
+	db, err := openDB(*dsn)
+	if err != nil {
+		fatal("连接数据库失败: %v", err)
+	}
+	if strings.TrimSpace(*dsn) != "" {
+		defer func() { _ = db.Close(ctx) }()
+	}
+	tenantstore.SetDBProvider(func() gdb.DB { return db })
 
 	m := tenantstore.ModelWithoutScope(ctx, "tenant").Fields("id", "code", "name")
 	if *tenantID > 0 {
@@ -105,7 +119,7 @@ func main() {
 		records, err := tenantstore.ModelWithoutScope(ctx, "dict_item").
 			Fields(dictFields()...).
 			Where("tenant_id", t.ID).
-			Order("dict_key ASC, sort ASC, id ASC").
+			OrderAsc("dict_key").OrderAsc("sort").OrderAsc("id").
 			All()
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "  查询字典失败: %v\n", err)
@@ -200,6 +214,13 @@ func main() {
 	if !*dryRun {
 		fmt.Printf("\n总计插入 %d 条，删除自定义 %d 条\n", totalInserted, totalPruned)
 	}
+}
+
+func openDB(dsn string) (gdb.DB, error) {
+	if strings.TrimSpace(dsn) == "" {
+		return g.DB(), nil
+	}
+	return dbcfg.OpenDSN(dsn)
 }
 
 // writeBackup 把待删除的自定义字典写成可回放的 INSERT 脚本。
